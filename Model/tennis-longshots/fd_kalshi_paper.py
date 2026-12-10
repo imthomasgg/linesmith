@@ -8,7 +8,9 @@ Kalshi's taker fee 7% x P x (1-P). Result from the settled Kalshi market. Stake 
 Data: free OddsPapi historical-odds (reused from fav_sets_sweep's cache when there) and Kalshi's public read-only API.
 Never calls a paid OddsPapi endpoint. No alerts, nothing on the dashboard. Output: tracking/fd_kalshi_paper.csv
 ATP tour (Thomas, 2026-12-10): rule A only, from ATP singles starting 2026-12-10 on. ATP was the only tier where A held
-out of sample (+17% over 130 bets, analysis/tier_split.py); not proven, so this is a paper check, not a pick."""
+out of sample (+17% over 130 bets, analysis/tier_split.py); not proven, so this is a paper check, not a pick.
+Challenger / ITF switched off (Thomas, 2026-12-10): failed testing, so only ATP (rule A) is still checked. Their rows
+already in the CSV stay; ACTIVE controls which tiers the sweep looks at."""
 import bisect, csv, json, os, re, statistics as st, time, unicodedata, urllib.error, urllib.request
 from datetime import timedelta
 
@@ -19,6 +21,7 @@ CHECKED = os.path.join(T.TRACK, "fd_kalshi_checked.txt")
 KB = "https://api.elections.kalshi.com/trade-api/v2"
 SERIES = {"Challenger": "KXATPCHALLENGERMATCH", "ITF Men": "KXITFMATCH", "ITF Women": "KXITFWMATCH", "ATP": "KXATPMATCH"}
 TRIGGERS = [("2pt_60m_15min", 0.02, 900), ("3pt_60m_1min", 0.03, 60)]
+ACTIVE = {"ATP"}                              # tiers the sweep checks; Challenger / ITF failed testing (2026-12-10)
 TIER_TRIGGERS = {"ATP": {"2pt_60m_15min"}}   # tiers not listed run every trigger
 TIER_FROM = {"ATP": "2026-12-10"}             # ATP added later: don't backfill before this
 WIN, FEE, BACKFILL_FROM = 3600, 0.07, "2026-12-07"
@@ -56,6 +59,8 @@ def toks(name):
 def settled_markets(min_close):
     out = []
     for tier, s in SERIES.items():
+        if tier not in ACTIVE:
+            continue
         cur = ""
         for _ in range(20):
             d = kget(f"/markets?series_ticker={s}&status=settled&limit=1000&min_close_ts={int(min_close)}" +
@@ -196,14 +201,14 @@ def load_cache():
 
 
 def sweep(max_calls=40, fixtures=None, api=None):
-    """Check finished Challenger / ITF / ATP singles (since BACKFILL_FROM, or TIER_FROM) not yet checked. Free calls only."""
+    """Check finished singles in ACTIVE tiers (since BACKFILL_FROM, or TIER_FROM) not yet checked. Free calls only."""
     if fixtures is None:
         if not os.path.exists(T.FX_CACHE):
             return 0
         fixtures = json.load(open(T.FX_CACHE, encoding="utf-8"))["fixtures"]
     checked = set(open(CHECKED, encoding="utf-8").read().split()) if os.path.exists(CHECKED) else set()
     cutoff = T.now() - timedelta(hours=6)
-    todo = [f for f in fixtures if f.get("categoryName") in SERIES and f.get("statusId") == 2 and not T.is_doubles(f)
+    todo = [f for f in fixtures if f.get("categoryName") in ACTIVE and f.get("statusId") == 2 and not T.is_doubles(f)
             and f["startTime"] >= max(BACKFILL_FROM, TIER_FROM.get(f.get("categoryName"), "")) and T.ts(f.get("trueStartTime") or f["startTime"]) < cutoff
             and f["fixtureId"] not in checked]
     todo.sort(key=lambda f: f["startTime"])

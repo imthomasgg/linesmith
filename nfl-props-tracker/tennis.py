@@ -41,7 +41,8 @@ def _mods():
     return lowtier, longshots
 
 def _fd_kalshi_paper():
-    # Thomas, 2026-12-09: paper log of "buy the Kalshi dog after FanDuel moves" on finished Challenger / ITF matches.
+    # Thomas, 2026-12-09: paper log of "buy the Kalshi dog after FanDuel moves". Since 2026-12-10 only ATP rule A runs
+    # (Challenger / ITF failed testing and are off; see fd_kalshi_paper.ACTIVE).
     # Free OddsPapi history (reuses fav_sets_sweep's cache) + Kalshi public API; never a paid call; not on the dashboard.
     import fd_kalshi_paper
     fd_kalshi_paper.sweep(40)

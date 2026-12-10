@@ -108,6 +108,7 @@ From the odds:
 
 ## fd_kalshi_paper.py (buy the Kalshi dog after FanDuel moves, paper only)
 
-Runs hourly from the dashboard. Challenger and ITF log both rules (A and B). ATP tour matches (Kalshi series
-`KXATPMATCH`) log rule A only, from 2026-12-10 on: ATP was the only tier where rule A held out of sample. Output:
+Runs hourly from the dashboard. ATP tour matches (Kalshi series `KXATPMATCH`) log rule A only, from 2026-12-10 on:
+ATP was the only tier where rule A held out of sample. Challenger and ITF (rules A and B) were switched off on
+2026-12-10 after failing testing; their earlier rows stay in the CSV. Output:
 `tracking/fd_kalshi_paper.csv` (the `tier` column separates them).
