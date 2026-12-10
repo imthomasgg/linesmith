@@ -1,16 +1,17 @@
 """Paper log: fade big pre-game Kalshi NBA spread orders that put Kalshi 2+ pts above FanDuel (Thomas, 2026-12-10).
 
 Paper only: no bets, no alerts. Runs as two threads inside the dashboard (start()); view() feeds /api/nba_fade.
-Backtest (Oct 20 - Dec 9 2026, found after looking at the copy results, 1 cell of ~300): 17 bets, 13-4, +49% at +1c.
+Backtest (Oct 20 - Dec 9 2026, found after looking at the copy results, 1 cell of ~300): 26 bets, 15-11, +12% at +1c
+(an earlier count of 13-4 / +49% read same-second fills in an arbitrary order).
 
 Same rule as the backtest (research/nba_kalshi, analyze.py / fade_25k.py):
 - Order = consecutive fills in one KXNBASPREAD market, same taker side, same second. $ = what the taker paid.
 - Market "TEAM over N.5": YES backs TEAM -N.5, NO backs the other team +N.5.
-- Pre-game = 24 h before the scheduled tip (The Odds API commence_time) up to the tip. $25,000+.
+- Pre-game = 24 h before ESPN's scheduled tip up to it (fallback: Odds API commence_time - 10 min). $25,000+.
 - FanDuel = latest stored spread snapshot at/before the order (we poll The Odds API every 5 minutes, 1 credit a call,
   like the backtest's 5-minute historical grid); its line for the backed team must equal the Kalshi point.
-- gap = order's last fill price (backed side) - FanDuel no-vig of the backed side; qualify gap >= 2c and gap > the
-  gap at the previous fill. One bet per game and backed team (first qualifying order).
+- gap = order's worst fill price (backed side) - FanDuel no-vig of the backed side; qualify gap >= 2c and gap > the
+  gap at the previous order. One bet per game and backed team (first qualifying order).
 - Kalshi fade = first opposite-side trade in the same market 30 s+ after the order; paper price +1c plus the taker
   fee 0.07 P (1-P). Skipped outside 3-97c. Settled on the market result.
 - FanDuel fade = the other team's spread at the first snapshot 60 s+ after the order (before tip); settled on the
@@ -205,25 +206,39 @@ def trades(ticker, t_from, t_to):
 
 
 def build_orders(tr):
-    """(time, side, usd, p_after, p_before) per order; prices in the order's own side's terms."""
-    out, i = [], 0
+    """(time, side, usd, p_after, p_before, i, j) per order; prices in the order's own side's terms.
+    Fills of one order share a timestamp and Kalshi lists them in no price order, so p_after = the order's worst
+    (marginal) fill and p_before = the previous order's worst fill."""
+    out, i, prev = [], 0, None
     while i < len(tr):
         u, c, yp, side = tr[i]
-        prev = tr[i - 1][2] if i > 0 else None
-        usd, j, last = 0.0, i, yp
+        usd, j, ps = 0.0, i, []
         while j < len(tr) and int(tr[j][0]) == int(u) and tr[j][3] == side:
-            usd += tr[j][1] * (tr[j][2] if side == "yes" else 1 - tr[j][2]); last = tr[j][2]; j += 1
+            usd += tr[j][1] * (tr[j][2] if side == "yes" else 1 - tr[j][2]); ps.append(tr[j][2]); j += 1
+        last = max(ps) if side == "yes" else min(ps)
         conv = (lambda p: p) if side == "yes" else (lambda p: 1 - p)
         out.append((u, side, usd, conv(last), None if prev is None else conv(prev), i, j))
-        i = j
+        prev = last; i = j
     return out
 
 
-def signals(event, mkts, tr_by, ser, away, home):
+def espn_tips(tip_u):
+    """{(away nick, home nick): scheduled tip} from ESPN for the game's US date (the backtest's tip source)."""
+    j = http(f"{ESPN}?dates={et_date(tip_u):%Y%m%d}") or {}
+    out = {}
+    for e in j.get("events") or []:
+        comp = (e.get("competitions") or [{}])[0]
+        side = {c.get("homeAway"): nick((c.get("team") or {}).get("displayName", "")) for c in comp.get("competitors") or []}
+        if "home" in side and "away" in side and e.get("date"):
+            out[(side["away"], side["home"])] = ts(e["date"])
+    return out
+
+
+def signals(event, mkts, tr_by, ser, away, home, tip=None):
     """Apply the backtest rule to one game. Returns rows (unsettled)."""
     if not ser:
         return []
-    tip = ser[-1][1]
+    tip = tip or ser[-1][1]
     cands = []
     for m in mkts:
         tk = m["ticker"]
@@ -353,7 +368,8 @@ def sweep(now=None):
             tr_by[m["ticker"]] = t
         if not ok:
             continue
-        new = signals(ev, mk, tr_by, ser, away, home)
+        sched = espn_tips(tip).get((an, hn), tip - 600)  # Odds API commence_time runs ~10 min after
+        new = signals(ev, mk, tr_by, ser, away, home, tip=sched)
         rows += new
         st["done"][ev] = len(new)
         log(f"{ev}: {len(mk)} markets, {len(ser)} FanDuel snapshots, {len(new)} bets")

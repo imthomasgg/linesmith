@@ -7,7 +7,7 @@ tmp = tempfile.mkdtemp()
 N.TRACK = tmp
 N.SNAP, N.CSV, N.STATE, N.LOG = (os.path.join(tmp, f) for f in ("s.jsonl", "b.csv", "st.json", "l.log"))
 ts, iso = N.ts, N.iso
-tip = ts("2026-12-08T01:00:00Z")
+tip = ts("2026-12-08T01:10:00Z")  # Odds API commence_time; ESPN scheduled tip is 01:00
 order = ts("2026-12-08T00:50:26Z")
 assert N.event_ticker("GSW", "NOP", tip) == "KXNBASPREAD-26DEC07GSWNOP"
 assert N.event_ticker("GSW", "NOP", ts("2026-03-20T23:30:00Z")) == "KXNBASPREAD-26MAR20GSWNOP"  # EDT
@@ -32,12 +32,14 @@ def tr(u, c, yp, side):
 
 
 T = {"KXNBASPREAD-26DEC07GSWNOP-GSW3": [tr(order - 600, 100, 0.52, "yes"),
-                                         tr(order, 200000, 0.52, "yes"), tr(order, 31600, 0.53, "yes"),  # $120,748
+                                         tr(order, 31600, 0.53, "yes"), tr(order, 200000, 0.52, "yes"),  # $120,748; worst fill 0.53 listed first
                                          tr(order + 10, 50, 0.53, "yes"),       # same side: not the fade fill
                                          tr(order + 33, 300, 0.52, "no"),       # fade fill: NO at 0.48
                                          tr(order + 40, 99999, 0.40, "yes")],
      "KXNBASPREAD-26DEC07GSWNOP-GSW5": [tr(order, 100000, 0.40, "yes")],    # $40k but FanDuel line is 2.5: skipped
-     "KXNBASPREAD-26DEC07GSWNOP-NOP1": [tr(order - 30, 60000, 0.45, "yes")]}  # NOP -0.5: no FanDuel line: skipped
+     "KXNBASPREAD-26DEC07GSWNOP-NOP1": [tr(order - 30, 60000, 0.45, "yes")],  # NOP -0.5: no FanDuel line: skipped
+     # NO on "NOP over 2.5" = GSW +2.5: no FanDuel line either, and after ESPN's scheduled tip (before commence_time)
+     "KXNBASPREAD-26DEC07GSWNOP-NOP3": [tr(order - 900, 10, 0.40, "yes"), tr(ts("2026-12-08T01:03:00Z"), 100000, 0.55, "no")]}
 MK = [{"ticker": t, "floor_strike": float(t[-1]) - 0.5} for t in T]
 RES = {"result": ""}
 calls = []
@@ -47,7 +49,7 @@ def fake_http(url, headers=None):
     calls.append(url)
     if url.startswith(N.ESPN):
         assert "dates=20261207" in url, url
-        return {"events": [{"competitions": [{"status": {"type": {"completed": True}}, "competitors": [
+        return {"events": [{"date": "2026-12-08T01:00Z", "competitions": [{"status": {"type": {"completed": True}}, "competitors": [
             {"homeAway": "home", "score": "119", "team": {"displayName": "New Orleans Pelicans"}},
             {"homeAway": "away", "score": "120", "team": {"displayName": "Golden State Warriors"}}]}]}]}
     path = url[len(N.KALSHI):]
