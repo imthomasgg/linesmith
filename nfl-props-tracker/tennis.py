@@ -338,7 +338,8 @@ def _add_utr(r, u):
 
 # ---------------------------------------------------------------- results tab (read-only)
 PLAYER_FLAGS = ["played_yesterday", "long_match_3d", "heavy_week", "doubles_3d", "deep_run_8d", "travel", "cancelled_8d"]
-MARKET_FLAGS = ["dog_steamed", "fd_dog_above_fair"]
+MARKET_FLAGS = ["dog_steamed"]
+DROPPED_FLAGS = {"fd_dog_above_fair"}  # dropped 2026-12-10, still in older rows
 
 def _imp(a):
     a = _f(a)
@@ -376,7 +377,7 @@ def _report(allrows, ids=False):
               ("no history found", [r for r in rows if _hist_n(r) == 0])]
     groups += [(f"tier: {t}", [r for r in rows if r.get("tier") == t]) for t in sorted({r.get("tier") for r in rows if r.get("tier")})]
     seen = set().union(*[_flagset(r) for r in rows]) if rows else set()
-    extra = sorted(seen - pf - set(MARKET_FLAGS))
+    extra = sorted(seen - pf - set(MARKET_FLAGS) - DROPPED_FLAGS)
     groups += [(k, [r for r in rows if k in _flagset(r)]) for k in PLAYER_FLAGS + MARKET_FLAGS + extra]
     lines = []
     for label, rs in groups:

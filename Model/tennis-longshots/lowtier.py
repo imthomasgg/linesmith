@@ -28,9 +28,13 @@ Flags (all from OddsPapi's fixture list, which includes ITF and UTR matches with
   deep_run_8d        4+ singles wins in one other tournament in the last 8 days (title run, travel)
   travel             last match was on another continent within 5 days (Challenger names carry the country)
   cancelled_8d       a cancelled match in the last 8 days (a withdrawal, or the opponent's)
-Market flags, worked out at grading from the price history (pre-match information, but only visible
-if you watch the line): dog_steamed (FanDuel dog shortened 2+ points from open to close),
-fd_dog_above_fair (FanDuel's closing dog price longer than Pinnacle's no-vig closing price).
+Market flag, worked out at grading from the price history (pre-match information, but only visible
+if you watch the line): dog_steamed (FanDuel dog shortened 2+ points from open to close).
+fd_dog_above_fair was dropped on 2026-12-10: it lost in every tier (analysis/tier_split.py).
+
+Scans log only ITF (SCAN_TIERS). Challenger and WTA 125K longshots were dropped from the live log on
+2026-12-10 because they lost the most in the tier split (-45% and -69% flat ROI over Oct 9 - Dec 6).
+They stay in TIERS, so backtests, the favourite-sets sweep and grading of rows already logged still cover them.
 Retirements are not flagged: OddsPapi only has them through per-match score calls, which the free
 plan can't afford.
 """
@@ -59,6 +63,7 @@ P20_BY_LENGTH = [(80, 0.98), (95, 0.85), (110, 0.44), (125, 0.15), (140, 0.08), 
 P20_NO_LENGTH = 0.44
 BASE = "https://api.oddspapi.io/v4"
 TIERS = ["Challenger", "WTA 125K", "ITF Men", "ITF Women"]
+SCAN_TIERS = ["ITF Men", "ITF Women"]  # live longshot log only (see the docstring)
 RESERVE = 20            # keep this many requests spare each month
 STEAM_PTS = 2.0
 LONG_MATCH_MIN = 150
@@ -71,7 +76,7 @@ COLS = ["match_id", "source", "logged_at", "commence", "tier", "tournament", "fa
         "steam_pts", "result", "profit", "clv_pts", "beat_close", "set_score", "dog_won_set",
         "fav_close_price", "fav_pin_close_price"]
 PLAYER_FLAGS = ["played_yesterday", "long_match_3d", "heavy_week", "doubles_3d", "deep_run_8d", "travel", "cancelled_8d"]
-MARKET_FLAGS = ["dog_steamed", "fd_dog_above_fair"]
+MARKET_FLAGS = ["dog_steamed"]
 
 def now():
     return datetime.now(timezone.utc)
@@ -364,7 +369,7 @@ def fd_prices(entry):
         return None
     return int(float(a["priceAmerican"])), int(float(c["priceAmerican"]))
 
-def scan(min_dog=500, hours=30, tiers=TIERS):
+def scan(min_dog=500, hours=30, tiers=SCAN_TIERS):
     api = Api()
     used, limit = api.quota()
     if limit - used <= RESERVE:
@@ -704,9 +709,6 @@ def finish_row(r, g, entry_american):
     fl = set(str(r.get("fav_flags") or "").split())
     if g.get("steam_pts", 0) >= STEAM_PTS:
         fl.add("dog_steamed")
-    if g.get("pin_close_fair_pct") and g.get("close_dog_price") and \
-            g["pin_close_fair_pct"] > 100 * implied(g["close_dog_price"]):
-        fl.add("fd_dog_above_fair")
     r["fav_flags"] = " ".join(sorted(fl))
 
 def grade():
@@ -891,12 +893,12 @@ def main():
     ap.add_argument("--every", type=float, default=720, help="minutes between scans for 'run' (default 720)")
     ap.add_argument("--days", type=int, default=30)
     ap.add_argument("--entry-hours", type=float, default=12)
-    ap.add_argument("--tiers", default=",".join(TIERS))
+    ap.add_argument("--tiers", help="comma-separated (default: ITF only for scan, all four tiers for backtest)")
     ap.add_argument("--backtest", action="store_true", help="report on the backtest file")
     ap.add_argument("--backtest-all", action="store_true", help="report on all backtest files combined")
     ap.add_argument("--before", help="backtest window ends here (UTC, e.g. 2026-11-22T23:21:00Z) instead of now")
     a = ap.parse_args()
-    tiers = [t.strip() for t in a.tiers.split(",") if t.strip()]
+    tiers = [t.strip() for t in a.tiers.split(",") if t.strip()] if a.tiers else (SCAN_TIERS if a.cmd in ("scan", "run") else TIERS)
     if a.cmd == "scan":
         scan(a.min_dog, a.hours, tiers)
     elif a.cmd == "grade":

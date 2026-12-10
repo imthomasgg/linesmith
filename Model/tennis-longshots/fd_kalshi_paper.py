@@ -6,7 +6,9 @@ Window: from 12 h before the real start (or FanDuel's first price) to 10 min bef
 Dog = longer FanDuel price at that entry time. Fill = first Kalshi trade where a taker bought the dog (the ask), plus
 Kalshi's taker fee 7% x P x (1-P). Result from the settled Kalshi market. Stake 1 unit.
 Data: free OddsPapi historical-odds (reused from fav_sets_sweep's cache when there) and Kalshi's public read-only API.
-Never calls a paid OddsPapi endpoint. No alerts, nothing on the dashboard. Output: tracking/fd_kalshi_paper.csv"""
+Never calls a paid OddsPapi endpoint. No alerts, nothing on the dashboard. Output: tracking/fd_kalshi_paper.csv
+ATP tour (Thomas, 2026-12-10): rule A only, from ATP singles starting 2026-12-10 on. ATP was the only tier where A held
+out of sample (+17% over 130 bets, analysis/tier_split.py); not proven, so this is a paper check, not a pick."""
 import bisect, csv, json, os, re, statistics as st, time, unicodedata, urllib.error, urllib.request
 from datetime import timedelta
 
@@ -15,8 +17,10 @@ import lowtier as T
 OUT = os.path.join(T.TRACK, "fd_kalshi_paper.csv")
 CHECKED = os.path.join(T.TRACK, "fd_kalshi_checked.txt")
 KB = "https://api.elections.kalshi.com/trade-api/v2"
-SERIES = {"Challenger": "KXATPCHALLENGERMATCH", "ITF Men": "KXITFMATCH", "ITF Women": "KXITFWMATCH"}
+SERIES = {"Challenger": "KXATPCHALLENGERMATCH", "ITF Men": "KXITFMATCH", "ITF Women": "KXITFWMATCH", "ATP": "KXATPMATCH"}
 TRIGGERS = [("2pt_60m_15min", 0.02, 900), ("3pt_60m_1min", 0.03, 60)]
+TIER_TRIGGERS = {"ATP": {"2pt_60m_15min"}}   # tiers not listed run every trigger
+TIER_FROM = {"ATP": "2026-12-10"}             # ATP added later: don't backfill before this
 WIN, FEE, BACKFILL_FROM = 3600, 0.07, "2026-12-07"
 COLS = ["logged_at", "match_id", "kalshi_event", "tier", "tournament", "start_utc", "dog", "favourite", "dog_fd_entry",
         "plus500", "trigger", "fd_move_time", "fd_nv_before_pct", "fd_nv_at_pct", "kalshi_dog_at_move", "fill_time",
@@ -124,7 +128,7 @@ def dog_trades(tdog, tfav):
     return [(u, c, p, s, c * (p if s > 0 else 1 - p)) for u, c, p, s in out]
 
 
-def signals(fd1, fd2, t0, k1, k2, kres1):
+def signals(fd1, fd2, t0, k1, k2, kres1, triggers=None):
     """fd1/fd2: FanDuel [(unix, dec)] for participants 1/2 before t0. k1/k2: Kalshi trades of their markets.
     kres1: True if participant 1 won. Returns (dog index, dog entry price, [signal dicts])."""
     te = max(t0 - 12 * 3600, min(fd1[0][0], fd2[0][0]))
@@ -143,6 +147,8 @@ def signals(fd1, fd2, t0, k1, k2, kres1):
 
     out = []
     for name, pts, delay in TRIGGERS:
+        if triggers is not None and name not in triggers:
+            continue
         hit = None
         for u, v in nv:
             if u <= te or u > t0 - 600:
@@ -190,7 +196,7 @@ def load_cache():
 
 
 def sweep(max_calls=40, fixtures=None, api=None):
-    """Check finished Challenger / ITF singles (since BACKFILL_FROM) not yet checked. Free calls only."""
+    """Check finished Challenger / ITF / ATP singles (since BACKFILL_FROM, or TIER_FROM) not yet checked. Free calls only."""
     if fixtures is None:
         if not os.path.exists(T.FX_CACHE):
             return 0
@@ -198,7 +204,7 @@ def sweep(max_calls=40, fixtures=None, api=None):
     checked = set(open(CHECKED, encoding="utf-8").read().split()) if os.path.exists(CHECKED) else set()
     cutoff = T.now() - timedelta(hours=6)
     todo = [f for f in fixtures if f.get("categoryName") in SERIES and f.get("statusId") == 2 and not T.is_doubles(f)
-            and f["startTime"] >= BACKFILL_FROM and T.ts(f.get("trueStartTime") or f["startTime"]) < cutoff
+            and f["startTime"] >= max(BACKFILL_FROM, TIER_FROM.get(f.get("categoryName"), "")) and T.ts(f.get("trueStartTime") or f["startTime"]) < cutoff
             and f["fixtureId"] not in checked]
     todo.sort(key=lambda f: f["startTime"])
     if not todo:
@@ -244,7 +250,8 @@ def sweep(max_calls=40, fixtures=None, api=None):
         k1, k2 = trades(m1["ticker"], t0 - 24 * 3600, t0), trades(m2["ticker"], t0 - 24 * 3600, t0)
         if k1 is None or k2 is None:
             done.pop(); continue
-        dog, dog_price, sig = signals(ser[0], ser[1], t0, k1, k2, m1["result"] == "yes")
+        dog, dog_price, sig = signals(ser[0], ser[1], t0, k1, k2, m1["result"] == "yes",
+                                      TIER_TRIGGERS.get(fx.get("categoryName")))
         names = (T.pname(fx["participant1Name"]), T.pname(fx["participant2Name"]))
         for s in sig:
             rows.append({"logged_at": T.iso(T.now()), "match_id": fid, "kalshi_event": m1["event_ticker"],
