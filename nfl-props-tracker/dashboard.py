@@ -72,10 +72,13 @@ def data():
     def summ(x):
         w, l, p = (x.result == "win").sum(), (x.result == "loss").sum(), (x.result == "push").sum()
         bc = x.beat_close.dropna().astype(bool)
+        mc = x.mkt_clv_pts.dropna()
         return {"plays": int(len(x)), "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(float(x.profit.sum()), 2),
                 "roi": round(100 * float(x.profit.mean()), 1) if len(x) else 0.0,
                 "avg_ev": round(float(x.ev_pct.mean()), 1) if len(x) else 0.0,
                 "beat_close": round(100 * float(bc.mean()), 1) if len(bc) else None,
+                "mkt_clv": round(float(mc.mean()), 2) if len(mc) else None,
+                "beat_mkt_close": round(100 * float((mc > 0).mean()), 1) if len(mc) else None,
                 "flat_pl": round(float(x.flat_pl.sum()), 2), "kelly_pl": round(float(x.kelly_pl.sum()), 2),
                 "kelly_staked": round(float(x.kelly_stake.sum()), 2)}
     bym = [dict(market=m, **summ(g)) for m, g in done.groupby("market")]
@@ -91,8 +94,10 @@ def implied(price):
 
 def weekly(log):
     """Weekly summary: record/units/ROI from graded plays, closing-line value from every play whose game has started.
-    CLV = FanDuel's last pregame implied % minus the implied % we logged at (same line), in percentage points.
-    A play 'beats the close' if that is > 0, or if the line moved our way (e.g. under 62.5 closed at 60.5)."""
+    CLV = the market's no-vig closing probability for our side at our line minus the break-even % of the price we took,
+    in percentage points (tracker.close_check, all US+EU books). Where that is missing (no closing quote at our line),
+    a play beats the close if the consensus line moved our way. Plays without a market close yet fall back to
+    FanDuel's last pregame implied % minus the implied % we logged at (same line), or FanDuel's line move."""
     x = log.copy()
     local = pd.to_datetime(x.commence, utc=True).dt.tz_convert(datetime.now().astimezone().tzinfo).dt.tz_localize(None)
     x["week_start"] = (local.dt.normalize() - pd.to_timedelta((local.dt.weekday - 1) % 7, unit="D"))  # NFL week: Tue-Mon
@@ -101,6 +106,12 @@ def weekly(log):
     x["clv_pts"] = (100 * (implied(x.last_price) - implied(x.price))).where(same & started)
     moved = (x.last_line - x.line) * x.side.map({"over": 1, "under": -1})
     x["beat"] = ((same & (x.clv_pts > 0)) | (~same & (moved > 0))).where(started).astype(float).where(started)
+    chk = x.close_checked_at.notna()  # market close recorded: use it, and only it, for these plays
+    mkt = pd.to_numeric(x.mkt_clv_pts, errors="coerce")
+    cl = pd.to_numeric(x.close_line, errors="coerce")
+    mmoved = ((cl - x.line) * x.side.map({"over": 1, "under": -1})).where(mkt.isna() & cl.notna() & (cl != x.line))
+    x["clv_pts"] = mkt.where(chk, x.clv_pts)
+    x["beat"] = (mkt > 0).astype(float).where(mkt.notna(), (mmoved > 0).astype(float).where(mmoved.notna())).where(chk, x.beat)
     x["graded"] = x.result.isin(["win", "loss", "push"])
     def agg(g):
         d = g[g.graded]; w, l, p = (d.result == "win").sum(), (d.result == "loss").sum(), (d.result == "push").sum()
@@ -173,9 +184,9 @@ async function load(){
  :'<div class="empty">No open plays right now.</div>';
  const g=d.graded,m=d.summary;
  const sm=v=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':v<0?'-':''}$${Math.abs(v).toFixed(2)}</span>`;
- document.getElementById('p2').innerHTML=g.length?` ${d.by_tier.map(b=>`<div class="status" style="margin-bottom:6px">${b.market}: ${b.record}, ${sgn(b.units,2)}u, ROI ${sgn(b.roi)}%, beat close ${b.beat_close??'–'}%</div>`).join('')}
- <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">Close</th><th class="n">EV %</th><th class="n">Actual</th><th>Result</th><th class="n">Units</th><th class="n">Flat $</th><th class="n">¼ Kelly $ (stake)</th></tr>
- ${g.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.last_price!=null?odds(r.last_price)+(r.last_line!=r.line?' @ '+r.last_line:''):'–'}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.actual??'–'}</td><td>${r.result}</td><td class="n">${sgn(r.profit,2)}</td><td class="n">${sm(r.flat_pl)}</td><td class="n">${sm(r.kelly_pl)} <span class="tag">$${(r.kelly_stake||0).toFixed(2)}</span></td></tr>`).join('')}</table>`
+ document.getElementById('p2').innerHTML=g.length?` ${d.by_tier.map(b=>`<div class="status" style="margin-bottom:6px">${b.market}: ${b.record}, ${sgn(b.units,2)}u, ROI ${sgn(b.roi)}%, beat FD close ${b.beat_close??'–'}%${b.mkt_clv!=null?`, market CLV ${sgn(b.mkt_clv,2)} pts, beat market close ${b.beat_mkt_close}%`:''}</div>`).join('')}
+ <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">FD close</th><th class="n">Mkt close (CLV)</th><th class="n">EV %</th><th class="n">Actual</th><th>Result</th><th class="n">Units</th><th class="n">Flat $</th><th class="n">¼ Kelly $ (stake)</th></tr>
+ ${g.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.last_price!=null?odds(r.last_price)+(r.last_line!=r.line?' @ '+r.last_line:''):'–'}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</td><td class="n">${r.mkt_clv_pts!=null?r.close_fair_pct.toFixed(1)+'% ('+sgn(r.mkt_clv_pts)+')'+(r.mkt_clv_pts>0?' ✓':' ✗'):r.close_checked_at?(r.close_line!=null&&r.close_line!=r.line?'@ '+r.close_line:'–'):'…'}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.actual??'–'}</td><td>${r.result}</td><td class="n">${sgn(r.profit,2)}</td><td class="n">${sm(r.flat_pl)}</td><td class="n">${sm(r.kelly_pl)} <span class="tag">$${(r.kelly_stake||0).toFixed(2)}</span></td></tr>`).join('')}</table>`
  :'<div class="empty">No graded plays yet. Plays are graded a few hours after each game once stats post.</div>';
  const w=d.weekly;
  const opt=(v,f)=>v==null?'–':f(v);

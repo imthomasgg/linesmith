@@ -131,11 +131,11 @@ function results(){
  const done=g.filter(r=>['win','loss','push'].includes(r.result));
  const pl=f=>done.reduce((x,r)=>x+S.bank*f(r)*r.profit,0);
  let h=`<h2>Your bankroll settings</h2><div class="list"><div class="li"><span>Flat ${S.flat}%</span><span class="r">${sg(pl(()=>S.flat/100),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>½ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.5)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>¼ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.25)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div></div>
- <div class="note">Profit on a $${S.bank} bankroll, no compounding.${m.beat_close!=null?` Beat FanDuel's close on ${m.beat_close}% of plays.`:''}</div><h2>Graded plays</h2>`;
+ <div class="note">Profit on a $${S.bank} bankroll, no compounding.${m.beat_close!=null?` Beat FanDuel's close on ${m.beat_close}% of plays.`:''}${m.beat_mkt_close!=null?` Beat the market's no-vig close on ${m.beat_mkt_close}% (avg CLV ${sg(m.mkt_clv,2)} pts).`:''}</div><h2>Graded plays</h2>`;
  h+=g.map(r=>`<div class="card ${r.result==='win'?'win':r.result==='loss'?'loss':'other'}">
   <div class="row"><div class="who">${r.player}</div>${badge(r)}</div>
   <div class="row"><div class="pick">${pick(r)}</div><div class="big">${sg(r.profit,2)}</div></div>
-  <div class="chips"><span class="chip">Actual <b>${r.actual??'–'}</b></span><span class="chip">FD ${odds(r.price)}</span><span class="chip">EV ${sg(r.ev_pct)}%</span>${r.last_price!=null?`<span class="chip">Close ${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</span>`:''}<span class="chip">${r.kickoff_local}</span></div>
+  <div class="chips"><span class="chip">Actual <b>${r.actual??'–'}</b></span><span class="chip">FD ${odds(r.price)}</span><span class="chip">EV ${sg(r.ev_pct)}%</span>${r.last_price!=null?`<span class="chip">Close ${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</span>`:''}${r.mkt_clv_pts!=null?`<span class="chip">Mkt close ${r.close_fair_pct.toFixed(1)}% · CLV ${sg(r.mkt_clv_pts)}</span>`:''}<span class="chip">${r.kickoff_local}</span></div>
   <div class="chips"><span class="chip">Flat $50 ${sm(r.flat_pl)}</span><span class="chip">¼ Kelly $${(r.kelly_stake||0).toFixed(2)} ${sm(r.kelly_pl)}</span></div>
  </div>`).join('');
  $('s-res2').innerHTML=h;
