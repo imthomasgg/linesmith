@@ -13,7 +13,9 @@ Match start (for pre-match / in-play): Kalshi's occurrence_datetime is usually h
 in the backtest data), so it is only a last resort. The start used is the earliest of OddsPapi's real start, OddsPapi's
 scheduled start (from tracking/fixtures_cache.json, which the dashboard's tennis jobs keep fresh) and Kalshi's time.
 in_play_est: "1" in play, "0" pre-match, "?" no OddsPapi fixture found (not counted as either). Rows are re-checked
-each cycle, so an order logged as pre-match becomes in-play once OddsPapi reports an earlier real start."""
+each cycle, so an order logged as pre-match becomes in-play once OddsPapi reports an earlier real start. An order
+whose market closed (match over) within an hour of it is in-play too: 90% of these matches take over an hour from
+real start to market close, and both listed start times are sometimes after the match."""
 import bisect, csv, json, os, sys, time, urllib.error, urllib.request
 from longshots import norm, same_player
 from datetime import datetime, timezone
@@ -26,7 +28,7 @@ LOG = os.path.join(HERE, "tracking", "kalshi_tracker.log")
 PID = os.path.join(HERE, "tracking", "kalshi_tracker.pid")
 FX = os.path.join(HERE, "tracking", "fixtures_cache.json")  # OddsPapi fixtures, written by lowtier.py
 COLS = ["logged_at", "trade_time", "tier", "event", "market", "order_side", "player", "opponent", "side", "usd", "contracts",
-        "price", "pre_price", "in_play_est", "start_used", "start_src", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
+        "price", "pre_price", "in_play_est", "start_used", "start_src", "market_close", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
         "result", "pl_next", "pl_own"]
 FEE = 0.07
 GAP = 0.25
@@ -302,20 +304,50 @@ class Tracker:
                 keep.append((row, ticker, on_yes, u))
         self.pending = keep
 
+    def market_end(self, t, m):
+        """When the match ended: Kalshi's close time, or the event's last trade if earlier (closing can lag)."""
+        try:
+            end = ts(m["close_time"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if t in self.mk:
+            ev = self.mk[t]["info"]["event_ticker"]
+            last = max((self.mk[x]["last_ts"] for x in self.ev.get(ev, []) if x in self.mk), default=0)
+            if last:
+                end = min(end, last)
+        return end
+
+    def mark_closed(self, r, end):
+        r["market_close"] = iso(end)
+        if r["in_play_est"] != "1" and end - ts(r["trade_time"]) < 3600:
+            r["in_play_est"], r["start_src"] = "1", "closed_within_1h"
+
     def settle(self):
         open_rows = [r for r in self.rows if r["result"] == ""]
-        markets = {r["market"] for r in open_rows}
-        res = {}
+        # settled pre-match rows from before the close check: look their markets up once (a few per cycle)
+        old = [r for r in self.rows if r["result"] and r["in_play_est"] != "1" and not r.get("market_close")]
+        markets = {r["market"] for r in open_rows} | {r["market"] for r in old[:40]}
+        res, ends, fetched = {}, {}, set()
         for t in markets:
             if t in self.mk and self.mk[t].get("open"):
                 continue
             d = get(f"/markets/{t}")
+            if d:
+                fetched.add(t)
             m = (d or {}).get("market") or {}
             if m.get("result") in ("yes", "no"):
                 res[t] = m["result"]
+                ends[t] = self.market_end(t, m)
+        for r in old:
+            if ends.get(r["market"]):
+                self.mark_closed(r, ends[r["market"]])
+            elif r["market"] in fetched:
+                r["market_close"] = "n/a"  # looked up, no close time: don't ask again
         for r in open_rows:
             if r["market"] not in res:
                 continue
+            if ends.get(r["market"]):
+                self.mark_closed(r, ends[r["market"]])
             yes_won = res[r["market"]] == "yes"
             won = yes_won if r["order_side"] == "yes" else not yes_won
             r["result"] = "won" if won else "lost"

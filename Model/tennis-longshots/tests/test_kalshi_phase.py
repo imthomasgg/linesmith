@@ -46,3 +46,20 @@ T.rows.append({"trade_time": iso(now - 7200), "player": "Beta Peliwo", "opponent
 T.reclassify()
 assert T.rows[2]["in_play_est"] == "0" and T.rows[2]["start_src"] == "oddspapi_real", T.rows[2]
 print("ALL OK")
+
+# market closed within an hour of the order -> in-play, even when both listed starts are later
+def fake_get(path):
+    t = path.split("/")[-1]
+    close = {"M1": now - 3600 + 1800, "M2": now - 3600 + 3 * 3600}[t]
+    return {"market": {"ticker": t, "result": "yes", "close_time": iso(close)}}
+K.get = fake_get
+T2 = K.Tracker()
+base = {"order_side": "yes", "next_price": "0.5", "price": "0.5", "player": "P Q", "opponent": "R S", "event": "E",
+        "side": "dog", "first_of_match": "1", "start_src": "kalshi_earliest", "start_used": iso(now)}
+T2.rows = [dict(base, market="M1", trade_time=iso(now - 3600), in_play_est="0", result=""),   # open, closes 30 min later
+           dict(base, market="M2", trade_time=iso(now - 3600), in_play_est="0", result=""),   # open, closes 3 h later
+           dict(base, market="M1", trade_time=iso(now - 3600), in_play_est="0", result="won")]  # settled before this check
+T2.settle()
+assert [r["in_play_est"] for r in T2.rows] == ["1", "0", "1"], T2.rows
+assert T2.rows[0]["start_src"] == "closed_within_1h" and T2.rows[1]["market_close"] and T2.rows[1]["result"] == "won"
+print("ALL OK (close check)")
