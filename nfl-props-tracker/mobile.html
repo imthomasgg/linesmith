@@ -95,7 +95,7 @@ a{color:var(--acc)}</style></head><body>
 </div></div>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
-const TITLES={plays:"Plays",results:"Results",tennis:"Tennis",kalshi:"Kalshi big orders"};
+const TITLES={plays:"Plays",results:"Results",tennis:"Tennis",kalshi:"Kalshi paper logs"};
 const $=id=>document.getElementById(id);
 const odds=o=>o==null||o===""||isNaN(o)?"–":(o>0?"+":"")+Math.round(o);
 const sg=(v,d=1,suf='')=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}${suf}</span>`;
@@ -174,6 +174,18 @@ const TROPEN=new Set();
 let KD=null,KF={pre:false,big:false};
 async function loadKalshi(){try{KD=await (await fetch('/api/kalshi')).json()}catch(e){$('s-kalshi').innerHTML='<div class="empty">Could not load the Kalshi tracker.</div>';return}kalshiM()}
 function kTog(k){KF[k]=!KF[k];kalshiM()}
+function nbaM(n){
+ if(!n)return '';if(n.error)return `<div class="note err">NBA spread fade: ${n.error}</div>`;
+ const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', ln=v=>(v>0?'+':'')+v, K=n.kalshi, F=n.fanduel;
+ const card=r=>`<div class="card ${r.fade_won==='1'?'win':r.fade_won==='0'?'loss':'other'}">
+  <div class="row"><div class="sub">${new Date(r.order_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} · ${r.min_to_tip}m to tip</div><span class="badge ${r.fade_won==='1'?'win':r.fade_won==='0'?'loss':'open'}">${r.fade_won==='1'?'WON':r.fade_won==='0'?'LOST':'OPEN'}</span></div>
+  <div class="row" style="margin-top:6px"><div class="who">Fade: ${r.faded} ${ln(r.order_side==='yes'?+r.strike:-r.strike)}</div><div class="big">$${(+r.usd).toLocaleString()}</div></div>
+  <div class="sub">${r.game.slice(19,22)} @ ${r.game.slice(22,25)} · big order backed ${r.backed}${r.final?' · final '+r.final:''}</div>
+  <div class="chips"><span class="chip">Kalshi ${c(r.k_after)} vs FD ${c(r.fd_novig)}</span><span class="chip">Fade ${c(r.fade_price)}</span>${r.pl_kalshi!==''?`<span class="chip">P/L ${sg(+r.pl_kalshi,2)}u</span>`:''}${r.fd_fade_line!==''?`<span class="chip">FD ${ln(+r.fd_fade_line)} ${r.fd_fade_price>0?'+':''}${Math.round(r.fd_fade_price)}</span>`:''}</div></div>`;
+ return `<h2>NBA spread fade (paper)</h2><div class="note">Fade pre-game $25k+ Kalshi NBA spread orders that put Kalshi 2+ pts above FanDuel at the same line. Paper only. Tracker ${n.running?'running':'<span class="err">not running</span>'} · ${n.games_checked} games checked · ${n.open} open. Backtest: 15-11, +12% at +1c (26 bets, found after looking).</div>
+ <div class="list"><div class="li"><div>Kalshi fade (+1¢ + fee)<div class="sub">${K.n?K.w+'-'+(K.n-K.w)+' vs '+K.implied+'% implied':'none settled'}</div></div><div class="r"><b>${K.roi!=null?sg(K.roi,1,'%'):'–'}</b><div class="sub">${K.n?sg(K.units,2)+'u':''}</div></div></div>
+ <div class="li"><div>FanDuel fade<div class="sub">${F.n?F.w+'-'+(F.n-F.w-F.p)+(F.p?'-'+F.p:''):'none settled'}</div></div><div class="r"><b>${F.roi!=null?sg(F.roi,1,'%'):'–'}</b><div class="sub">${F.n?sg(F.units,2)+'u':''}</div></div></div></div>`+(n.rows.length?n.rows.slice(0,50).map(card).join(''):'<div class="empty">No NBA fade bets yet.</div>')+'<h2>Tennis big orders</h2>';
+}
 function kalshiM(){
  const k=KD,el=$('s-kalshi');if(!k)return;
  const c=v=>v==null?'–':Math.round(v*100)+'¢',pc=v=>v==null?'–':v.toFixed(1)+'%';
@@ -184,7 +196,7 @@ function kalshiM(){
   <div class="row" style="margin-top:6px"><div class="who">${r.player} <span class="sub">${r.side||''}</span></div><div class="big">$${Math.round(r.usd).toLocaleString()}</div></div>
   <div class="sub">vs ${r.opponent}</div>
   <div class="chips"><span class="chip">Price <b>${c(r.price)}</b></span><span class="chip">Pre ${c(r.pre_price)}</span><span class="chip">Next ${c(r.next_price)}</span>${r.pl_next!=null?`<span class="chip">P/L ${sg(r.pl_next,2)}u</span>`:''}<span class="chip">${r.rule}</span></div></div>`;
- el.innerHTML=(k.error?`<div class="note err">${k.error}</div>`:'')+`<div class="note">Paper tracking only, no alerts. Large single Kalshi orders on Challenger / ITF (anonymous, so size not accounts). Tracker ${k.tracker_running?'running':'<span class="err">not running</span>'} · ${k.total} logged · ${k.today} today.${k.unverified?` ${k.unverified} with no OddsPapi start (left out).`:''} Pre-match uses OddsPapi's start. Copy bet = first order per match meeting the rule, at the next same-side price incl. fee. Watching: pre-match $2,500+ / $5,000+ on the dog.</div>`+sumL('pre-match')+sumL('in-play')+
+ el.innerHTML=nbaM(k.nba)+(k.error?`<div class="note err">${k.error}</div>`:'')+`<div class="note">Paper tracking only, no alerts. Large single Kalshi orders on Challenger / ITF (anonymous, so size not accounts). Tracker ${k.tracker_running?'running':'<span class="err">not running</span>'} · ${k.total} logged · ${k.today} today.${k.unverified?` ${k.unverified} with no OddsPapi start (left out).`:''} Pre-match uses OddsPapi's start. Copy bet = first order per match meeting the rule, at the next same-side price incl. fee. Watching: pre-match $2,500+ / $5,000+ on the dog.</div>`+sumL('pre-match')+sumL('in-play')+
  `<h2>Recent large orders</h2><div class="seg"><button class="${KF.pre?'on':''}" onclick="kTog('pre')">Pre-match only</button><button class="${KF.big?'on':''}" onclick="kTog('big')">$2,500+ only</button></div>`+(rows.length?rows.map(card).join(''):'<div class="empty">No large orders match the filter yet.</div>');
 }
 async function loadTres(){
