@@ -1,0 +1,16 @@
+[Unit]
+Description=Linesmith dashboard (NFL scans, grader, tennis jobs) on 127.0.0.1:8050
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=linesmith
+WorkingDirectory=/srv/linesmith/nfl-props-tracker
+EnvironmentFile=/etc/linesmith.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/srv/linesmith/.venv/bin/python dashboard.py --every 15 --hours 72 --port 8050
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

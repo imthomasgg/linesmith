@@ -1,0 +1,7 @@
+[Unit]
+Description=Pull main from GitHub, test, and restart what changed
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/linesmith.env
+ExecStart=/srv/linesmith/deploy/update.sh

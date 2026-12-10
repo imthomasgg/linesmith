@@ -1,0 +1,18 @@
+[Unit]
+Description=Claude Remote Control on this server (threads can work here)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=forking
+User=linesmith
+WorkingDirectory=/srv/linesmith
+Environment=HOME=/home/linesmith
+Environment=PATH=/home/linesmith/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/tmux new-session -d -s rc "claude remote-control --name linesmith-server"
+ExecStop=/usr/bin/tmux kill-session -t rc
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

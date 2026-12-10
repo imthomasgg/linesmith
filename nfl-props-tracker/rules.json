@@ -1,0 +1,10 @@
+{
+ "model": "v2",
+ "markets": {},
+ "max_per_game": null,
+ "max_edge_vs_consensus": 0.15,
+ "skip_injury_boost": true,
+ "paper_min_ev": 0.0,
+ "candidates": {"pass_att": 0.0, "pass_cmp": 0.02, "pass_yds": 0.0},
+ "note": "markets = play types that passed testing (profitable in every held-out season at consensus prices AND at FanDuel's own prices); they are logged as 'play'. Everything else that is +EV is logged as 'paper' to build a live record. candidates passed at consensus prices but lost at FanDuel prices (-1.7%, 484 bets). Re-run backtest_rules.py to update."
+}

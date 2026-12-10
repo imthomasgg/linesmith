@@ -1,0 +1,356 @@
+﻿"""Local dashboard for tracked FanDuel plays.
+
+  python dashboard.py                 scans every 15 min, grades hourly, serves http://localhost:8050
+  python dashboard.py --view-only     just show tracking/plays.csv (no scanning, no credits)
+  python dashboard.py --every 30 --hours 72 --port 8050
+
+Tab 1 "Active plays": open plays (not graded yet), with the logged price, latest FanDuel price and EV.
+Tab 2 "Graded plays": results, units, ROI, by prop.
+"""
+import argparse, json, os, sys, threading, time, traceback, webbrowser
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pandas as pd
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import tracker as T
+
+# Money view of results: flat $50 a play; quarter Kelly on a fixed $5,000 bankroll, capped at $100 a play
+FLAT_STAKE, KELLY_BANK, KELLY_FRAC, KELLY_CAP = 50.0, 5000.0, 0.25, 100.0
+
+STATE = {"last_scan": None, "last_error": None, "next_scan": None, "scanning": False}
+
+def worker(every, hours):
+    from scan_live import Scanner
+    sc, built_on, last_grade = None, None, 0
+    while True:
+        STATE["scanning"] = True
+        try:
+            today = datetime.now().date()
+            if sc is None or built_on != today:  # refit models once a day with fresh data
+                # only re-download this season's data if it wasn't already fetched today
+                g = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "games.csv")
+                fresh = os.path.exists(g) and datetime.fromtimestamp(os.path.getmtime(g)).date() == today
+                sc, built_on = Scanner(refresh=not fresh), today
+            T.scan(hours, sc)
+            STATE["last_scan"], STATE["last_error"] = datetime.now().strftime("%I:%M %p"), None
+        except BaseException as e:  # also catch sys.exit() (e.g. missing ODDS_API_KEY) so the status shows it
+            STATE["last_error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        STATE["scanning"] = False
+        STATE["next_scan"] = datetime.fromtimestamp(time.time() + every * 60).strftime("%I:%M %p")
+        time.sleep(every * 60)
+
+def grader(every_min=5):
+    """Check for finished games every few minutes and grade them from ESPN (nflverse as backup)."""
+    while True:
+        try:
+            T.grade(quiet=True)
+        except Exception:
+            traceback.print_exc()
+        time.sleep(every_min * 60)
+
+def data():
+    log = T.load()
+    if log.empty:
+        return {"active": [], "graded": [], "summary": {}, "by_market": [], "by_tier": [], "weekly": None, "state": STATE}
+    log["kickoff"] = pd.to_datetime(log.commence, utc=True).dt.tz_convert(None)
+    # full-Kelly fraction of bankroll = edge / net odds = EV per unit staked / profit per unit won
+    from scan_live import payout
+    log["kelly"] = ((log.ev_pct / 100) / payout(log.price)).clip(lower=0).round(5)
+    settled = log.result.isin(["win", "loss", "push"])
+    log["flat_stake"] = FLAT_STAKE
+    log["kelly_stake"] = (KELLY_BANK * KELLY_FRAC * log.kelly).clip(upper=KELLY_CAP).round(2)
+    log["flat_pl"] = (log.flat_stake * log.profit).where(settled).round(2)
+    log["kelly_pl"] = (log.kelly_stake * log.profit).where(settled).round(2)
+    log["kickoff_local"] = pd.to_datetime(log.commence, utc=True).dt.tz_convert(datetime.now().astimezone().tzinfo).dt.strftime("%a %I:%M %p")
+    act = log[log.result.isna()].sort_values(["kickoff", "ev_pct"], ascending=[True, False])
+    gr = log[log.result.notna()].sort_values(["kickoff", "ev_pct"], ascending=[True, False])  # soonest start first
+    done = gr[gr.result.isin(["win", "loss", "push"])]
+    def summ(x):
+        w, l, p = (x.result == "win").sum(), (x.result == "loss").sum(), (x.result == "push").sum()
+        bc = x.beat_close.dropna().astype(bool)
+        return {"plays": int(len(x)), "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(float(x.profit.sum()), 2),
+                "roi": round(100 * float(x.profit.mean()), 1) if len(x) else 0.0,
+                "avg_ev": round(float(x.ev_pct.mean()), 1) if len(x) else 0.0,
+                "beat_close": round(100 * float(bc.mean()), 1) if len(bc) else None,
+                "flat_pl": round(float(x.flat_pl.sum()), 2), "kelly_pl": round(float(x.kelly_pl.sum()), 2),
+                "kelly_staked": round(float(x.kelly_stake.sum()), 2)}
+    bym = [dict(market=m, **summ(g)) for m, g in done.groupby("market")]
+    bytier = [dict(market="Plays (passed testing)" if t == "play" else "Paper (+EV, not yet proven)", **summ(g))
+              for t, g in done.groupby("tier")]
+    clean = lambda df: json.loads(df.drop(columns=["kickoff"]).to_json(orient="records"))
+    return {"active": clean(act), "graded": clean(gr), "summary": summ(done), "by_market": bym, "by_tier": bytier,
+            "weekly": weekly(log), "state": STATE}
+
+def implied(price):
+    p = pd.to_numeric(price, errors="coerce")
+    return (-p / (-p + 100)).where(p < 0, 100 / (p + 100))
+
+def weekly(log):
+    """Weekly summary: record/units/ROI from graded plays, closing-line value from every play whose game has started.
+    CLV = FanDuel's last pregame implied % minus the implied % we logged at (same line), in percentage points.
+    A play 'beats the close' if that is > 0, or if the line moved our way (e.g. under 62.5 closed at 60.5)."""
+    x = log.copy()
+    local = pd.to_datetime(x.commence, utc=True).dt.tz_convert(datetime.now().astimezone().tzinfo).dt.tz_localize(None)
+    x["week_start"] = (local.dt.normalize() - pd.to_timedelta((local.dt.weekday - 1) % 7, unit="D"))  # NFL week: Tue-Mon
+    started = pd.to_datetime(x.commence, utc=True) <= pd.Timestamp.now(tz="UTC")
+    same = x.last_line == x.line
+    x["clv_pts"] = (100 * (implied(x.last_price) - implied(x.price))).where(same & started)
+    moved = (x.last_line - x.line) * x.side.map({"over": 1, "under": -1})
+    x["beat"] = ((same & (x.clv_pts > 0)) | (~same & (moved > 0))).where(started).astype(float).where(started)
+    x["graded"] = x.result.isin(["win", "loss", "push"])
+    def agg(g):
+        d = g[g.graded]; w, l, p = (d.result == "win").sum(), (d.result == "loss").sum(), (d.result == "push").sum()
+        num = lambda v, k=1: None if pd.isna(v) else round(float(v), k)
+        return {"plays": int(len(g)), "graded": int(len(d)), "open": int(g.result.isna().sum()),
+                "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(float(d.profit.sum()), 2),
+                "roi": num(100 * d.profit.mean()) if len(d) else None, "avg_ev": num(g.ev_pct.mean()),
+                "avg_clv": num(g.clv_pts.mean(), 2), "beat_close": num(100 * g.beat.mean()) if g.beat.notna().any() else None,
+                "flat_pl": round(float(d.flat_pl.sum()), 2), "kelly_pl": round(float(d.kelly_pl.sum()), 2),
+                "kelly_staked": round(float(d.kelly_stake.sum()), 2)}
+    weeks, run_f, run_k = [], 0.0, 0.0
+    for k, g in sorted(x.groupby("week_start")):  # oldest first, so the running totals add up over time
+        r = dict(week=f"Week of {k:%b %d}", **agg(g))
+        run_f += r["flat_pl"]; run_k += r["kelly_pl"]
+        r["flat_to_date"], r["kelly_to_date"] = round(run_f, 2), round(run_k, 2)
+        weeks.append(r)
+    weeks.reverse()  # newest week on top
+    props = [dict(market=m, **agg(g)) for m, g in x.groupby("market")]
+    return {"total": agg(x), "weeks": weeks, "props": sorted(props, key=lambda r: -r["plays"])}
+
+PAGE = r"""<!doctype html><html><head><meta charset="utf-8"><title>Linesmith Betting Model</title>
+<style>
+:root{--bg:#f3f5fa;--card:#fff;--ink:#141b2d;--mute:#66708a;--line:#e3e7f0;--pos:#119a5b;--neg:#d93a3a;--acc:#2563eb;--acc2:#7c3aed;--chip:#eef1f7;--warn:#b7791f;--shadow:0 1px 2px rgba(20,27,45,.06),0 4px 14px rgba(20,27,45,.06)}
+@media (prefers-color-scheme:dark){:root{--bg:#0b1120;--card:#151c2e;--ink:#e8ecf5;--mute:#8b95ad;--line:#232c42;--pos:#34d399;--neg:#f87171;--acc:#60a5fa;--acc2:#a78bfa;--chip:#1e2740;--warn:#fbbf24;--shadow:0 6px 18px rgba(0,0,0,.35)}}
+body{margin:0;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif;background:var(--bg);color:var(--ink)}
+body::before{content:"";position:fixed;inset:0 0 auto 0;height:260px;z-index:-1;pointer-events:none;background:radial-gradient(60% 100% at 0% 0%,color-mix(in srgb,var(--acc) 24%,transparent),transparent 70%),radial-gradient(50% 90% at 100% 0%,color-mix(in srgb,var(--acc2) 18%,transparent),transparent 70%)}
+header{padding:20px 24px 0;display:flex;align-items:baseline;gap:16px;flex-wrap:wrap}
+h1{font-size:20px;margin:0;font-weight:800;letter-spacing:-.01em;display:flex;align-items:center;gap:9px}h1::before{content:"";width:8px;height:20px;border-radius:4px;background:linear-gradient(180deg,var(--acc),var(--acc2));align-self:center}
+.status{color:var(--mute);font-size:13px}.err{color:var(--neg)}
+nav{display:flex;gap:6px;padding:14px 24px 0}
+nav button{background:var(--card);box-shadow:var(--shadow);border:0;border-radius:10px;padding:8px 16px;font:inherit;color:var(--mute);cursor:pointer}
+nav button:hover{color:var(--ink)}
+nav button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-weight:600}
+main{padding:18px 24px 28px}.tiles{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.tile{background:var(--card);border-radius:14px;padding:12px 16px;min-width:120px;box-shadow:var(--shadow)}
+.tiles>.tile:first-child{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff}
+.tiles>.tile:first-child>span,.tiles>.tile:first-child .pos,.tiles>.tile:first-child .neg{color:rgba(255,255,255,.85)}
+.tile b{display:block;font-size:22px;font-weight:750;font-variant-numeric:tabular-nums}.tile>span{color:var(--mute);font-size:12px}
+table{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white-space:nowrap}
+tr:last-child td{border-bottom:0}tr:hover td{background:color-mix(in srgb,var(--acc) 5%,transparent)}
+th{font-size:11px;color:var(--acc);font-weight:700;text-transform:uppercase;letter-spacing:.05em;background:color-mix(in srgb,var(--acc) 7%,transparent)}th.n,td.n{text-align:center;font-variant-numeric:tabular-nums}
+th+th,td+td{border-left:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+.pos{color:var(--pos)}.neg{color:var(--neg)}.tag{font-size:11px;color:var(--mute)}
+input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:center}
+.empty{color:var(--mute);padding:36px;text-align:center;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
+</style></head><body>
+<header><h1>Linesmith Betting Model</h1><div class="status" id="status"></div></header>
+<nav><button id="t1" class="on" onclick="show(1)">Active plays</button><button id="t2" onclick="show(2)">Graded plays</button><button id="t3" onclick="show(3)">Weekly summary</button><button id="t4" onclick="show(4)">Kelly sizing</button><button id="t5" onclick="show(5)">Tennis longshots</button><button id="t6" onclick="show(6)">Tennis results</button><button id="t7" onclick="show(7)">Kalshi big orders</button></nav>
+<main><div id="p1"></div><div id="p2" hidden></div><div id="p3" hidden></div>
+<div id="p4" hidden><div class="tiles" style="align-items:center">
+ <label class="tile"><span>Bankroll ($)</span><input id="bank" type="number" min="0" step="50" style="font:inherit;font-size:18px;width:120px;background:none;color:inherit;border:0;border-bottom:1px solid var(--line)"></label>
+ <label class="tile"><span>Flat stake (% of bankroll)</span><input id="flat" type="number" min="0" step="0.25" style="font:inherit;font-size:18px;width:80px;background:none;color:inherit;border:0;border-bottom:1px solid var(--line)"></label>
+ <div class="tag" style="max-width:420px">Kelly stakes use the model's EV at the logged price. Quarter and half Kelly are capped at 2% of bankroll per play. Results use a fixed bankroll (no compounding).</div>
+</div><div id="k"></div></div><div id="p5" hidden></div><div id="p6" hidden></div><div id="p7" hidden></div></main>
+<script>
+const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
+const odds=o=>o==null||o===""?"–":(o>0?"+":"")+Math.round(o);
+const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}</span>`;
+function show(n){if(n===5)tennis();if(n===6)tresults();if(n===7)kalshi();[1,2,3,4,5,6,7].forEach(i=>{document.getElementById('p'+i).hidden=i!==n;document.getElementById('t'+i).classList.toggle('on',i===n)})}
+function side(r){return r.market==="anytime_td"?(r.side==="over"?"Yes":"No"):(r.side==="over"?"Over":"Under")+" "+r.line}
+function tile(v,l){return `<div class="tile"><b>${v}</b><span>${l}</span></div>`}
+async function load(){
+ const d=await (await fetch('/api')).json(), s=d.state;
+ document.getElementById('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');
+ const a=d.active;
+ document.getElementById('p1').innerHTML=a.length?`<div class="tiles">${tile(a.length,'open plays')}${tile((a.reduce((x,r)=>x+r.ev_pct,0)/a.length).toFixed(1)+'%','avg EV')}</div>
+ <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Logged price</th><th class="n">Playable to</th><th class="n">Fair odds</th><th class="n">EV %</th><th class="n">Model %</th><th class="n">Latest FD</th><th>Logged</th></tr>
+ ${a.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player} <span class="tag">${r.team||''}${r.questionable?' · Q':''}</span></td><td>${PROP[r.market]||r.market}${r.backtested_market?'':' <span class="tag">untested</span>'}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.playable_to!=null?odds(r.playable_to):'–'}</td><td class="n">${odds(r.fair_odds)}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.model_pct!=null?r.model_pct.toFixed(1):'–'}</td><td class="n">${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}</td><td class="tag">${r.logged_at}</td></tr>`).join('')}</table>`
+ :'<div class="empty">No open plays right now.</div>';
+ const g=d.graded,m=d.summary;
+ const sm=v=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':v<0?'-':''}$${Math.abs(v).toFixed(2)}</span>`;
+ document.getElementById('p2').innerHTML=g.length?`<div class="tiles">${tile(m.record||'0-0','record')}${tile((m.units>0?'+':'')+m.units,'units')}${tile((m.roi>0?'+':'')+m.roi+'%','ROI')}${tile(m.avg_ev+'%','avg EV at bet')}${tile(m.beat_close!=null?m.beat_close+'%':'–','beat FanDuel close')}${tile(sm(m.flat_pl),'flat P/L ($50 a play)')}${tile(sm(m.kelly_pl),'¼ Kelly P/L ($5k bank, $100 cap)')}</div>
+ ${d.by_tier.map(b=>`<div class="status" style="margin-bottom:6px">${b.market}: ${b.record}, ${sgn(b.units,2)}u, ROI ${sgn(b.roi)}%, beat close ${b.beat_close??'–'}%</div>`).join('')}
+ ${d.by_market.length?`<table style="margin-bottom:14px"><tr><th>Prop</th><th class="n">Plays</th><th>Record</th><th class="n">Units</th><th class="n">ROI %</th><th class="n">Flat P/L</th><th class="n">¼ Kelly P/L</th></tr>${d.by_market.map(b=>`<tr><td>${PROP[b.market]||b.market}</td><td class="n">${b.plays}</td><td>${b.record}</td><td class="n">${sgn(b.units,2)}</td><td class="n">${sgn(b.roi)}</td><td class="n">${sm(b.flat_pl)}</td><td class="n">${sm(b.kelly_pl)}</td></tr>`).join('')}</table>`:''}
+ <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">Close</th><th class="n">EV %</th><th class="n">Actual</th><th>Result</th><th class="n">Units</th><th class="n">Flat $</th><th class="n">¼ Kelly $ (stake)</th></tr>
+ ${g.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.last_price!=null?odds(r.last_price)+(r.last_line!=r.line?' @ '+r.last_line:''):'–'}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.actual??'–'}</td><td>${r.result}</td><td class="n">${sgn(r.profit,2)}</td><td class="n">${sm(r.flat_pl)}</td><td class="n">${sm(r.kelly_pl)} <span class="tag">$${(r.kelly_stake||0).toFixed(2)}</span></td></tr>`).join('')}</table>`
+ :'<div class="empty">No graded plays yet. Plays are graded a few hours after each game once stats post.</div>';
+ const w=d.weekly;
+ const opt=(v,f)=>v==null?'–':f(v);
+ const row=(label,r,run)=>`<tr><td>${label}</td><td class="n">${r.plays}</td><td class="n">${r.open}</td><td>${r.graded?r.record:'–'}</td><td class="n">${r.graded?sgn(r.units,2):'–'}</td><td class="n">${opt(r.roi,v=>sgn(v))}</td><td class="n">${opt(r.avg_ev,v=>v.toFixed(1))}</td><td class="n">${opt(r.avg_clv,v=>sgn(v,2))}</td><td class="n">${opt(r.beat_close,v=>v.toFixed(0)+'%')}</td><td class="n">${r.graded?sm(r.flat_pl):'–'}</td><td class="n">${r.graded?sm(r.kelly_pl):'–'}</td>${run?`<td class="n">${sm(r.flat_to_date)}</td><td class="n">${sm(r.kelly_to_date)}</td>`:''}</tr>`;
+ const head=(first,run)=>`<tr><th>${first}</th><th class="n">Plays</th><th class="n">Open</th><th>Record</th><th class="n">Units</th><th class="n">ROI %</th><th class="n">Avg EV %</th><th class="n">Avg CLV (pts)</th><th class="n">Beat close</th><th class="n">Flat P/L</th><th class="n">¼ Kelly P/L</th>${run?'<th class="n">Flat to date</th><th class="n">¼ Kelly to date</th>':''}</tr>`;
+ const t=w&&w.total;
+ document.getElementById('p3').innerHTML=t&&t.plays?`<div class="tiles">${tile(t.graded?t.record:'0-0','record')}${tile(t.graded?(t.units>0?'+':'')+t.units:'–','units')}${tile(opt(t.roi,v=>(v>0?'+':'')+v+'%'),'ROI')}${tile(opt(t.avg_clv,v=>(v>0?'+':'')+v.toFixed(2)),'avg CLV (pts)')}${tile(opt(t.beat_close,v=>v.toFixed(0)+'%'),'plays beating the close')}${tile(t.graded?sm(t.flat_pl):'–','flat P/L ($50 a play)')}${tile(t.graded?sm(t.kelly_pl):'–','¼ Kelly P/L ($5k bank, $100 cap)')}</div>
+ <table style="margin-bottom:14px">${head('Week',1)}${w.weeks.map(r=>row(r.week,r,1)).join('')}</table>
+ <table style="margin-bottom:8px">${head('Prop')}${w.props.map(r=>row(PROP[r.market]||r.market,r)).join('')}</table>
+ <div class="tag">CLV compares the price you logged with FanDuel's last price before kickoff, in implied-probability points; positive means you beat the close. If the line moved, a play beats the close when it moved your way. Weeks run Tuesday to Monday. Flat = $50 a play. ¼ Kelly = a quarter of the Kelly stake on a fixed $5,000 bankroll, capped at $100 a play.</div>`
+ :'<div class="empty">No plays logged yet.</div>';
+ LAST=d; kelly();
+}
+let LAST=null;
+const CAP=0.02, bankEl=document.getElementById('bank'), flatEl=document.getElementById('flat');
+bankEl.value=localStorage.bank||1000; flatEl.value=localStorage.flat||1;
+bankEl.oninput=flatEl.oninput=()=>{localStorage.bank=bankEl.value;localStorage.flat=flatEl.value;kelly()};
+const usd=v=>(v<0?'-':'')+'$'+Math.abs(v).toFixed(2);
+const susd=v=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${usd(v)}</span>`;
+const frac=(r,k)=>Math.min(CAP,(r.kelly||0)*k);
+function kelly(){
+ if(!LAST)return;
+ const B=+bankEl.value||0, F=(+flatEl.value||0)/100, a=LAST.active, g=LAST.graded.filter(r=>['win','loss','push'].includes(r.result));
+ const pct=v=>(100*v).toFixed(2)+'%';
+ let h=a.length?`<table style="margin-bottom:14px"><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">EV %</th><th class="n">Full Kelly</th><th class="n">Half Kelly</th><th class="n">Quarter Kelly</th><th class="n">Flat</th></tr>
+ ${a.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)}</td><td class="n">${odds(r.price)}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n tag">${pct(r.kelly||0)}</td><td class="n">${usd(B*frac(r,.5))} <span class="tag">${pct(frac(r,.5))}</span></td><td class="n"><b>${usd(B*frac(r,.25))}</b> <span class="tag">${pct(frac(r,.25))}</span></td><td class="n">${usd(B*F)}</td></tr>`).join('')}</table>`
+ :'<div class="empty">No open plays to size right now.</div>';
+ const strat=(name,f)=>{const st=g.map(r=>B*f(r)), pl=g.map((r,i)=>st[i]*r.profit), S=st.reduce((x,y)=>x+y,0), P=pl.reduce((x,y)=>x+y,0);
+  return `<tr><td>${name}</td><td class="n">${usd(S)}</td><td class="n">${susd(P)}</td><td class="n">${S?sgn(100*P/S):'–'}</td><td class="n">${B?sgn(100*P/B,2):'–'}</td><td class="n">${usd(B+P)}</td></tr>`};
+ h+=g.length?`<table><tr><th>Graded results (${g.length} plays)</th><th class="n">Total staked</th><th class="n">Profit</th><th class="n">ROI on staked %</th><th class="n">Bankroll change %</th><th class="n">Ending bankroll</th></tr>
+ ${strat(`Flat ${(+flatEl.value||0)}%`,r=>F)}${strat('Half Kelly (2% cap)',r=>frac(r,.5))}${strat('Quarter Kelly (2% cap)',r=>frac(r,.25))}</table>`
+ :'<div class="empty">No graded plays yet.</div>';
+ document.getElementById('k').innerHTML=h;
+}
+async function tennis(){
+ const t=await (await fetch('/api/tennis')).json(), el=document.getElementById('p5');
+ if(!t.available){el.innerHTML='<div class="empty">Tennis tracker folder not found (Documents\\Model\\tennis-longshots).</div>';return}
+ const L=t.last||{}, q=t.quota;
+ const res=r=>r.result==='dog_won'?'<span class="pos">dog won</span>':r.result==='fav_won'?'fav won':(r.result||'open');
+ const eloCell=r=>r.fav_elo!=null||r.dog_elo!=null?`${r.fav_elo??'–'} / ${r.dog_elo??'–'}${(r.fav_elo_n&&r.fav_elo_n<20)||(r.dog_elo_n&&r.dog_elo_n<20)?' <span class="tag" title="fewer than 20 rated matches">thin</span>':''}`:'–';
+ const eloRead=r=>r.elo_dog_pct!=null?r.elo_dog_pct+'%':'–';
+ const flagsTxt=r=>(r.flags||[]).filter(f=>f!=='utr_close').join(' ')||'–';
+ const rowsT=(src,rows,showTier)=>`<table><tr><th>Start</th><th>Event</th><th>Favourite</th><th>Dog</th><th class="n">Dog price</th><th class="n">Latest</th><th class="n">Elo fav / dog</th><th class="n">Elo dog win</th><th>Warning signs</th><th>Result</th><th class="n">Units</th></tr>${rows.map(r=>`<tr><td>${r.commence?new Date(r.commence).toLocaleString([], {weekday:'short',hour:'numeric',minute:'2-digit'}):''}</td><td>${showTier&&r.tier?r.tier+' · ':''}${r.tournament||''}</td><td>${r.favorite} <span class="tag">${odds(r.fav_price)}</span></td><td>${r.dog}</td><td class="n">${odds(r.dog_price)}</td><td class="n">${odds(r.last_dog_price)}</td><td class="n">${eloCell(r)}</td><td class="n">${eloRead(r)}</td><td class="tag">${flagsTxt(r)}${r.notes?' · '+r.notes:''}</td><td>${res(r)}</td><td class="n">${r.profit!==''&&r.profit!=null?sgn(+r.profit,2):'–'}</td></tr>`).join('')}</table>`;
+ const part=(title,x,src,showTier)=>{const s=x.summary;
+  return `<h3 style="font-size:15px;margin:18px 0 8px">${title}</h3>${x.hidden?`<div class="tag" style="margin-bottom:8px">Showing longshots with a warning sign on the favourite. ${x.hidden} without one are hidden but still tracked as the comparison baseline.</div>`:''}
+  <div class="tiles">${tile(s.logged,'longshots logged')}${tile(s.open,'open')}${tile(s.graded?s.dog_wins+'/'+s.graded:'–','dogs won')}${tile(s.graded?(s.units>0?'+':'')+s.units:'–','paper units')}${tile(s.roi!=null?(s.roi>0?'+':'')+s.roi+'%':'–','ROI')}${tile(s.beat_close!=null?s.beat_close+'%':'–','beat close')}</div>
+  ${(()=>{const op=x.rows.filter(r=>!r.result), gd=x.rows.filter(r=>r.result);return `<h3 style="font-size:13px;margin:14px 0 6px">Open (${op.length})</h3>${op.length?rowsT(src,op,showTier):'<div class="empty">No open longshots.</div>'}${gd.length?`<div class="tag" style="margin-top:8px">${gd.length} graded: see the Tennis results tab.</div>`:''}`})()}
+  ${SHOWALL&&x.unflagged_open&&x.unflagged_open.length?`<h3 style="font-size:13px;margin:14px 0 6px;color:var(--mute)">Open longshots with no warning sign yet</h3>${rowsT(src,x.unflagged_open,showTier)}`:''}`};
+ el.innerHTML=`<div class="status">Paper tracker of FanDuel underdogs at +500 or longer, checking the favourite for warning signs. Not bet picks.
+  Challenger/ITF scan: ${L.lowtier_scan||'pending'} (every 4h) · tour scan: ${L.tour_scan||'pending'} (every 30 min)${q?` · OddsPapi ${q[0]}/${q[1]} requests this month`:''}${t.running?' · running '+t.running:''}${t.error?` · <span class="err">${t.error}</span>`:''}</div>
+  <div class="tag" style="margin-top:6px">Elo: the internal rating (seeded from the Sackmann archive, updated with OddsPapi results, rebuilt every 6 hours). For information only: it is not a warning sign and doesn't filter anything. "thin" = a player with fewer than 20 rated matches.</div>
+  ${part('Challenger / WTA 125 / ITF',t.lowtier,'lowtier',true)}${part('ATP / WTA tour',t.tour,'tour',false)}`;
+}
+let SHOWALL=false;
+const pc=v=>v==null?'–':v.toFixed(1)+'%';
+const TRES=r=>r.result==='dog_won'?'<span class="pos">dog won</span>':r.result==='fav_won'?'fav won':r.result;
+const TGH='<tr><th>Date</th><th>Tier</th><th>Tournament</th><th>Favourite</th><th>Dog</th><th class="n">Logged dog</th><th class="n">Close</th><th>Result</th><th class="n">Units</th><th class="n">CLV pts</th><th>Flags</th></tr>';
+const tgRow=r=>`<tr><td>${r.commence?new Date(r.commence).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''}</td><td>${r.tier||(r.source==='tour'?'ATP/WTA':'')}</td><td>${(r.tournament||'').replace(/ Men Singles| Women Singles/,'')}</td><td>${r.favorite} <span class="tag">${odds(r.fav_price)}</span></td><td>${r.dog}</td><td class="n">${odds(r.dog_price)}</td><td class="n">${odds(r.close)}</td><td>${TRES(r)}</td><td class="n">${r.profit!==''&&r.profit!=null?sgn(+r.profit,2):'–'}</td><td class="n">${r.clv_pts!==''&&r.clv_pts!=null?sgn(+r.clv_pts,1):'–'}</td><td class="tag">${(r.flags||[]).join(' ')||'–'}</td></tr>`;
+let TBY={}, TOPEN=new Set();
+function tgTog(tr){const k=tr.dataset.k, s=tr.nextElementSibling; s.hidden=!s.hidden; tr.querySelector('.car').textContent=s.hidden?'▸':'▾'; s.hidden?TOPEN.delete(k):TOPEN.add(k)}
+function repTable(title,x,src){
+ if(!x)return '';
+ if(x.error)return `<h3 style="font-size:15px;margin:18px 0 8px">${title}</h3><div class="err">${x.error}</div>`;
+ return `<h3 style="font-size:15px;margin:18px 0 8px">${title} <span class="tag">${x.logged} logged · ${x.graded} graded${x.files?' · '+x.files.map(f=>f.file+' ('+f.rows+')').join(', '):''}</span></h3>
+ ${x.lines.length?`<table style="margin-bottom:10px"><tr><th>Group</th><th class="n">n</th><th class="n">Dogs won</th><th class="n">Dog win %</th><th class="n">Logged implied</th><th class="n">Close implied</th><th class="n">Units</th><th class="n">ROI %</th><th class="n">CLV pts</th></tr>${x.lines.map(l=>{const k=src+'|'+l.group, op=TOPEN.has(k), ps=src&&l.ids?l.ids.map(i=>TBY[src+'|'+i]).filter(Boolean).sort((a,b)=>(b.commence||'').localeCompare(a.commence||'')):null;
+  return `<tr${ps?` data-k="${k}" onclick="tgTog(this)" style="cursor:pointer"`:''}><td>${ps?`<span class="car">${op?'▾':'▸'}</span> `:''}${l.group}</td><td class="n">${l.n}</td><td class="n">${l.dog_wins}</td><td class="n">${pc(l.dog_win_pct)}</td><td class="n">${pc(l.logged_pct)}</td><td class="n">${pc(l.close_pct)}</td><td class="n">${sgn(l.units,2)}</td><td class="n">${sgn(l.roi)}</td><td class="n">${l.clv!=null?sgn(l.clv,2):'–'}</td></tr>`+(ps?`<tr${op?'':' hidden'}><td colspan="9" style="padding:8px 12px 14px;background:color-mix(in srgb,var(--acc) 4%,transparent)"><table>${TGH}${ps.map(tgRow).join('')}</table></td></tr>`:'')}).join('')}</table>`:'<div class="empty">Nothing graded yet.</div>'}`;
+}
+async function tresults(){
+ const el=document.getElementById('p6');let t;
+ try{t=await (await fetch('/api/tennis_results')).json()}catch(e){el.innerHTML='<div class="empty">Could not load tennis results.</div>';return}
+ if(!t.available){el.innerHTML='<div class="empty">Tennis tracker folder not found (Documents\\Model\\tennis-longshots).</div>';return}
+ const g=t.graded||[], lv=t.live||{}, now=Date.now();
+ TBY={}; g.forEach(r=>TBY[r.source+'|'+r.match_id]=r);
+ const g24=g.filter(r=>r.commence&&now-new Date(r.commence)<=864e5);
+ el.innerHTML=`${t.error?`<div class="err">${t.error}</div>`:''}<div class="status">Paper results only, not bet picks. Graded live longshots that started in the last 24 hours, newest first, then the same summary as <code>lowtier.py report</code>. Click a group row to list its graded plays.</div>
+ <h3 style="font-size:15px;margin:18px 0 8px">Graded in the last 24 hours (${g24.length}) <span class="tag">${g.length} graded in total</span></h3>
+ ${g24.length?`<table>${TGH}${g24.map(tgRow).join('')}</table>`:'<div class="empty">No plays graded from the last 24 hours. Open a group below to see older ones.</div>'}
+ ${repTable('Live log: Challenger / ITF',lv.lowtier,'lowtier')}${repTable('Live log: ATP / WTA',lv.tour,'tour')}${repTable('Backtests combined (de-duplicated by match)',t.backtest)}
+ <div class="tag" style="margin-top:6px">Logged / close implied = average FanDuel implied win chance for the dog at entry / at the start. A warning sign only matters if dog win % clearly beats close implied over a few hundred matches. dog_steamed beats the close by construction, so judge it on win % vs close, not CLV.</div>`;
+}
+async function saveUtr(inp){
+ const tr=inp.closest('tr'), ins=tr.querySelectorAll('input.utr');
+ await fetch('/api/utr',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:inp.dataset.src,match_id:inp.dataset.id,fav_utr:ins[0].value,dog_utr:ins[1].value})});
+ if(ins[0].value&&ins[1].value)tennis();
+}
+let KD=null;
+async function kalshi(){
+ const el=document.getElementById('p7');
+ try{KD=await (await fetch('/api/kalshi')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the Kalshi tracker.</div>';return}
+ kalshiRender();
+}
+function kalshiRender(){
+ const el=document.getElementById('p7'), k=KD; if(!k)return;
+ const pre=(document.getElementById('kpre')||{}).checked, big=(document.getElementById('kbig')||{}).checked;
+ const c=v=>v==null?'–':Math.round(v*100)+'¢', pc=v=>v==null?'–':v.toFixed(1)+'%';
+ const sumT=ph=>`<table style="margin-bottom:14px"><tr><th>${ph} rule</th><th>Side copied</th><th class="n">Orders</th><th class="n">Copy bets</th><th class="n">Settled</th><th class="n">Won vs implied</th><th class="n">P/L at next price (u)</th><th class="n">ROI next</th><th class="n">P/L at order price (u)</th><th class="n">ROI order</th></tr>${k.summary.filter(s=>s.phase===ph).map(s=>`<tr><td>${s.rule}</td><td>${s.side}</td><td class="n">${s.orders}</td><td class="n">${s.copy_bets}</td><td class="n">${s.settled}</td><td class="n">${s.settled?s.wins+' / '+s.settled+' vs '+pc(s.implied):'–'}</td><td class="n">${s.pl_next!=null?sgn(s.pl_next,2):'–'}</td><td class="n">${s.roi_next!=null?sgn(s.roi_next)+'%':'–'}</td><td class="n">${s.pl_own!=null?sgn(s.pl_own,2):'–'}</td><td class="n">${s.roi_own!=null?sgn(s.roi_own)+'%':'–'}</td></tr>`).join('')}</table>`;
+ const rows=k.recent.filter(r=>(!pre||r.in_play_est==='0')&&(!big||r.usd>=2500)).slice(0,200);
+ el.innerHTML=`${k.error?`<div class="err">${k.error}</div>`:''}<div class="status">Paper tracking only, not picks, no alerts. Unusually large single Kalshi orders on Challenger / ITF matches (Kalshi trades are anonymous, so this is order size, not accounts). Tracker ${k.tracker_running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · ${k.total} orders logged since ${k.since?new Date(k.since).toLocaleString():'–'} · ${k.today} today.</div>
+ <div class="tag" style="margin:8px 0">Copy bet = the first order per match that meets the rule, copied at the next same-side Kalshi price (incl. fee). The backtest hint being checked: pre-match $2,500+ / $5,000+ orders on the dog (only 34 and 16 backtest bets). In-play uses Kalshi's scheduled start, which is often off.</div>
+ ${sumT('pre-match')}${sumT('in-play')}
+ <h3 style="font-size:15px;margin:18px 0 8px">Recent large orders <label class="tag" style="margin-left:12px"><input type="checkbox" id="kpre" ${pre?'checked':''} onchange="kalshiRender()"> pre-match only</label> <label class="tag" style="margin-left:8px"><input type="checkbox" id="kbig" ${big?'checked':''} onchange="kalshiRender()"> $2,500+ only</label></h3>
+ ${rows.length?`<table><tr><th>Time</th><th>Tier</th><th>Backed</th><th>vs</th><th>Side</th><th class="n">Size</th><th class="n">Price</th><th class="n">Pre-match</th><th>Phase</th><th>Rule</th><th class="n">Next price</th><th>Result</th><th class="n">P/L next (u)</th></tr>${rows.map(r=>`<tr><td>${new Date(r.trade_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</td><td>${r.tier}</td><td>${r.player}</td><td class="tag">${r.opponent}</td><td>${r.side||'–'}</td><td class="n">$${Math.round(r.usd).toLocaleString()}</td><td class="n">${c(r.price)}</td><td class="n">${c(r.pre_price)}</td><td>${r.in_play_est==='1'?'in-play':'pre-match'}</td><td class="tag">${r.rule}</td><td class="n">${c(r.next_price)}</td><td>${r.result||'open'}</td><td class="n">${r.pl_next!=null?sgn(r.pl_next,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty">No large orders match the filter yet.</div>'}`;
+}
+setInterval(()=>{if(!document.getElementById('p7').hidden)kalshi()},60000);
+setInterval(()=>{if(!document.getElementById('p6').hidden)tresults()},120000);
+setInterval(()=>{if(!document.getElementById('p5').hidden)tennis()},60000);
+load();setInterval(load,60000);
+</script></body></html>"""
+
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path.startswith("/api/tennis_results"):
+            import tennis
+            try:
+                body = json.dumps(tennis.results()).encode()
+            except Exception as e:
+                body = json.dumps({"available": True, "error": f"{type(e).__name__}: {e}", "live": {}, "graded": []}).encode()
+            ctype = "application/json"
+        elif self.path.startswith("/api/kalshi"):
+            try:
+                import tennis
+                if tennis.DIR not in sys.path:
+                    sys.path.insert(0, tennis.DIR)
+                import kalshi_tracker
+                body = json.dumps(kalshi_tracker.view()).encode()
+            except Exception as e:
+                body = json.dumps({"error": f"{type(e).__name__}: {e}", "summary": [], "recent": []}).encode()
+            ctype = "application/json"
+        elif self.path.startswith("/api/tennis"):
+            import tennis
+            body, ctype = json.dumps(tennis.data()).encode(), "application/json"
+        elif self.path.startswith("/api"):
+            body, ctype = json.dumps(data()).encode(), "application/json"
+        else:
+            # phones get the app-style page (mobile.html); /desktop forces the desktop page, /m the mobile one
+            ua = (self.headers.get("User-Agent") or "").lower()
+            p = self.path.split("?")[0]
+            mobile = p == "/m" or (p != "/desktop" and any(k in ua for k in ("iphone", "android", "mobile")))
+            if mobile:
+                with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mobile.html"), encoding="utf-8") as f:
+                    body = f.read().encode()
+            else:
+                body = PAGE.encode()
+            ctype = "text/html; charset=utf-8"
+        self.send_response(200); self.send_header("Content-Type", ctype); self.end_headers(); self.wfile.write(body)
+    def do_POST(self):
+        # only endpoint that writes: hand-entered UTR ratings for a tennis match
+        if self.path.startswith("/api/utr"):
+            import tennis
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                b = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
+                tennis.save_utr(b.get("source"), b.get("match_id"), b.get("fav_utr"), b.get("dog_utr"))
+                code, body = 200, b'{"ok":true}'
+            except Exception as e:
+                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
+        else:
+            code, body = 404, b"{}"
+        self.send_response(code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--every", type=float, default=15, help="minutes between scans")
+    ap.add_argument("--hours", type=float, default=72, help="scan games starting within this many hours")
+    ap.add_argument("--port", type=int, default=8050)
+    ap.add_argument("--view-only", action="store_true")
+    a = ap.parse_args()
+    if not a.view_only:
+        threading.Thread(target=worker, args=(a.every, a.hours), daemon=True).start()
+        threading.Thread(target=grader, daemon=True).start()
+        import tennis; tennis.start()
+    url = f"http://localhost:{a.port}"
+    print(f"Dashboard at {url}  (Ctrl+C to stop)")
+    ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()

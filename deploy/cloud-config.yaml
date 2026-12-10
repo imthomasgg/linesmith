@@ -1,0 +1,49 @@
+#cloud-config
+# Paste this whole file into Hetzner's "Cloud config" box when creating the server.
+# Replace PASTE_TAILSCALE_AUTH_KEY_HERE with a Tailscale auth key first (one line below).
+timezone: America/New_York
+package_update: true
+package_upgrade: true
+packages: [git, python3-venv, python3-pip, tmux, curl, ufw, nano]
+users:
+  - default
+  - name: linesmith
+    shell: /bin/bash
+    lock_passwd: true
+write_files:
+  - path: /usr/local/sbin/linesmith-finish
+    permissions: "0755"
+    content: |
+      #!/usr/bin/env bash
+      # Finishes setup. Run once as root:  linesmith-finish
+      set -euo pipefail
+      U=linesmith; R=/srv/linesmith; REPO=git@github.com:imthomasgg/linesmith.git
+      install -d -o $U -g $U -m 700 /home/$U/.ssh
+      [ -f /home/$U/.ssh/id_ed25519 ] || runuser -u $U -- ssh-keygen -q -t ed25519 -N "" -C linesmith-server -f /home/$U/.ssh/id_ed25519
+      runuser -u $U -- bash -c 'ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null'
+      if ! runuser -u $U -- git ls-remote "$REPO" >/dev/null 2>&1; then
+        echo; echo "STEP A. Open https://github.com/imthomasgg/linesmith/settings/keys/new"
+        echo "        Title: server.  Key: copy the line below.  Leave 'Allow write access' unticked.  Add key."
+        echo; cat /home/$U/.ssh/id_ed25519.pub; echo
+        echo "Waiting for GitHub to accept the key..."
+        until runuser -u $U -- git ls-remote "$REPO" >/dev/null 2>&1; do sleep 5; done
+      fi
+      echo "GitHub OK."
+      [ -d $R/.git ] || { mkdir -p $R; chown $U: $R; runuser -u $U -- git clone -q "$REPO" $R; }
+      $R/deploy/setup.sh
+      echo; echo "STEP B. Paste your keys into the file that opens now, then press Ctrl+O, Enter, Ctrl+X."
+      read -rp "Press Enter to open it..." _
+      nano /etc/linesmith.env
+      echo; echo "STEP C. Sign Claude in. Follow the link it shows, then type /exit when it says you are logged in."
+      [ -x /home/$U/.local/bin/claude ] || runuser -l $U -c 'curl -fsSL https://claude.ai/install.sh | bash'
+      read -rp "Press Enter to start Claude..." _
+      runuser -l $U -c "cd $R && ~/.local/bin/claude" || true
+      systemctl enable --now linesmith-rc
+      echo; echo "ALL DONE. Tell Claude in your project thread: server ready."
+runcmd:
+  - curl -fsSL https://tailscale.com/install.sh | sh
+  - tailscale up --ssh --hostname=linesmith --authkey=PASTE_TAILSCALE_AUTH_KEY_HERE
+  - ufw default deny incoming
+  - ufw default allow outgoing
+  - ufw allow in on tailscale0
+  - ufw --force enable

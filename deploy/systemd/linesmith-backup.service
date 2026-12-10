@@ -1,0 +1,6 @@
+[Unit]
+Description=Nightly snapshot of tracking data
+
+[Service]
+Type=oneshot
+ExecStart=/srv/linesmith/deploy/backup.sh

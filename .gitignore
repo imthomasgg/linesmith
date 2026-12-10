@@ -1,0 +1,27 @@
+# Data and outputs live on the server only, never in git
+**/data/
+**/tracking/
+**/logs/
+**/analysis/out/
+**/analysis/ext/
+**/tests/tmp_tracking/
+props_v2_bets.csv
+*.csv
+*.jsonl
+*.parquet
+*.log
+*.pid
+*.stdout
+*.stderr
+# Secrets
+*_key.txt
+discord_webhook*
+.env
+*.env
+# Python and editor junk
+.venv/
+__pycache__/
+*.pyc
+*.bak*
+backup_before_v4/
+tracker_backup.py

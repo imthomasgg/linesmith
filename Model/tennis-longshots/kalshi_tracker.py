@@ -1,0 +1,340 @@
+"""Paper tracker: unusually large single orders on Kalshi Challenger / ITF men / ITF women match markets.
+Public read-only Kalshi API only (no account, no key, no trading). Not on the dashboard, no notifications.
+Logs to tracking/kalshi_big_trades.csv. Run: python kalshi_tracker.py [--once]
+Kalshi trades are anonymous, so this tracks order size only (no accounts).
+
+Order = fills in one market, same taker side, same second. Flagged if any rule holds:
+  10x the market's median order so far (20+ earlier orders) and $500+;  $1,000+  ($2,500+ / $5,000+ noted in 'rule').
+Side: dog/fav by the Kalshi price at the scheduled start (or at first sight if later). In-play is estimated from Kalshi's
+scheduled time, which is often off for lower tiers. next_price = first trade on the same side 30+ s later (copy price);
+P/L per 1 unit at next_price incl. Kalshi's taker fee (7% x P x (1-P))."""
+import bisect, csv, json, os, sys, time, urllib.error, urllib.request
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+B = "https://api.elections.kalshi.com/trade-api/v2"
+SERIES = {"KXATPCHALLENGERMATCH": "Challenger", "KXITFMATCH": "ITF Men", "KXITFWMATCH": "ITF Women"}
+CSV = os.path.join(HERE, "tracking", "kalshi_big_trades.csv")
+LOG = os.path.join(HERE, "tracking", "kalshi_tracker.log")
+PID = os.path.join(HERE, "tracking", "kalshi_tracker.pid")
+COLS = ["logged_at", "trade_time", "tier", "event", "market", "order_side", "player", "opponent", "side", "usd", "contracts",
+        "price", "pre_price", "in_play_est", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
+        "result", "pl_next", "pl_own"]
+FEE = 0.07
+GAP = 0.25
+CYCLE = 60
+
+
+def log(s):
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+
+
+def get(path):
+    for i in range(5):
+        wait = GAP - (time.time() - get.last)
+        if wait > 0:
+            time.sleep(wait)
+        get.last = time.time()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(B + path, headers={
+                    "Accept": "application/json", "User-Agent": "research paper tracker (read-only)"}), timeout=60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                time.sleep(5 * (i + 1)); continue
+            if e.code >= 500:
+                time.sleep(10); continue
+            log(f"HTTP {e.code} {path[:100]}"); return None
+        except Exception as e:
+            log(f"{e} {path[:100]}"); time.sleep(10)
+    return None
+get.last = 0
+
+
+def ts(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def iso(u):
+    return datetime.fromtimestamp(u, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def fee(p):
+    return FEE * p * (1 - p)
+
+
+def pl(p, won):
+    if p is None or won is None:
+        return ""
+    c = p + fee(p)
+    return round((1 - c) / c if won else -1.0, 4)
+
+
+def rule_of(usd, med):
+    r = []
+    if usd >= 500 and med is not None and usd >= 10 * med:
+        r.append("10x median")
+    for v in (5000, 2500, 1000):
+        if usd >= v:
+            r.append(f"${v:,}+"); break
+    return "; ".join(r)
+
+
+class Tracker:
+    def __init__(self):
+        self.mk = {}       # ticker -> dict(info, last_ts, seen_ids, sizes, trades[(u, side, yes_price)])
+        self.ev = {}       # event -> [tickers]
+        self.pending = []  # rows waiting for next_price
+        self.first = set() # (event, phase, side) already flagged once
+        self.rows = self.load_rows()
+        for r in self.rows:
+            if r["first_of_match"] == "1":
+                self.first.add((r["event"], r["in_play_est"], r["side"]))
+
+    def load_rows(self):
+        if not os.path.exists(CSV):
+            return []
+        with open(CSV, encoding="utf-8", newline="") as f:
+            return list(csv.DictReader(f))
+
+    def save(self):
+        tmp = CSV + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, COLS); w.writeheader(); w.writerows(self.rows)
+        os.replace(tmp, CSV)
+
+    def list_open(self):
+        out = {}
+        for s, tier in SERIES.items():
+            cur = ""
+            for _ in range(5):
+                d = get(f"/markets?series_ticker={s}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
+                if not d:
+                    break
+                for m in d.get("markets") or []:
+                    out[m["ticker"]] = m | {"tier": tier}
+                cur = d.get("cursor")
+                if not cur:
+                    break
+        return out
+
+    def trades(self, ticker, min_ts=None, pages=20):
+        out, cur = [], ""
+        for _ in range(pages):
+            d = get(f"/markets/trades?ticker={ticker}&limit=1000" + (f"&min_ts={int(min_ts)}" if min_ts else "") +
+                    (f"&cursor={cur}" if cur else ""))
+            if not d:
+                return None
+            out += d.get("trades") or []
+            cur = d.get("cursor")
+            if not cur:
+                break
+        return sorted(out, key=lambda t: t["created_time"])
+
+    def price_dog(self, event, ticker, upto):
+        """(price of this market's yes side, is it the dog) at time `upto`, from both markets' trades."""
+        ms = self.ev.get(event, [])
+        best = None
+        for t in ms:
+            for u, side, yp in self.mk[t]["trades"]:
+                if u <= upto and (best is None or u >= best[0]):
+                    best = (u, yp if t == ticker else 1 - yp)
+        return None if best is None else best[1]
+
+    def on_trades(self, ticker, new, seed=False):
+        m = self.mk[ticker]
+        now = time.time()
+        # aggregate to orders (same second, same taker side); only trades at least 5 s old, the rest wait for next cycle
+        orders = []
+        for t in new:
+            if t["trade_id"] in m["seen"]:
+                continue
+            u = ts(t["created_time"])
+            if not seed and u > now - 5:
+                continue
+            m["seen"].add(t["trade_id"])
+            yp, c, side = float(t["yes_price_dollars"]), float(t["count_fp"]), t["taker_side"]
+            m["trades"].append((u, side, yp))
+            m["last_ts"] = max(m["last_ts"], u)
+            paid = c * (yp if side == "yes" else 1 - yp)
+            if orders and int(orders[-1][0]) == int(u) and orders[-1][1] == side:
+                o = orders[-1]; orders[-1] = (o[0], side, o[2] + paid, o[3] + c, yp)
+            else:
+                orders.append((u, side, paid, c, yp))
+        m["trades"].sort()
+        for u, side, usd, c, yp in orders:
+            arr = m["sizes"]
+            med = arr[len(arr) // 2] if len(arr) >= 20 else None
+            bisect.insort(arr, usd)
+            if seed:
+                continue
+            r = rule_of(usd, med)
+            if not r:
+                continue
+            info = m["info"]
+            start = ts(info.get("occurrence_datetime") or info["expected_expiration_time"])
+            event = info["event_ticker"]
+            pre = self.price_dog(event, ticker, min(start, u - 1))
+            on_yes = side == "yes"
+            p_side = yp if on_yes else 1 - yp  # price of the side the order bought
+            # the side bought = this market's player (yes) or the opponent (no); dog = that player's pre price < 0.5
+            pre_side = None if pre is None else (pre if on_yes else 1 - pre)
+            sd = "" if pre_side is None else ("dog" if pre_side < 0.5 else "fav")
+            others = [t for t in self.ev.get(event, []) if t != ticker]
+            player = info.get("yes_sub_title") if on_yes else (self.mk[others[0]]["info"].get("yes_sub_title") if others else "")
+            opp = (self.mk[others[0]]["info"].get("yes_sub_title") if others else "") if on_yes else info.get("yes_sub_title")
+            ip = "1" if u >= start + 120 else "0"
+            key = (event, ip, sd)
+            first = "1" if sd and key not in self.first else "0"
+            if first == "1":
+                self.first.add(key)
+            row = {"logged_at": iso(now), "trade_time": iso(u), "tier": info["tier"], "event": event, "market": ticker, "order_side": side,
+                   "player": player, "opponent": opp, "side": sd, "usd": round(usd, 2), "contracts": round(c, 2),
+                   "price": round(p_side, 4), "pre_price": "" if pre_side is None else round(pre_side, 4),
+                   "in_play_est": ip, "rule": r, "market_median_usd": "" if med is None else round(med, 2),
+                   "first_of_match": first, "next_price": "", "next_time": "", "result": "", "pl_next": "", "pl_own": ""}
+            self.rows.append(row)
+            self.pending.append((row, ticker, on_yes, u))
+
+    def fill_next(self):
+        keep = []
+        for row, ticker, on_yes, u in self.pending:
+            event = self.mk[ticker]["info"]["event_ticker"]
+            best = None
+            for t in self.ev.get(event, []):
+                same_player = (t == ticker) == on_yes  # this market's yes side is the player the big order backed
+                for v, side, yp in self.mk[t]["trades"]:
+                    if v >= u + 30 and (side == "yes") == same_player:
+                        if best is None or v < best[0]:
+                            best = (v, yp if same_player else 1 - yp)
+                        break
+            if best:
+                row["next_price"], row["next_time"] = round(best[1], 4), iso(best[0])
+            elif time.time() - u < 6 * 3600:
+                keep.append((row, ticker, on_yes, u))
+        self.pending = keep
+
+    def settle(self):
+        open_rows = [r for r in self.rows if r["result"] == ""]
+        markets = {r["market"] for r in open_rows}
+        res = {}
+        for t in markets:
+            if t in self.mk and self.mk[t].get("open"):
+                continue
+            d = get(f"/markets/{t}")
+            m = (d or {}).get("market") or {}
+            if m.get("result") in ("yes", "no"):
+                res[t] = m["result"]
+        for r in open_rows:
+            if r["market"] not in res:
+                continue
+            yes_won = res[r["market"]] == "yes"
+            won = yes_won if r["order_side"] == "yes" else not yes_won
+            r["result"] = "won" if won else "lost"
+            r["pl_next"] = pl(float(r["next_price"]) if r["next_price"] else None, won)
+            r["pl_own"] = pl(float(r["price"]), won)
+
+    def cycle(self):
+        opn = self.list_open()
+        for t in self.mk.values():
+            t["open"] = t["info"]["ticker"] in opn
+        for t, m in opn.items():
+            if t not in self.mk:
+                self.mk[t] = {"info": m, "last_ts": 0, "seen": set(), "sizes": [], "trades": [], "vol": None, "open": True}
+                self.ev.setdefault(m["event_ticker"], []).append(t)
+                tr = self.trades(t)
+                if tr is not None:
+                    self.on_trades(t, tr, seed=True)
+                    self.mk[t]["vol"] = m.get("volume_fp")
+                continue
+            x = self.mk[t]
+            x["info"] = m | {"tier": x["info"]["tier"]}
+            if m.get("volume_fp") != x["vol"]:
+                tr = self.trades(t, min_ts=max(0, x["last_ts"] - 2), pages=5)
+                if tr is not None:
+                    self.on_trades(t, tr)
+                    x["vol"] = m.get("volume_fp")
+        self.fill_next()
+        self.settle()
+        self.save()
+        # forget closed markets once their rows are settled and no next-price is pending
+        live = {r["market"] for r in self.rows if r["result"] == ""} | {p[1] for p in self.pending}
+        for t in [t for t, m in self.mk.items() if not m["open"] and t not in live]:
+            ev = self.mk[t]["info"]["event_ticker"]
+            del self.mk[t]
+            self.ev[ev] = [z for z in self.ev.get(ev, []) if z != t]
+
+
+VIEW_RULES = [("$5,000+", lambda r: r["usd"] >= 5000), ("$2,500+", lambda r: r["usd"] >= 2500),
+              ("$1,000+", lambda r: r["usd"] >= 1000), ("10x median, $500+", lambda r: "10x median" in r["rule"])]
+
+
+def view(recent=1500):
+    """Read-only summary of tracking/kalshi_big_trades.csv for the dashboard (no API calls).
+    Copy bets = the first order per match, phase and side that meets each rule (as in the backtest)."""
+    rows = []
+    if os.path.exists(CSV):
+        with open(CSV, encoding="utf-8", newline="") as f:
+            for r in csv.DictReader(f):
+                try:
+                    r["usd"] = float(r["usd"]); r["price"] = float(r["price"])
+                except (TypeError, ValueError):
+                    continue
+                for k in ("next_price", "pre_price", "pl_next", "pl_own", "contracts"):
+                    r[k] = float(r[k]) if r.get(k) not in ("", None) else None
+                rows.append(r)
+    rows.sort(key=lambda r: r["trade_time"])
+    summary = []
+    for phase, ph in (("pre-match", "0"), ("in-play", "1")):
+        for side in ("dog", "fav"):
+            for name, f in VIEW_RULES:
+                seen, bets, n_all = set(), [], 0
+                for r in rows:
+                    if r["in_play_est"] != ph or r["side"] != side or not f(r):
+                        continue
+                    n_all += 1
+                    if r["event"] in seen:
+                        continue
+                    seen.add(r["event"]); bets.append(r)
+                s = [b for b in bets if b["result"] in ("won", "lost")]
+                sn = [b for b in s if b["pl_next"] is not None]
+                summary.append({
+                    "phase": phase, "side": side, "rule": name, "orders": n_all, "copy_bets": len(bets),
+                    "settled": len(s), "wins": sum(b["result"] == "won" for b in s),
+                    "implied": round(100 * sum(b["next_price"] for b in sn) / len(sn), 1) if sn else None,
+                    "pl_next": round(sum(b["pl_next"] for b in sn), 2) if sn else None,
+                    "roi_next": round(100 * sum(b["pl_next"] for b in sn) / len(sn), 1) if sn else None,
+                    "pl_own": round(sum(b["pl_own"] for b in s if b["pl_own"] is not None), 2) if s else None,
+                    "roi_own": round(100 * sum(b["pl_own"] for b in s if b["pl_own"] is not None) / len(s), 1) if s else None})
+    keep = ("trade_time", "tier", "event", "player", "opponent", "side", "usd", "price", "pre_price", "in_play_est",
+            "rule", "next_price", "result", "pl_next", "pl_own")
+    last = [{k: r.get(k) for k in keep} for r in rows[-recent:]][::-1]
+    started = rows[0]["trade_time"] if rows else None
+    alive = os.path.exists(LOG) and time.time() - os.path.getmtime(LOG) < 600
+    return {"summary": summary, "recent": last, "total": len(rows), "since": started, "tracker_running": alive,
+            "today": sum(1 for r in rows if r["trade_time"][:10] == iso(time.time())[:10])}
+
+
+def main():
+    os.makedirs(os.path.dirname(CSV), exist_ok=True)
+    once = "--once" in sys.argv
+    if not once:
+        open(PID, "w").write(str(os.getpid()))
+    T = Tracker()
+    log(f"start pid {os.getpid()}")
+    while True:
+        t0 = time.time()
+        try:
+            T.cycle()
+        except Exception as e:
+            log(f"cycle error: {e!r}")
+        if once:
+            break
+        n = sum(1 for r in T.rows if r["logged_at"][:10] == iso(time.time())[:10])
+        log(f"cycle {time.time() - t0:.0f}s, {len(T.mk)} markets, {n} rows today")
+        time.sleep(max(5, CYCLE - (time.time() - t0)))
+
+
+if __name__ == "__main__":
+    main()

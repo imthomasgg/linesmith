@@ -1,0 +1,8 @@
+[Unit]
+Description=Ping Healthchecks.io when each job is healthy
+
+[Service]
+Type=oneshot
+User=linesmith
+EnvironmentFile=/etc/linesmith.env
+ExecStart=/usr/bin/python3 /srv/linesmith/deploy/health.py

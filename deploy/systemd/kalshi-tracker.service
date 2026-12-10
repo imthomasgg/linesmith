@@ -1,0 +1,17 @@
+[Unit]
+Description=Kalshi big-order paper tracker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=linesmith
+WorkingDirectory=/srv/linesmith/Model/tennis-longshots
+EnvironmentFile=/etc/linesmith.env
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/usr/bin/mkdir -p /srv/linesmith/Model/tennis-longshots/tracking
+ExecStart=/srv/linesmith/.venv/bin/python -u kalshi_tracker.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,29 @@
+# linesmith
+
+NFL props tracker, tennis longshot trackers and the Kalshi paper tracker, plus the dashboard that runs them.
+GitHub `main` is the source of truth. The server runs whatever is on `main`, once it passes the tests.
+
+## Layout
+- `nfl-props-tracker/`: `dashboard.py` (web page on 127.0.0.1:8050, NFL scan every 15 min, grader every 5 min, tennis jobs via `tennis.py`), models, backtests.
+- `Model/tennis-longshots/`: `lowtier.py`, `longshots.py`, `kalshi_tracker.py`, `fd_kalshi_paper.py`, research in `analysis/`, tests in `tests/`.
+  `tennis.py` finds it at `../Model/tennis-longshots`, so keep the two folders side by side.
+- `deploy/`: server setup and automation.
+
+Data (`tracking/`, `data/`, `analysis/out`, `analysis/data`, `analysis/ext`, `props_v2_bets.csv`) stays on the server and is never committed.
+
+## How changes go live
+1. Push to `main` (bug fixes directly after their tests pass; features through a pull request).
+2. Every 2 minutes the server (`deploy/update.sh`) fetches `main`. A new commit is tested in a scratch copy (`deploy/test.sh`).
+3. Pass: the live copy moves to it, and only what changed restarts (the dashboard waits for a running scan to finish; a `mobile.html`-only change needs no restart). Fail: the old version keeps running and Discord gets one message.
+
+## Server
+- Hetzner CX33, Ubuntu 24.04, time zone America/New_York, reachable only over Tailscale (`https://linesmith.<tailnet>.ts.net`).
+- Services: `linesmith` (dashboard), `kalshi-tracker`, `linesmith-rc` (Claude Remote Control).
+  Timers: `linesmith-update` (2 min), `linesmith-health` (5 min, Healthchecks.io pings), `linesmith-backup` (4:15 AM).
+- Keys live in `/etc/linesmith.env`: `ODDS_API_KEY`, `ODDSPAPI_KEY`, `DISCORD_WEBHOOK`, `HC_NFL`, `HC_TENNIS`, `HC_KALSHI`.
+- First-time setup: create the server with `deploy/cloud-config.yaml`, then run `linesmith-finish` as root.
+
+Useful commands: `systemctl status linesmith kalshi-tracker`, `journalctl -u linesmith -n 100`,
+`cat /var/lib/linesmith/deploy.log`, `cat /var/lib/linesmith/last_test.log`.
+
+`nfl-props-tracker/start_dashboard.ps1` and `SETUP_WINDOWS.md` are the old Windows PC launcher, kept for reference.

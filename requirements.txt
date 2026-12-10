@@ -1,0 +1,7 @@
+# Pinned for the server (Ubuntu 24.04, Python 3.12). Tests pass on these.
+pandas==3.0.5
+numpy==2.5.3
+scikit-learn==1.10.0
+scipy==1.18.1
+pyarrow==26.0.1
+openpyxl==3.1.5
