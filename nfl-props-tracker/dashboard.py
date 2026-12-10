@@ -133,6 +133,8 @@ h1{font-size:20px;margin:0;font-weight:800;letter-spacing:-.01em;display:flex;al
 nav{display:flex;gap:6px;padding:14px 24px 0}
 nav button{background:var(--card);box-shadow:var(--shadow);border:0;border-radius:10px;padding:8px 16px;font:inherit;color:var(--mute);cursor:pointer}
 nav button:hover{color:var(--ink)}
+.seg{display:flex;gap:6px;margin:0 0 14px}.seg button{background:var(--card);box-shadow:var(--shadow);border:0;border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;color:var(--mute);cursor:pointer}.seg button.on{background:color-mix(in srgb,var(--acc) 14%,var(--card));color:var(--acc);font-weight:600}
+h3.sec{font-size:15px;margin:22px 0 8px}
 nav button.on{background:linear-gradient(135deg,var(--acc),var(--acc2));color:#fff;font-weight:600}
 main{padding:18px 24px 28px}.tiles{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px}
 .tile{background:var(--card);border-radius:14px;padding:12px 16px;min-width:120px;box-shadow:var(--shadow)}
@@ -149,18 +151,16 @@ input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6
 .empty{color:var(--mute);padding:36px;text-align:center;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
 </style></head><body>
 <header><h1>Linesmith Betting Model</h1><div class="status" id="status"></div></header>
-<nav><button id="t1" class="on" onclick="show(1)">Active plays</button><button id="t2" onclick="show(2)">Graded plays</button><button id="t3" onclick="show(3)">Weekly summary</button><button id="t4" onclick="show(4)">Kelly sizing</button><button id="t5" onclick="show(5)">Tennis longshots</button><button id="t6" onclick="show(6)">Tennis results</button><button id="t7" onclick="show(7)">Kalshi big orders</button></nav>
-<main><div id="p1"></div><div id="p2" hidden></div><div id="p3" hidden></div>
-<div id="p4" hidden><div class="tiles" style="align-items:center">
- <label class="tile"><span>Bankroll ($)</span><input id="bank" type="number" min="0" step="50" style="font:inherit;font-size:18px;width:120px;background:none;color:inherit;border:0;border-bottom:1px solid var(--line)"></label>
- <label class="tile"><span>Flat stake (% of bankroll)</span><input id="flat" type="number" min="0" step="0.25" style="font:inherit;font-size:18px;width:80px;background:none;color:inherit;border:0;border-bottom:1px solid var(--line)"></label>
- <div class="tag" style="max-width:420px">Kelly stakes use the model's EV at the logged price. Quarter and half Kelly are capped at 2% of bankroll per play. Results use a fixed bankroll (no compounding).</div>
-</div><div id="k"></div></div><div id="p5" hidden></div><div id="p6" hidden></div><div id="p7" hidden></div></main>
+<nav><button id="t1" class="on" onclick="show(1)">Plays</button><button id="t2" onclick="show(2)">Results</button><button id="t5" onclick="show(5)">Tennis</button><button id="t7" onclick="show(7)">Kalshi</button></nav>
+<main><div id="p1"></div><div id="r" hidden><div id="p3"></div><h3 class="sec">Graded plays</h3><div id="p2"></div></div>
+<div id="tn" hidden><div class="seg"><button id="s-open" class="on" onclick="tsub('open')">Open longshots</button><button id="s-res" onclick="tsub('res')">Results</button></div><div id="p5"></div><div id="p6" hidden></div></div><div id="p7" hidden></div></main>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
 const odds=o=>o==null||o===""?"–":(o>0?"+":"")+Math.round(o);
 const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}</span>`;
-function show(n){if(n===5)tennis();if(n===6)tresults();if(n===7)kalshi();[1,2,3,4,5,6,7].forEach(i=>{document.getElementById('p'+i).hidden=i!==n;document.getElementById('t'+i).classList.toggle('on',i===n)})}
+function show(n){const P={1:'p1',2:'r',5:'tn',7:'p7'};if(n===5)tsub(TSUB);if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
+let TSUB='open';
+function tsub(x){TSUB=x;document.getElementById('p5').hidden=x!=='open';document.getElementById('p6').hidden=x!=='res';document.getElementById('s-open').classList.toggle('on',x==='open');document.getElementById('s-res').classList.toggle('on',x==='res');x==='open'?tennis():tresults()}
 function side(r){return r.market==="anytime_td"?(r.side==="over"?"Yes":"No"):(r.side==="over"?"Over":"Under")+" "+r.line}
 function tile(v,l){return `<div class="tile"><b>${v}</b><span>${l}</span></div>`}
 async function load(){
@@ -173,9 +173,7 @@ async function load(){
  :'<div class="empty">No open plays right now.</div>';
  const g=d.graded,m=d.summary;
  const sm=v=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':v<0?'-':''}$${Math.abs(v).toFixed(2)}</span>`;
- document.getElementById('p2').innerHTML=g.length?`<div class="tiles">${tile(m.record||'0-0','record')}${tile((m.units>0?'+':'')+m.units,'units')}${tile((m.roi>0?'+':'')+m.roi+'%','ROI')}${tile(m.avg_ev+'%','avg EV at bet')}${tile(m.beat_close!=null?m.beat_close+'%':'–','beat FanDuel close')}${tile(sm(m.flat_pl),'flat P/L ($50 a play)')}${tile(sm(m.kelly_pl),'¼ Kelly P/L ($5k bank, $100 cap)')}</div>
- ${d.by_tier.map(b=>`<div class="status" style="margin-bottom:6px">${b.market}: ${b.record}, ${sgn(b.units,2)}u, ROI ${sgn(b.roi)}%, beat close ${b.beat_close??'–'}%</div>`).join('')}
- ${d.by_market.length?`<table style="margin-bottom:14px"><tr><th>Prop</th><th class="n">Plays</th><th>Record</th><th class="n">Units</th><th class="n">ROI %</th><th class="n">Flat P/L</th><th class="n">¼ Kelly P/L</th></tr>${d.by_market.map(b=>`<tr><td>${PROP[b.market]||b.market}</td><td class="n">${b.plays}</td><td>${b.record}</td><td class="n">${sgn(b.units,2)}</td><td class="n">${sgn(b.roi)}</td><td class="n">${sm(b.flat_pl)}</td><td class="n">${sm(b.kelly_pl)}</td></tr>`).join('')}</table>`:''}
+ document.getElementById('p2').innerHTML=g.length?` ${d.by_tier.map(b=>`<div class="status" style="margin-bottom:6px">${b.market}: ${b.record}, ${sgn(b.units,2)}u, ROI ${sgn(b.roi)}%, beat close ${b.beat_close??'–'}%</div>`).join('')}
  <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">Close</th><th class="n">EV %</th><th class="n">Actual</th><th>Result</th><th class="n">Units</th><th class="n">Flat $</th><th class="n">¼ Kelly $ (stake)</th></tr>
  ${g.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.last_price!=null?odds(r.last_price)+(r.last_line!=r.line?' @ '+r.last_line:''):'–'}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.actual??'–'}</td><td>${r.result}</td><td class="n">${sgn(r.profit,2)}</td><td class="n">${sm(r.flat_pl)}</td><td class="n">${sm(r.kelly_pl)} <span class="tag">$${(r.kelly_stake||0).toFixed(2)}</span></td></tr>`).join('')}</table>`
  :'<div class="empty">No graded plays yet. Plays are graded a few hours after each game once stats post.</div>';
@@ -184,34 +182,14 @@ async function load(){
  const row=(label,r,run)=>`<tr><td>${label}</td><td class="n">${r.plays}</td><td class="n">${r.open}</td><td>${r.graded?r.record:'–'}</td><td class="n">${r.graded?sgn(r.units,2):'–'}</td><td class="n">${opt(r.roi,v=>sgn(v))}</td><td class="n">${opt(r.avg_ev,v=>v.toFixed(1))}</td><td class="n">${opt(r.avg_clv,v=>sgn(v,2))}</td><td class="n">${opt(r.beat_close,v=>v.toFixed(0)+'%')}</td><td class="n">${r.graded?sm(r.flat_pl):'–'}</td><td class="n">${r.graded?sm(r.kelly_pl):'–'}</td>${run?`<td class="n">${sm(r.flat_to_date)}</td><td class="n">${sm(r.kelly_to_date)}</td>`:''}</tr>`;
  const head=(first,run)=>`<tr><th>${first}</th><th class="n">Plays</th><th class="n">Open</th><th>Record</th><th class="n">Units</th><th class="n">ROI %</th><th class="n">Avg EV %</th><th class="n">Avg CLV (pts)</th><th class="n">Beat close</th><th class="n">Flat P/L</th><th class="n">¼ Kelly P/L</th>${run?'<th class="n">Flat to date</th><th class="n">¼ Kelly to date</th>':''}</tr>`;
  const t=w&&w.total;
- document.getElementById('p3').innerHTML=t&&t.plays?`<div class="tiles">${tile(t.graded?t.record:'0-0','record')}${tile(t.graded?(t.units>0?'+':'')+t.units:'–','units')}${tile(opt(t.roi,v=>(v>0?'+':'')+v+'%'),'ROI')}${tile(opt(t.avg_clv,v=>(v>0?'+':'')+v.toFixed(2)),'avg CLV (pts)')}${tile(opt(t.beat_close,v=>v.toFixed(0)+'%'),'plays beating the close')}${tile(t.graded?sm(t.flat_pl):'–','flat P/L ($50 a play)')}${tile(t.graded?sm(t.kelly_pl):'–','¼ Kelly P/L ($5k bank, $100 cap)')}</div>
+ document.getElementById('p3').innerHTML=t&&t.plays?`<div class="tiles">${tile(t.graded?t.record:'0-0','record')}${tile(t.graded?(t.units>0?'+':'')+t.units:'–','units')}${tile(opt(t.roi,v=>(v>0?'+':'')+v+'%'),'ROI')}${tile(opt(m.avg_ev,v=>v+'%'),'avg EV at bet')}${tile(opt(t.avg_clv,v=>(v>0?'+':'')+v.toFixed(2)),'avg CLV (pts)')}${tile(opt(t.beat_close,v=>v.toFixed(0)+'%'),'plays beating the close')}${tile(t.graded?sm(t.flat_pl):'–','flat P/L ($50 a play)')}${tile(t.graded?sm(t.kelly_pl):'–','¼ Kelly P/L ($5k bank, $100 cap)')}</div>
  <table style="margin-bottom:14px">${head('Week',1)}${w.weeks.map(r=>row(r.week,r,1)).join('')}</table>
  <table style="margin-bottom:8px">${head('Prop')}${w.props.map(r=>row(PROP[r.market]||r.market,r)).join('')}</table>
  <div class="tag">CLV compares the price you logged with FanDuel's last price before kickoff, in implied-probability points; positive means you beat the close. If the line moved, a play beats the close when it moved your way. Weeks run Tuesday to Monday. Flat = $50 a play. ¼ Kelly = a quarter of the Kelly stake on a fixed $5,000 bankroll, capped at $100 a play.</div>`
  :'<div class="empty">No plays logged yet.</div>';
- LAST=d; kelly();
+ LAST=d;
 }
 let LAST=null;
-const CAP=0.02, bankEl=document.getElementById('bank'), flatEl=document.getElementById('flat');
-bankEl.value=localStorage.bank||1000; flatEl.value=localStorage.flat||1;
-bankEl.oninput=flatEl.oninput=()=>{localStorage.bank=bankEl.value;localStorage.flat=flatEl.value;kelly()};
-const usd=v=>(v<0?'-':'')+'$'+Math.abs(v).toFixed(2);
-const susd=v=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${usd(v)}</span>`;
-const frac=(r,k)=>Math.min(CAP,(r.kelly||0)*k);
-function kelly(){
- if(!LAST)return;
- const B=+bankEl.value||0, F=(+flatEl.value||0)/100, a=LAST.active, g=LAST.graded.filter(r=>['win','loss','push'].includes(r.result));
- const pct=v=>(100*v).toFixed(2)+'%';
- let h=a.length?`<table style="margin-bottom:14px"><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">EV %</th><th class="n">Full Kelly</th><th class="n">Half Kelly</th><th class="n">Quarter Kelly</th><th class="n">Flat</th></tr>
- ${a.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)}</td><td class="n">${odds(r.price)}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n tag">${pct(r.kelly||0)}</td><td class="n">${usd(B*frac(r,.5))} <span class="tag">${pct(frac(r,.5))}</span></td><td class="n"><b>${usd(B*frac(r,.25))}</b> <span class="tag">${pct(frac(r,.25))}</span></td><td class="n">${usd(B*F)}</td></tr>`).join('')}</table>`
- :'<div class="empty">No open plays to size right now.</div>';
- const strat=(name,f)=>{const st=g.map(r=>B*f(r)), pl=g.map((r,i)=>st[i]*r.profit), S=st.reduce((x,y)=>x+y,0), P=pl.reduce((x,y)=>x+y,0);
-  return `<tr><td>${name}</td><td class="n">${usd(S)}</td><td class="n">${susd(P)}</td><td class="n">${S?sgn(100*P/S):'–'}</td><td class="n">${B?sgn(100*P/B,2):'–'}</td><td class="n">${usd(B+P)}</td></tr>`};
- h+=g.length?`<table><tr><th>Graded results (${g.length} plays)</th><th class="n">Total staked</th><th class="n">Profit</th><th class="n">ROI on staked %</th><th class="n">Bankroll change %</th><th class="n">Ending bankroll</th></tr>
- ${strat(`Flat ${(+flatEl.value||0)}%`,r=>F)}${strat('Half Kelly (2% cap)',r=>frac(r,.5))}${strat('Quarter Kelly (2% cap)',r=>frac(r,.25))}</table>`
- :'<div class="empty">No graded plays yet.</div>';
- document.getElementById('k').innerHTML=h;
-}
 async function tennis(){
  const t=await (await fetch('/api/tennis')).json(), el=document.getElementById('p5');
  if(!t.available){el.innerHTML='<div class="empty">Tennis tracker folder not found (Documents\\Model\\tennis-longshots).</div>';return}
@@ -282,8 +260,8 @@ function kalshiRender(){
  ${rows.length?`<table><tr><th>Time</th><th>Tier</th><th>Backed</th><th>vs</th><th>Side</th><th class="n">Size</th><th class="n">Price</th><th class="n">Pre-match</th><th>Phase</th><th>Rule</th><th class="n">Next price</th><th>Result</th><th class="n">P/L next (u)</th></tr>${rows.map(r=>`<tr><td>${new Date(r.trade_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</td><td>${r.tier}</td><td>${r.player}</td><td class="tag">${r.opponent}</td><td>${r.side||'–'}</td><td class="n">$${Math.round(r.usd).toLocaleString()}</td><td class="n">${c(r.price)}</td><td class="n">${c(r.pre_price)}</td><td>${r.in_play_est==='1'?'in-play':'pre-match'}</td><td class="tag">${r.rule}</td><td class="n">${c(r.next_price)}</td><td>${r.result||'open'}</td><td class="n">${r.pl_next!=null?sgn(r.pl_next,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty">No large orders match the filter yet.</div>'}`;
 }
 setInterval(()=>{if(!document.getElementById('p7').hidden)kalshi()},60000);
-setInterval(()=>{if(!document.getElementById('p6').hidden)tresults()},120000);
-setInterval(()=>{if(!document.getElementById('p5').hidden)tennis()},60000);
+setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementById('p6').hidden)tresults()},120000);
+setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementById('p5').hidden)tennis()},60000);
 load();setInterval(load,60000);
 </script></body></html>"""
 
