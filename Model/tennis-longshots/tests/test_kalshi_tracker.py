@@ -4,7 +4,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kalshi_tracker as K
 
 tmp = tempfile.mkdtemp()
-K.CSV, K.LOG = os.path.join(tmp, "b.csv"), os.path.join(tmp, "l.log")
+K.CSV, K.LOG, K.FX = os.path.join(tmp, "b.csv"), os.path.join(tmp, "l.log"), os.path.join(tmp, "no_fixtures.json")
 now = time.time()
 start = now - 3600
 iso = K.iso

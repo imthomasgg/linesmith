@@ -131,11 +131,11 @@ function results(){
  const done=g.filter(r=>['win','loss','push'].includes(r.result));
  const pl=f=>done.reduce((x,r)=>x+S.bank*f(r)*r.profit,0);
  let h=`<h2>Your bankroll settings</h2><div class="list"><div class="li"><span>Flat ${S.flat}%</span><span class="r">${sg(pl(()=>S.flat/100),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>½ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.5)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>¼ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.25)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div></div>
- <div class="note">Profit on a $${S.bank} bankroll, no compounding.${m.beat_close!=null?` Beat FanDuel's close on ${m.beat_close}% of plays.`:''}</div><h2>Graded plays</h2>`;
+ <div class="note">Profit on a $${S.bank} bankroll, no compounding.${m.beat_close!=null?` Beat FanDuel's close on ${m.beat_close}% of plays.`:''}${m.beat_mkt_close!=null?` Beat the market's no-vig close on ${m.beat_mkt_close}% (avg CLV ${sg(m.mkt_clv,2)} pts).`:''}</div><h2>Graded plays</h2>`;
  h+=g.map(r=>`<div class="card ${r.result==='win'?'win':r.result==='loss'?'loss':'other'}">
   <div class="row"><div class="who">${r.player}</div>${badge(r)}</div>
   <div class="row"><div class="pick">${pick(r)}</div><div class="big">${sg(r.profit,2)}</div></div>
-  <div class="chips"><span class="chip">Actual <b>${r.actual??'–'}</b></span><span class="chip">FD ${odds(r.price)}</span><span class="chip">EV ${sg(r.ev_pct)}%</span>${r.last_price!=null?`<span class="chip">Close ${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</span>`:''}<span class="chip">${r.kickoff_local}</span></div>
+  <div class="chips"><span class="chip">Actual <b>${r.actual??'–'}</b></span><span class="chip">FD ${odds(r.price)}</span><span class="chip">EV ${sg(r.ev_pct)}%</span>${r.last_price!=null?`<span class="chip">Close ${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</span>`:''}${r.mkt_clv_pts!=null?`<span class="chip">Mkt close ${r.close_fair_pct.toFixed(1)}% · CLV ${sg(r.mkt_clv_pts)}</span>`:''}<span class="chip">${r.kickoff_local}</span></div>
   <div class="chips"><span class="chip">Flat $50 ${sm(r.flat_pl)}</span><span class="chip">¼ Kelly $${(r.kelly_stake||0).toFixed(2)} ${sm(r.kelly_pl)}</span></div>
  </div>`).join('');
  $('s-res2').innerHTML=h;
@@ -196,7 +196,7 @@ function kalshiM(){
   <div class="row" style="margin-top:6px"><div class="who">${r.player} <span class="sub">${r.side||''}</span></div><div class="big">$${Math.round(r.usd).toLocaleString()}</div></div>
   <div class="sub">vs ${r.opponent}</div>
   <div class="chips"><span class="chip">Price <b>${c(r.price)}</b></span><span class="chip">Pre ${c(r.pre_price)}</span><span class="chip">Next ${c(r.next_price)}</span>${r.pl_next!=null?`<span class="chip">P/L ${sg(r.pl_next,2)}u</span>`:''}<span class="chip">${r.rule}</span></div></div>`;
- el.innerHTML=nbaM(k.nba)+(k.error?`<div class="note err">${k.error}</div>`:'')+`<div class="note">Paper tracking only, no alerts. Large single Kalshi orders on Challenger / ITF (anonymous, so size not accounts). Tracker ${k.tracker_running?'running':'<span class="err">not running</span>'} · ${k.total} logged · ${k.today} today. Copy bet = first order per match meeting the rule, at the next same-side price incl. fee. Watching: pre-match $2,500+ / $5,000+ on the dog.</div>`+sumL('pre-match')+sumL('in-play')+
+ el.innerHTML=nbaM(k.nba)+(k.error?`<div class="note err">${k.error}</div>`:'')+`<div class="note">Paper tracking only, no alerts. Large single Kalshi orders on Challenger / ITF (anonymous, so size not accounts). Tracker ${k.tracker_running?'running':'<span class="err">not running</span>'} · ${k.total} logged · ${k.today} today.${k.unverified?` ${k.unverified} with no OddsPapi start (left out).`:''} Pre-match uses OddsPapi's start. Copy bet = first order per match meeting the rule, at the next same-side price incl. fee. Watching: pre-match $2,500+ / $5,000+ on the dog.</div>`+sumL('pre-match')+sumL('in-play')+
  `<h2>Recent large orders</h2><div class="seg"><button class="${KF.pre?'on':''}" onclick="kTog('pre')">Pre-match only</button><button class="${KF.big?'on':''}" onclick="kTog('big')">$2,500+ only</button></div>`+(rows.length?rows.map(card).join(''):'<div class="empty">No large orders match the filter yet.</div>');
 }
 async function loadTres(){

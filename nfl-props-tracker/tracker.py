@@ -9,6 +9,7 @@ bet). Later scans before kickoff record the latest FanDuel price for closing-lin
   python tracker.py scan [--hours 30]   scan games starting in the next N hours and log plays
   python tracker.py grade               grade finished games from nflverse stats
   python tracker.py report              results so far
+  python tracker.py close               record the no-vig market close for started games (grade does this too)
 
 Log: tracking/plays.csv  (1 unit per play)
 """
@@ -28,7 +29,8 @@ LOCK = threading.RLock()  # scan and grade run in separate threads; one writer a
 COLS = ["play_id", "logged_at", "commence", "game", "player", "team", "market", "side", "line", "price",
         "fair_odds", "model_pct", "book_implied_pct", "ev_pct", "edge_vs_consensus_pct", "projection",
         "questionable", "backtested_market", "last_price", "last_line", "last_seen_at",
-        "actual", "result", "profit", "tier", "min_ev_pct", "playable_to", "beat_close", "clv_pct"]
+        "actual", "result", "profit", "tier", "min_ev_pct", "playable_to", "beat_close", "clv_pct",
+        "close_line", "close_fair_pct", "close_books", "mkt_clv_pts", "close_checked_at"]
 RULES = os.path.join(HERE, "rules.json")
 
 def rules():
@@ -55,7 +57,7 @@ def load():
         # result is text ("win"/"loss"/...); read it as object so grading works while the column is still empty
         df = pd.read_csv(LOG, dtype={"result": object, "tier": object}).reindex(columns=COLS)
         df["tier"] = df.tier.fillna("paper")
-        for c in ("result", "tier", "last_seen_at", "beat_close"):  # text columns: keep as text even when empty (pandas 3)
+        for c in ("result", "tier", "last_seen_at", "beat_close", "close_checked_at"):  # text columns: keep as text even when empty (pandas 3)
             df[c] = df[c].astype(object)
         todo = df.beat_close.isna() & df.last_price.notna()
         for i in df[todo].index:
@@ -125,6 +127,83 @@ def _scan(hours, sc=None):
         print(add[["player", "market", "side", "line", "price", "fair_odds", "ev_pct"]].to_string(index=False))
 
 _last_nflverse = 0.0
+CLOSE_LOOKBACK = pd.Timedelta(days=21)  # backfill the market close for plays up to 3 weeks old
+
+def _fair(v, side):
+    """No-vig probability of `side` from one book's two-sided quote."""
+    o, u = float(implied(v["over"])), float(implied(v["under"]))
+    return (o if side == "over" else u) / (o + u)
+
+def close_quotes(ev):
+    """{(short market, player key): {line: {book: {"over": price, "under": price}}}} from an Odds API event."""
+    import fetch_odds as F
+    q = {}
+    for b in (ev or {}).get("bookmakers", []):
+        for m in b["markets"]:
+            if m["key"] not in F.MARKETS:
+                continue
+            for o in m["outcomes"]:
+                side = "over" if o["name"] in ("Over", "Yes") else "under"
+                k = (F.MARKETS[m["key"]], P.norm(o.get("description")))
+                q.setdefault(k, {}).setdefault(o.get("point", 0.5), {}).setdefault(b["key"], {})[side] = o["price"]
+    return q
+
+def market_close(market, side, line, price, lines):
+    """Closing no-vig consensus (median across books) for our side at OUR line, and CLV in points:
+    closing fair probability minus the break-even probability of the price we took.
+    Anytime TD is one-sided at most books: those use the median 'Yes' price less a typical 6% hold."""
+    out = {"close_line": np.nan, "close_fair_pct": np.nan, "close_books": 0, "mkt_clv_pts": np.nan}
+    if not lines:
+        return out
+    main = max(lines, key=lambda ln: len(lines[ln]))
+    out["close_line"] = main
+    at = lines.get(line, {})
+    two = [v for v in at.values() if "over" in v and "under" in v]
+    if two:
+        fair = float(np.median([_fair(v, side) for v in two]))
+        out["close_line"], out["close_books"] = line, len(two)
+    elif market == "anytime_td" and side == "over" and at:  # Yes only
+        fair = float(np.median([implied(v["over"]) for v in at.values() if "over" in v])) / 1.06
+        out["close_line"], out["close_books"] = line, len(at)
+    else:
+        return out
+    out["close_fair_pct"] = round(100 * fair, 1)
+    out["mkt_clv_pts"] = round(100 * (fair - float(implied(price))), 1)
+    return out
+
+def close_check(log=None):
+    """Once per game, a few minutes after kickoff: pull The Odds API snapshot from 5 minutes before kickoff
+    (US + EU books, Pinnacle included) and record the no-vig closing consensus for every play in that game.
+    About 10 credits per market per region per game. Returns the number of plays updated."""
+    import fetch_odds as F
+    with LOCK:
+        log = load() if log is None else log
+        now = pd.Timestamp.now(tz="UTC")
+        kick = pd.to_datetime(log.commence, utc=True)
+        todo = log[log.close_checked_at.isna() & (kick < now - pd.Timedelta(minutes=10)) & (kick > now - CLOSE_LOOKBACK)]
+        if todo.empty:
+            return 0
+        rev = {v: k for k, v in F.MARKETS.items()}
+        n = 0
+        for (eid, commence), g in todo.groupby([todo.play_id.str.split("|").str[0], "commence"]):
+            when = (pd.Timestamp(commence) - pd.Timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            mk = sorted({rev[m] for m in g.market if m in rev})
+            try:
+                d, _ = F.get(f"/historical/sports/{F.SPORT}/events/{eid}/odds", regions="us,eu", markets=",".join(mk),
+                             oddsFormat="american", date=when)
+            except Exception as e:  # network/API trouble: leave unchecked, retry next grade cycle
+                print(f"closing odds unavailable for {g.game.iloc[0]}: {e}"); continue
+            q = close_quotes((d or {}).get("data"))
+            stamp = now.strftime("%Y-%m-%d %H:%M UTC")
+            for i, r in g.iterrows():
+                c = market_close(r.market, r.side, r.line, r.price, q.get((r.market, P.norm(r.player)), {}))
+                for k, v in c.items():
+                    log.at[i, k] = v
+                log.at[i, "close_checked_at"] = stamp
+                n += 1
+        if n:
+            save(log); print(f"recorded market close for {n} plays")
+        return n
 
 def _settle(log, i, r, actual):
     diff = (actual - r.line) * (1 if r.side == "over" else -1)
@@ -133,6 +212,13 @@ def _settle(log, i, r, actual):
                                                   float(payout(r.price)) if res == "win" else -1.0 if res == "loss" else 0.0]
 
 def grade(quiet=False):
+    try:
+        close_check()
+    except SystemExit as e:  # no ODDS_API_KEY: skip the market close, still grade
+        if not quiet: print(f"market close skipped: {e}")
+    _grade(quiet)
+
+def _grade(quiet=False):
     """Grade open plays. ESPN's box score first (final stats minutes after the game ends);
     nflverse as a backup, at most hourly, for plays ESPN couldn't grade 4+ hours after kickoff."""
     global _last_nflverse
@@ -205,15 +291,18 @@ def report():
     def agg(x):
         w, l = (x.result == "win").sum(), (x.result == "loss").sum()
         bc = x.beat_close.dropna().astype(bool)
+        mc = x.mkt_clv_pts.dropna()
         return pd.Series({"plays": len(x), "record": f"{w}-{l}", "units": round(x.profit.sum(), 2),
                           "roi_pct": round(100 * x.profit.mean(), 1), "avg_ev_pct": round(x.ev_pct.mean(), 1),
-                          "beat_close_pct": round(100 * bc.mean(), 1) if len(bc) else np.nan})
+                          "beat_close_pct": round(100 * bc.mean(), 1) if len(bc) else np.nan,
+                          "mkt_clv_pts": round(mc.mean(), 2) if len(mc) else np.nan,
+                          "beat_mkt_close_pct": round(100 * (mc > 0).mean(), 1) if len(mc) else np.nan})
     print(d.groupby("tier").apply(agg).to_string())
     print(d.groupby(["tier", "market"]).apply(agg).to_string())
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["scan", "grade", "report"])
+    ap.add_argument("cmd", choices=["scan", "grade", "report", "close"])
     ap.add_argument("--hours", type=float, default=30)
     a = ap.parse_args()
-    {"scan": lambda: scan(a.hours), "grade": grade, "report": report}[a.cmd]()
+    {"scan": lambda: scan(a.hours), "grade": grade, "report": report, "close": close_check}[a.cmd]()

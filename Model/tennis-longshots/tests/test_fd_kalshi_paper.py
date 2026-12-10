@@ -61,6 +61,8 @@ def fake_kget(path):
     raise AssertionError(path)
 
 
+assert P.ACTIVE == {"ATP"}, P.ACTIVE
+P.ACTIVE = set(P.SERIES)  # the Challenger checks below exercise the shared logic
 P.kget = fake_kget
 fixtures = [fx("f1", "Dogger, Dan", "Favour, Fred", t0)]
 n = P.sweep(40, fixtures=fixtures, api=FakeApi())
@@ -81,6 +83,13 @@ FakeApi.calls = []
 P.sweep(40, fixtures=[fx("f2", "Dogger, Dan", "Favour, Fred", t0)], api=FakeApi())
 assert FakeApi.calls == [], FakeApi.calls
 assert len(list(csv.DictReader(open(P.OUT, encoding="utf-8")))) == 4
+# live setting: Challenger / ITF are off (no Kalshi or OddsPapi calls for them), ATP still runs
+P.ACTIVE = {"ATP"}
+seen = []
+P.kget = lambda path: (seen.append(path), fake_kget(path))[1]
+FakeApi.calls = []
+assert P.sweep(40, fixtures=[fx("f9", "Dogger, Dan", "Favour, Fred", t0)], api=FakeApi()) == 0
+assert seen == [] and FakeApi.calls == [], (seen, FakeApi.calls)
 # ATP: rule A only, and nothing from before TIER_FROM
 def fake_kget_atp(path):
     if path.startswith("/markets?series_ticker=KXATPMATCH"):
