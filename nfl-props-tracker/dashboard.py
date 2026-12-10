@@ -247,13 +247,22 @@ async function kalshi(){
  try{KD=await (await fetch('/api/kalshi')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the Kalshi tracker.</div>';return}
  kalshiRender();
 }
+function nbaFade(n){
+ if(!n)return '';if(n.error)return `<div class="err">NBA spread fade: ${n.error}</div>`;
+ const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', am=v=>v===''||v==null?'–':(v>0?'+':'')+Math.round(v), ln=v=>v===''||v==null?'–':(v>0?'+':'')+v, K=n.kalshi, F=n.fanduel;
+ return `<h3 style="font-size:15px;margin:4px 0 8px">NBA spread fade (paper)</h3><div class="status">Fade pre-game $25,000+ Kalshi NBA spread orders that put Kalshi 2+ pts above FanDuel's no-vig at the same line. Paper only. Tracker ${n.running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · ${n.games_checked} games checked · ${n.bets} bets · ${n.open} open. Backtest Oct 20 to Dec 9: 13-4, +49% at +1c (17 bets, found after looking, so this log is the real test).</div>
+ <table style="margin:8px 0 14px"><tr><th>Fade at</th><th class="n">Settled</th><th class="n">Record</th><th class="n">Units</th><th class="n">ROI</th></tr>
+ <tr><td>Kalshi (next opposite trade 30 s+ later, +1¢ + fee)</td><td class="n">${K.n}</td><td class="n">${K.n?K.w+'-'+(K.n-K.w)+' vs '+K.implied+'% implied':'–'}</td><td class="n">${K.n?sgn(K.units,2):'–'}</td><td class="n">${K.roi!=null?sgn(K.roi)+'%':'–'}</td></tr>
+ <tr><td>FanDuel (other side, first snapshot 60 s+ later)</td><td class="n">${F.n}</td><td class="n">${F.n?F.w+'-'+(F.n-F.w-F.p)+(F.p?'-'+F.p:''):'–'}</td><td class="n">${F.n?sgn(F.units,2):'–'}</td><td class="n">${F.roi!=null?sgn(F.roi)+'%':'–'}</td></tr></table>
+ ${n.rows.length?`<table style="margin-bottom:18px"><tr><th>Order</th><th>Game</th><th>Big order backed</th><th class="n">Size</th><th class="n">Kalshi</th><th class="n">FD no-vig</th><th>Fade</th><th class="n">Kalshi fade</th><th class="n">FD fade</th><th>Final</th><th class="n">P/L Kalshi</th><th class="n">P/L FD</th></tr>${n.rows.map(r=>`<tr><td>${new Date(r.order_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} <span class="tag">(${r.min_to_tip}m)</span></td><td>${r.game.slice(19,22)} @ ${r.game.slice(22,25)}</td><td>${r.backed} ${ln(r.order_side==='yes'?-r.strike:+r.strike)}</td><td class="n">$${(+r.usd).toLocaleString()}</td><td class="n">${c(r.k_after)}</td><td class="n">${c(r.fd_novig)}</td><td>${r.faded} ${ln(r.order_side==='yes'?+r.strike:-r.strike)}</td><td class="n">${c(r.fade_price)}</td><td class="n">${r.fd_fade_line!==''?ln(+r.fd_fade_line)+' '+am(+r.fd_fade_price):'–'}</td><td>${r.final||'open'}</td><td class="n">${r.pl_kalshi!==''?sgn(+r.pl_kalshi,2):'–'}</td><td class="n">${r.pl_fd!==''?sgn(+r.pl_fd,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No NBA fade bets yet. Games are checked 45+ minutes after tip.</div>'}`;
+}
 function kalshiRender(){
  const el=document.getElementById('p7'), k=KD; if(!k)return;
  const pre=(document.getElementById('kpre')||{}).checked, big=(document.getElementById('kbig')||{}).checked;
  const c=v=>v==null?'–':Math.round(v*100)+'¢', pc=v=>v==null?'–':v.toFixed(1)+'%';
  const sumT=ph=>`<table style="margin-bottom:14px"><tr><th>${ph} rule</th><th>Side copied</th><th class="n">Orders</th><th class="n">Copy bets</th><th class="n">Settled</th><th class="n">Won vs implied</th><th class="n">P/L at next price (u)</th><th class="n">ROI next</th><th class="n">P/L at order price (u)</th><th class="n">ROI order</th></tr>${k.summary.filter(s=>s.phase===ph).map(s=>`<tr><td>${s.rule}</td><td>${s.side}</td><td class="n">${s.orders}</td><td class="n">${s.copy_bets}</td><td class="n">${s.settled}</td><td class="n">${s.settled?s.wins+' / '+s.settled+' vs '+pc(s.implied):'–'}</td><td class="n">${s.pl_next!=null?sgn(s.pl_next,2):'–'}</td><td class="n">${s.roi_next!=null?sgn(s.roi_next)+'%':'–'}</td><td class="n">${s.pl_own!=null?sgn(s.pl_own,2):'–'}</td><td class="n">${s.roi_own!=null?sgn(s.roi_own)+'%':'–'}</td></tr>`).join('')}</table>`;
  const rows=k.recent.filter(r=>(!pre||r.in_play_est==='0')&&(!big||r.usd>=2500)).slice(0,200);
- el.innerHTML=`${k.error?`<div class="err">${k.error}</div>`:''}<div class="status">Paper tracking only, not picks, no alerts. Unusually large single Kalshi orders on Challenger / ITF matches (Kalshi trades are anonymous, so this is order size, not accounts). Tracker ${k.tracker_running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · ${k.total} orders logged since ${k.since?new Date(k.since).toLocaleString():'–'} · ${k.today} today.</div>
+ el.innerHTML=`${nbaFade(k.nba)}<h3 style="font-size:15px;margin:4px 0 8px">Tennis big orders (paper)</h3>${k.error?`<div class="err">${k.error}</div>`:''}<div class="status">Paper tracking only, not picks, no alerts. Unusually large single Kalshi orders on Challenger / ITF matches (Kalshi trades are anonymous, so this is order size, not accounts). Tracker ${k.tracker_running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · ${k.total} orders logged since ${k.since?new Date(k.since).toLocaleString():'–'} · ${k.today} today.</div>
  <div class="tag" style="margin:8px 0">Copy bet = the first order per match that meets the rule, copied at the next same-side Kalshi price (incl. fee). The backtest hint being checked: pre-match $2,500+ / $5,000+ orders on the dog (only 34 and 16 backtest bets). In-play uses Kalshi's scheduled start, which is often off.</div>
  ${sumT('pre-match')}${sumT('in-play')}
  <h3 style="font-size:15px;margin:18px 0 8px">Recent large orders <label class="tag" style="margin-left:12px"><input type="checkbox" id="kpre" ${pre?'checked':''} onchange="kalshiRender()"> pre-match only</label> <label class="tag" style="margin-left:8px"><input type="checkbox" id="kbig" ${big?'checked':''} onchange="kalshiRender()"> $2,500+ only</label></h3>
@@ -280,7 +289,13 @@ class H(BaseHTTPRequestHandler):
                 if tennis.DIR not in sys.path:
                     sys.path.insert(0, tennis.DIR)
                 import kalshi_tracker
-                body = json.dumps(kalshi_tracker.view()).encode()
+                v = kalshi_tracker.view()
+                try:
+                    import nba_spread_fade
+                    v["nba"] = nba_spread_fade.view()
+                except Exception as e:
+                    v["nba"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
+                body = json.dumps(v).encode()
             except Exception as e:
                 body = json.dumps({"error": f"{type(e).__name__}: {e}", "summary": [], "recent": []}).encode()
             ctype = "application/json"
@@ -329,6 +344,12 @@ if __name__ == "__main__":
         threading.Thread(target=worker, args=(a.every, a.hours), daemon=True).start()
         threading.Thread(target=grader, daemon=True).start()
         import tennis; tennis.start()
+        try:  # NBA spread-fade paper log (Thomas, 2026-12-10): FanDuel snapshots every 5 min + Kalshi sweep
+            if tennis.DIR not in sys.path:
+                sys.path.insert(0, tennis.DIR)
+            import nba_spread_fade; nba_spread_fade.start()
+        except Exception as e:
+            print(f"nba_spread_fade not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
