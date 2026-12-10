@@ -19,8 +19,8 @@ Data (all public):
 
 Flags on a player (see FLAG_HELP): played_yesterday, long_match_3d, heavy_week, doubles_3d,
 retired_30d, walkover_30d, travel, won_title_last_week, bigger_event_next_week, and on the match:
-dog_steamed (FanDuel dog price shortened since first seen), fd_dog_above_fair (FanDuel's dog price
-is longer than Pinnacle's no-vig fair price).
+dog_steamed (FanDuel dog price shortened since first seen). fd_dog_above_fair was dropped on 2026-12-10:
+it lost in every tier (analysis/tier_split.py).
 
 Files: tracking/longshots.csv (one row per match), tracking/prices.csv (every FanDuel price seen).
 """
@@ -51,7 +51,6 @@ FLAG_HELP = {
     "won_title_last_week": "won a tournament final in the last 9 days",
     "bigger_event_next_week": "a bigger event (Slam / 1000 / Finals) starts within 10 days and this one isn't",
     "dog_steamed": f"FanDuel dog price shortened by {STEAM_PTS:g}+ implied-probability points since first seen",
-    "fd_dog_above_fair": "FanDuel's dog price is longer than Pinnacle's no-vig fair price",
 }
 PLAYER_FLAGS = list(FLAG_HELP)[:9]
 
@@ -324,8 +323,6 @@ def scan(min_dog=500, hours=36):
         ff, finfo = player_flags(fav, dog, ev["commence_time"], matches, events)
         df, _ = player_flags(dog, fav, ev["commence_time"], matches, events)
         fav_list = [k for k, v in ff.items() if v]
-        if pin_fair != "" and pin_fair > 100 * implied(fd[dog]):
-            fav_list.append("fd_dog_above_fair")
         r = {"match_id": ev["id"], "logged_at": t.strftime("%Y-%m-%d %H:%M UTC"), "commence": ev["commence_time"],
              "tournament": s.get("title", s["key"]), "favorite": fav, "dog": dog, "fav_price": fd[fav],
              "dog_price": fd[dog], "dog_implied_pct": round(100 * implied(fd[dog]), 1), "pin_dog_fair_pct": pin_fair,

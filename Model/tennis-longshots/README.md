@@ -2,7 +2,8 @@
 
 Two scripts:
 
-- **`lowtier.py`: Challenger, WTA 125 and ITF** on OddsPapi (your key is in `oddspapi_key.txt`).
+- **`lowtier.py`: ITF** on OddsPapi (your key is in `oddspapi_key.txt`). Live scans skip Challenger and WTA 125
+  since 2026-12-10 (they lost the most in the tier split); backtests still cover them.
 - **`longshots.py`: ATP/WTA tour** on The Odds API and ESPN.
 
 ## lowtier.py (Challenger / WTA 125 / ITF)
@@ -31,7 +32,7 @@ python lowtier.py quota               # OddsPapi requests used this month
 - **Flags:** played_yesterday, long_match_3d (2.5 h+), heavy_week (5+ matches in 7 days),
   doubles_3d, deep_run_8d (semi-final or better at another event in the last 8 days), travel
   (continent change within 5 days, Challenger only), cancelled_8d. At grading it adds dog_steamed and
-  fd_dog_above_fair. Retirements aren't flagged here: that needs a paid score call per match.
+  (fd_dog_above_fair was dropped on 2026-12-10: it lost in every tier.) Retirements aren't flagged here: that needs a paid score call per match.
 - **Backtest:** `--days 30` needs about 4 requests plus roughly 2 to 3 hours of free history calls
   for Challenger. It resumes if interrupted. Useful to see whether any flag means anything before
   waiting months for live results.
@@ -85,7 +86,6 @@ From the odds:
 | flag | meaning |
 |---|---|
 | dog_steamed | FanDuel's dog price shortened by 2+ implied-probability points since first seen |
-| fd_dog_above_fair | FanDuel's dog price is longer than Pinnacle's (or Betfair's) no-vig fair price |
 
 ### Limits
 
@@ -105,3 +105,9 @@ From the odds:
 - `tracking/longshots.csv`: one row per match: prices when logged and at the last scan, flags, result,
   paper profit, closing-line value.
 - `tracking/prices.csv`: every FanDuel price seen, for line-movement history.
+
+## fd_kalshi_paper.py (buy the Kalshi dog after FanDuel moves, paper only)
+
+Runs hourly from the dashboard. Challenger and ITF log both rules (A and B). ATP tour matches (Kalshi series
+`KXATPMATCH`) log rule A only, from 2026-12-10 on: ATP was the only tier where rule A held out of sample. Output:
+`tracking/fd_kalshi_paper.csv` (the `tier` column separates them).

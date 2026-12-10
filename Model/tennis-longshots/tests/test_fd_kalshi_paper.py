@@ -81,4 +81,17 @@ FakeApi.calls = []
 P.sweep(40, fixtures=[fx("f2", "Dogger, Dan", "Favour, Fred", t0)], api=FakeApi())
 assert FakeApi.calls == [], FakeApi.calls
 assert len(list(csv.DictReader(open(P.OUT, encoding="utf-8")))) == 4
+# ATP: rule A only, and nothing from before TIER_FROM
+def fake_kget_atp(path):
+    if path.startswith("/markets?series_ticker=KXATPMATCH"):
+        return {"markets": [km("EV1-DOG", "Dan Dogger", "yes"), km("EV1-FAV", "Fred Favour", "no")], "cursor": ""}
+    return fake_kget(path) if not path.startswith("/markets?") else {"markets": [], "cursor": ""}
+P.kget = fake_kget_atp
+atp = dict(fx("f3", "Dogger, Dan", "Favour, Fred", t0), categoryName="ATP", tournamentName="Test ATP")
+P.TIER_FROM["ATP"] = "2999-01-01"
+assert P.sweep(40, fixtures=[atp], api=FakeApi()) == 0
+P.TIER_FROM["ATP"] = "2000-01-01"
+assert P.sweep(40, fixtures=[atp], api=FakeApi()) == 1
+rows = [r for r in csv.DictReader(open(P.OUT, encoding="utf-8")) if r["tier"] == "ATP"]
+assert [r["trigger"] for r in rows] == ["2pt_60m_15min"], rows
 print("ALL OK")
