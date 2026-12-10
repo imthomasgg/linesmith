@@ -63,3 +63,28 @@ T2.settle()
 assert [r["in_play_est"] for r in T2.rows] == ["1", "0", "1"], T2.rows
 assert T2.rows[0]["start_src"] == "closed_within_1h" and T2.rows[1]["market_close"] and T2.rows[1]["result"] == "won"
 print("ALL OK (close check)")
+
+# side is re-read from the price just before the (earlier) real start, via the trades API
+calls = []
+def fake_get2(path):
+    calls.append(path)
+    assert "/markets/trades?ticker=M9&max_ts=" in path, path
+    return {"trades": [{"yes_price_dollars": "0.7200"}]}  # backed player was the favourite before the start
+K.get = fake_get2
+T3 = K.Tracker()
+real = now - 7200
+T3.rows = [dict(base, market="M9", order_side="no", trade_time=iso(now - 3600), in_play_est="1", side="dog",
+                pre_price="0.2", pre_at=iso(now - 3601), start_used=iso(real), start_src="oddspapi_real", result=""),
+           dict(base, market="M8", trade_time=iso(now - 3600), in_play_est="1", side="dog", pre_price="0.3",
+                start_used="", start_src="none", result="")]
+T3.fix_pre()
+r0, r1 = T3.rows
+assert r0["side"] == "dog" and abs(r0["pre_price"] - 0.28) < 1e-9 and r0["pre_at"] == iso(real - 1), r0  # bought "no" at 0.72 yes = 0.28
+assert str(int(real - 1)) in calls[0] and len(calls) == 1
+assert r1["side"] == "" and r1["pre_at"] == "no_start", r1  # no OddsPapi start: no trustworthy pre-match price
+T3.fix_pre(); assert len(calls) == 1  # nothing asked twice
+print("ALL OK (pre price)")
+T3.rows = [dict(base, market="M7", trade_time=iso(now - 3600), in_play_est="1", side="dog", pre_price="0.3",
+                start_used=iso(now), start_src="closed_within_1h", result="")]
+T3.fix_pre(); assert T3.rows[0]["side"] == "" and len(calls) == 1, T3.rows  # in play, but no start before the order
+print("ALL OK (no start)")

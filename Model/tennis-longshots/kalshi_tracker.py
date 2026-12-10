@@ -15,7 +15,10 @@ scheduled start (from tracking/fixtures_cache.json, which the dashboard's tennis
 in_play_est: "1" in play, "0" pre-match, "?" no OddsPapi fixture found (not counted as either). Rows are re-checked
 each cycle, so an order logged as pre-match becomes in-play once OddsPapi reports an earlier real start. An order
 whose market closed (match over) within an hour of it is in-play too: 90% of these matches take over an hour from
-real start to market close, and both listed start times are sometimes after the match."""
+real start to market close, and both listed start times are sometimes after the match.
+Dog / fav = the backed player's Kalshi price just before the start used (pre_at). When the start moves earlier, the
+price is looked up again (public trades API), so 'dog' always means the dog before the match. Rows with no OddsPapi
+start get no side: their only start is Kalshi's (usually late), so the "pre-match" price would be an in-play one."""
 import bisect, csv, json, os, sys, time, urllib.error, urllib.request
 from longshots import norm, same_player
 from datetime import datetime, timezone
@@ -28,7 +31,7 @@ LOG = os.path.join(HERE, "tracking", "kalshi_tracker.log")
 PID = os.path.join(HERE, "tracking", "kalshi_tracker.pid")
 FX = os.path.join(HERE, "tracking", "fixtures_cache.json")  # OddsPapi fixtures, written by lowtier.py
 COLS = ["logged_at", "trade_time", "tier", "event", "market", "order_side", "player", "opponent", "side", "usd", "contracts",
-        "price", "pre_price", "in_play_est", "start_used", "start_src", "market_close", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
+        "price", "pre_price", "pre_at", "in_play_est", "start_used", "start_src", "market_close", "pre_at_try", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
         "result", "pl_next", "pl_own"]
 FEE = 0.07
 GAP = 0.25
@@ -246,7 +249,8 @@ class Tracker:
             player = info.get("yes_sub_title") if on_yes else (self.mk[others[0]]["info"].get("yes_sub_title") if others else "")
             opp = (self.mk[others[0]]["info"].get("yes_sub_title") if others else "") if on_yes else info.get("yes_sub_title")
             start, src = match_start(player, opp, kstart)
-            pre = self.price_dog(event, ticker, min(start, u - 1))
+            pre_at = min(start, u - 1)
+            pre = self.price_dog(event, ticker, pre_at)
             p_side = yp if on_yes else 1 - yp  # price of the side the order bought
             # the side bought = this market's player (yes) or the opponent (no); dog = that player's pre price < 0.5
             pre_side = None if pre is None else (pre if on_yes else 1 - pre)
@@ -258,7 +262,7 @@ class Tracker:
                 self.first.add(key)
             row = {"logged_at": iso(now), "trade_time": iso(u), "tier": info["tier"], "event": event, "market": ticker, "order_side": side,
                    "player": player, "opponent": opp, "side": sd, "usd": round(usd, 2), "contracts": round(c, 2),
-                   "price": round(p_side, 4), "pre_price": "" if pre_side is None else round(pre_side, 4),
+                   "price": round(p_side, 4), "pre_price": "" if pre_side is None else round(pre_side, 4), "pre_at": iso(pre_at),
                    "in_play_est": ip, "start_used": iso(start), "start_src": src, "rule": r, "market_median_usd": "" if med is None else round(med, 2),
                    "first_of_match": first, "next_price": "", "next_time": "", "result": "", "pl_next": "", "pl_own": ""}
             self.rows.append(row)
@@ -272,7 +276,7 @@ class Tracker:
             return  # nothing new to check against
         self.fx_seen = _fixtures.m
         for r in self.rows:
-            if r["in_play_est"] == "1":
+            if r["in_play_est"] == "1" and r.get("start_src"):
                 continue
             try:
                 u = ts(r["trade_time"])
@@ -282,9 +286,54 @@ class Tracker:
             start, src = match_start(r.get("player"), r.get("opponent"), old)
             if src == "kalshi" and old >= 9e9:
                 src = "none"
-            new = phase(u, start, src if src != "none" else "kalshi")
+            new = "1" if r["in_play_est"] == "1" else phase(u, start, src if src != "none" else "kalshi")
             if (new, src, iso(start) if start < 9e9 else "") != (r["in_play_est"], r.get("start_src"), r.get("start_used")):
                 r["in_play_est"], r["start_src"], r["start_used"] = new, src, iso(start) if start < 9e9 else ""
+
+    def fix_pre(self, budget=60):
+        """Make side / pre_price reflect the price just before the start now used (see module doc)."""
+        cache = {}
+        for r in self.rows:
+            src = r.get("start_src") or ""
+            if not src:
+                continue  # reclassify fills this first
+            try:
+                late = r["in_play_est"] == "1" and (not r.get("start_used") or ts(r["start_used"]) >= ts(r["trade_time"]))
+            except ValueError:
+                late = True
+            if src in ("none", "kalshi") or late:  # no real start known: the price before the order is an in-play one
+                if r.get("pre_at") != "no_start":
+                    r["side"], r["pre_price"], r["pre_at"] = "", "", "no_start"
+                continue
+            try:
+                t = min(ts(r["start_used"]), ts(r["trade_time"])) - 1
+                done = ts(r["pre_at"]) if r.get("pre_at") not in ("", None, "no_start", "no_trade") else None
+            except ValueError:
+                continue
+            if done is not None and done <= t + 60:
+                continue
+            if r.get("pre_at") == "no_trade" and r.get("pre_at_try") == str(int(t)):
+                continue
+            key = (r["market"], int(t))
+            if key not in cache:
+                m = self.mk.get(r["market"])
+                if m and m["trades"] and m["trades"][0][0] <= t:
+                    cache[key] = max(z for z in m["trades"] if z[0] <= t)[2]
+                else:
+                    if budget <= 0:
+                        continue
+                    budget -= 1
+                    d = get(f"/markets/trades?ticker={r['market']}&max_ts={int(t)}&limit=1")
+                    if d is None:
+                        continue
+                    tr = d.get("trades") or []
+                    cache[key] = float(tr[0]["yes_price_dollars"]) if tr else None
+            yp = cache[key]
+            if yp is None:
+                r["side"], r["pre_price"], r["pre_at"], r["pre_at_try"] = "", "", "no_trade", str(int(t))
+                continue
+            p = yp if r["order_side"] == "yes" else 1 - yp
+            r["pre_price"], r["side"], r["pre_at"] = round(p, 4), "dog" if p < 0.5 else "fav", iso(t)
 
     def fill_next(self):
         keep = []
@@ -376,6 +425,7 @@ class Tracker:
                     x["vol"] = m.get("volume_fp")
         self.fill_next()
         self.reclassify()
+        self.fix_pre()
         self.settle()
         self.save()
         # forget closed markets once their rows are settled and no next-price is pending
@@ -417,11 +467,11 @@ def view(recent=1500):
                     if r["event"] in seen:
                         continue
                     seen.add(r["event"]); bets.append(r)
-                s = [b for b in bets if b["result"] in ("won", "lost")]
-                sn = [b for b in s if b["pl_next"] is not None]
+                s_all = [b for b in bets if b["result"] in ("won", "lost")]
+                s = sn = [b for b in s_all if b["pl_next"] is not None]  # one base for won / settled / implied / ROI
                 summary.append({
                     "phase": phase, "side": side, "rule": name, "orders": n_all, "copy_bets": len(bets),
-                    "settled": len(s), "wins": sum(b["result"] == "won" for b in s),
+                    "unpriced": len(s_all) - len(s), "settled": len(s), "wins": sum(b["result"] == "won" for b in s),
                     "implied": round(100 * sum(b["next_price"] for b in sn) / len(sn), 1) if sn else None,
                     "pl_next": round(sum(b["pl_next"] for b in sn), 2) if sn else None,
                     "roi_next": round(100 * sum(b["pl_next"] for b in sn) / len(sn), 1) if sn else None,

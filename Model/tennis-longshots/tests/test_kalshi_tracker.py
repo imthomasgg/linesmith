@@ -4,10 +4,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import kalshi_tracker as K
 
 tmp = tempfile.mkdtemp()
-K.CSV, K.LOG, K.FX = os.path.join(tmp, "b.csv"), os.path.join(tmp, "l.log"), os.path.join(tmp, "no_fixtures.json")
+import json
+K.CSV, K.LOG, K.FX = os.path.join(tmp, "b.csv"), os.path.join(tmp, "l.log"), os.path.join(tmp, "fx.json")
 now = time.time()
 start = now - 3600
 iso = K.iso
+json.dump({"fixtures": [{"participant1Name": "Alpha", "participant2Name": "Beta", "startTime": iso(start)}]}, open(K.FX, "w"))
 
 
 def tr(i, u, side, yp, c):
