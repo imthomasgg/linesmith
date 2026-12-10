@@ -7,8 +7,15 @@ Order = fills in one market, same taker side, same second. Flagged if any rule h
   10x the market's median order so far (20+ earlier orders) and $500+;  $1,000+  ($2,500+ / $5,000+ noted in 'rule').
 Side: dog/fav by the Kalshi price at the scheduled start (or at first sight if later). In-play is estimated from Kalshi's
 scheduled time, which is often off for lower tiers. next_price = first trade on the same side 30+ s later (copy price);
-P/L per 1 unit at next_price incl. Kalshi's taker fee (7% x P x (1-P))."""
+P/L per 1 unit at next_price incl. Kalshi's taker fee (7% x P x (1-P)).
+
+Match start (for pre-match / in-play): Kalshi's occurrence_datetime is usually hours AFTER the real start (median ~5 h
+in the backtest data), so it is only a last resort. The start used is the earliest of OddsPapi's real start, OddsPapi's
+scheduled start (from tracking/fixtures_cache.json, which the dashboard's tennis jobs keep fresh) and Kalshi's time.
+in_play_est: "1" in play, "0" pre-match, "?" no OddsPapi fixture found (not counted as either). Rows are re-checked
+each cycle, so an order logged as pre-match becomes in-play once OddsPapi reports an earlier real start."""
 import bisect, csv, json, os, sys, time, urllib.error, urllib.request
+from longshots import norm, same_player
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,8 +24,9 @@ SERIES = {"KXATPCHALLENGERMATCH": "Challenger", "KXITFMATCH": "ITF Men", "KXITFW
 CSV = os.path.join(HERE, "tracking", "kalshi_big_trades.csv")
 LOG = os.path.join(HERE, "tracking", "kalshi_tracker.log")
 PID = os.path.join(HERE, "tracking", "kalshi_tracker.pid")
+FX = os.path.join(HERE, "tracking", "fixtures_cache.json")  # OddsPapi fixtures, written by lowtier.py
 COLS = ["logged_at", "trade_time", "tier", "event", "market", "order_side", "player", "opponent", "side", "usd", "contracts",
-        "price", "pre_price", "in_play_est", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
+        "price", "pre_price", "in_play_est", "start_used", "start_src", "rule", "market_median_usd", "first_of_match", "next_price", "next_time",
         "result", "pl_next", "pl_own"]
 FEE = 0.07
 GAP = 0.25
@@ -81,12 +89,68 @@ def rule_of(usd, med):
     return "; ".join(r)
 
 
+
+def _fixtures():
+    """OddsPapi fixtures from the cache file, re-read only when it changes."""
+    try:
+        m = os.path.getmtime(FX)
+    except OSError:
+        return {}
+    if _fixtures.m != m:
+        try:
+            with open(FX, encoding="utf-8") as f:
+                fx = json.load(f).get("fixtures") or []
+            idx = {}
+            for f in fx:
+                for t in set(norm(f.get("participant1Name") or "") + norm(f.get("participant2Name") or "")):
+                    if len(t) > 2:
+                        idx.setdefault(t, []).append(f)
+            _fixtures.v, _fixtures.m = idx, m
+        except (OSError, ValueError):
+            return _fixtures.v
+    return _fixtures.v
+_fixtures.m, _fixtures.v = None, {}
+
+
+def match_start(player, opp, kalshi_start):
+    """(start unix, source): the earliest of OddsPapi's real start, OddsPapi's scheduled start and Kalshi's time.
+    source 'kalshi' means no OddsPapi fixture was found for the pair."""
+    best, src = kalshi_start, "kalshi"
+    if not player or not opp:
+        return best, src
+    idx = _fixtures()
+    cand = {id(f): f for t in norm(player) if len(t) > 2 for f in idx.get(t, [])}
+    for f in cand.values():
+        try:
+            a, b, st = f.get("participant1Name"), f.get("participant2Name"), ts(f["startTime"])
+            real = ts(f["trueStartTime"]) if f.get("trueStartTime") else None
+        except (KeyError, TypeError, ValueError):
+            continue
+        if abs(st - kalshi_start) > 36 * 3600 and kalshi_start < 4e9:
+            continue
+        if not ((same_player(a, player) and same_player(b, opp)) or (same_player(a, opp) and same_player(b, player))):
+            continue
+        for u, s in ((st, "oddspapi_sched"), (real, "oddspapi_real")):
+            if u is not None and u < best:
+                best, src = u, s
+        if src == "kalshi":
+            src = "kalshi_earliest"  # fixture found, but Kalshi's time was already the earliest
+    return best, src
+
+
+def phase(u, start, src):
+    if u >= start + 120:
+        return "1"
+    return "0" if src != "kalshi" else "?"
+
+
 class Tracker:
     def __init__(self):
         self.mk = {}       # ticker -> dict(info, last_ts, seen_ids, sizes, trades[(u, side, yes_price)])
         self.ev = {}       # event -> [tickers]
         self.pending = []  # rows waiting for next_price
         self.first = set() # (event, phase, side) already flagged once
+        self.fx_seen = -1  # fixture-cache mtime at the last reclassify
         self.rows = self.load_rows()
         for r in self.rows:
             if r["first_of_match"] == "1":
@@ -173,18 +237,19 @@ class Tracker:
             if not r:
                 continue
             info = m["info"]
-            start = ts(info.get("occurrence_datetime") or info["expected_expiration_time"])
-            event = info["event_ticker"]
-            pre = self.price_dog(event, ticker, min(start, u - 1))
             on_yes = side == "yes"
+            kstart = ts(info.get("occurrence_datetime") or info["expected_expiration_time"])
+            event = info["event_ticker"]
+            others = [t for t in self.ev.get(event, []) if t != ticker]
+            player = info.get("yes_sub_title") if on_yes else (self.mk[others[0]]["info"].get("yes_sub_title") if others else "")
+            opp = (self.mk[others[0]]["info"].get("yes_sub_title") if others else "") if on_yes else info.get("yes_sub_title")
+            start, src = match_start(player, opp, kstart)
+            pre = self.price_dog(event, ticker, min(start, u - 1))
             p_side = yp if on_yes else 1 - yp  # price of the side the order bought
             # the side bought = this market's player (yes) or the opponent (no); dog = that player's pre price < 0.5
             pre_side = None if pre is None else (pre if on_yes else 1 - pre)
             sd = "" if pre_side is None else ("dog" if pre_side < 0.5 else "fav")
-            others = [t for t in self.ev.get(event, []) if t != ticker]
-            player = info.get("yes_sub_title") if on_yes else (self.mk[others[0]]["info"].get("yes_sub_title") if others else "")
-            opp = (self.mk[others[0]]["info"].get("yes_sub_title") if others else "") if on_yes else info.get("yes_sub_title")
-            ip = "1" if u >= start + 120 else "0"
+            ip = phase(u, start, src)
             key = (event, ip, sd)
             first = "1" if sd and key not in self.first else "0"
             if first == "1":
@@ -192,10 +257,32 @@ class Tracker:
             row = {"logged_at": iso(now), "trade_time": iso(u), "tier": info["tier"], "event": event, "market": ticker, "order_side": side,
                    "player": player, "opponent": opp, "side": sd, "usd": round(usd, 2), "contracts": round(c, 2),
                    "price": round(p_side, 4), "pre_price": "" if pre_side is None else round(pre_side, 4),
-                   "in_play_est": ip, "rule": r, "market_median_usd": "" if med is None else round(med, 2),
+                   "in_play_est": ip, "start_used": iso(start), "start_src": src, "rule": r, "market_median_usd": "" if med is None else round(med, 2),
                    "first_of_match": first, "next_price": "", "next_time": "", "result": "", "pl_next": "", "pl_own": ""}
             self.rows.append(row)
             self.pending.append((row, ticker, on_yes, u))
+
+    def reclassify(self):
+        """Re-check each pre-match / unknown row against the latest OddsPapi fixtures (a real start often appears
+        only after the match began). A row only moves toward in-play, or from unknown to known."""
+        _fixtures()
+        if _fixtures.m == self.fx_seen and all(r.get("start_src") for r in self.rows):
+            return  # nothing new to check against
+        self.fx_seen = _fixtures.m
+        for r in self.rows:
+            if r["in_play_est"] == "1":
+                continue
+            try:
+                u = ts(r["trade_time"])
+                old = ts(r["start_used"]) if r.get("start_used") else 9e9  # rows from before this fix: fixture decides
+            except ValueError:
+                continue
+            start, src = match_start(r.get("player"), r.get("opponent"), old)
+            if src == "kalshi" and old >= 9e9:
+                src = "none"
+            new = phase(u, start, src if src != "none" else "kalshi")
+            if (new, src, iso(start) if start < 9e9 else "") != (r["in_play_est"], r.get("start_src"), r.get("start_used")):
+                r["in_play_est"], r["start_src"], r["start_used"] = new, src, iso(start) if start < 9e9 else ""
 
     def fill_next(self):
         keep = []
@@ -256,6 +343,7 @@ class Tracker:
                     self.on_trades(t, tr)
                     x["vol"] = m.get("volume_fp")
         self.fill_next()
+        self.reclassify()
         self.settle()
         self.save()
         # forget closed markets once their rows are settled and no next-price is pending
@@ -312,7 +400,9 @@ def view(recent=1500):
     last = [{k: r.get(k) for k in keep} for r in rows[-recent:]][::-1]
     started = rows[0]["trade_time"] if rows else None
     alive = os.path.exists(LOG) and time.time() - os.path.getmtime(LOG) < 600
+    unverified = sum(1 for r in rows if r["in_play_est"] == "?")
     return {"summary": summary, "recent": last, "total": len(rows), "since": started, "tracker_running": alive,
+            "unverified": unverified,
             "today": sum(1 for r in rows if r["trade_time"][:10] == iso(time.time())[:10])}
 
 
