@@ -75,18 +75,14 @@ a{color:var(--acc)}</style></head><body>
 <div class="status" id="status"></div>
 <main>
 <section id="s-plays"></section>
-<section id="s-results" hidden></section>
-<section id="s-week" hidden></section>
-<section id="s-tennis" hidden></section>
-<section id="s-tres" hidden></section>
+<section id="s-results" hidden><div id="s-week"></div><div id="s-res2"></div></section>
+<section id="s-tennis" hidden><div class="seg"><button id="ts-open" class="on" onclick="tsub('open')">Open longshots</button><button id="ts-res" onclick="tsub('res')">Results</button></div><div id="s-topen"></div><div id="s-tres" hidden></div></section>
 <section id="s-kalshi" hidden></section>
 </main>
 <nav>
 <button id="n-plays" class="on" onclick="go('plays')"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Plays</button>
 <button id="n-results" onclick="go('results')"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>Results</button>
-<button id="n-week" onclick="go('week')"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Summary</button>
 <button id="n-tennis" onclick="go('tennis')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6c3.5 3.5 3.5 9.3 0 12.8M18.4 5.6c-3.5 3.5-3.5 9.3 0 12.8"/></svg>Tennis</button>
-<button id="n-tres" onclick="go('tres')"><svg viewBox="0 0 24 24"><circle cx="9" cy="12" r="6"/><path d="M15 9l2.5 2.5L22 7"/></svg>Tennis W/L</button>
 <button id="n-kalshi" onclick="go('kalshi')"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>Kalshi</button>
 </nav>
 <div class="sheet" id="sheet" hidden onclick="if(event.target===this)closeSheet()"><div>
@@ -99,7 +95,7 @@ a{color:var(--acc)}</style></head><body>
 </div></div>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
-const TITLES={plays:"Plays",results:"Results",week:"Summary",tennis:"Tennis",tres:"Tennis results",kalshi:"Kalshi big orders"};
+const TITLES={plays:"Plays",results:"Results",tennis:"Tennis",kalshi:"Kalshi big orders"};
 const $=id=>document.getElementById(id);
 const odds=o=>o==null||o===""||isNaN(o)?"–":(o>0?"+":"")+Math.round(o);
 const sg=(v,d=1,suf='')=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}${suf}</span>`;
@@ -110,8 +106,10 @@ function pick(r){return r.market==="anytime_td"?(r.side==="over"?"Scores a TD":"
 const S={bank:+(localStorage.bank||1000),flat:+(localStorage.flat||1),sizing:localStorage.sizing||'q'};
 function stakeFrac(r){const k=r.kelly||0;return S.sizing==='f'?S.flat/100:Math.min(.02,k*(S.sizing==='h'?.5:.25))}
 const SZ={q:'¼ Kelly',h:'½ Kelly',f:'Flat'};
-let D=null,T=null,tab=localStorage.mtab||'plays',rsub='all';
-function go(t){tab=t;localStorage.mtab=t;['plays','results','week','tennis','tres','kalshi'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='tennis')loadTennis();if(t==='tres')loadTres();if(t==='kalshi')loadKalshi()}
+let D=null,T=null,tab=localStorage.mtab||'plays',rsub='all',TS=localStorage.mts||'open';
+if(tab==='week')tab='results';if(tab==='tres'){tab='tennis';TS='res'}
+function go(t){tab=t;localStorage.mtab=t;['plays','results','tennis','kalshi'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='tennis')tsub(TS);if(t==='kalshi')loadKalshi()}
+function tsub(x){TS=x;localStorage.mts=x;$('s-topen').hidden=x!=='open';$('s-tres').hidden=x!=='res';$('ts-open').classList.toggle('on',x==='open');$('ts-res').classList.toggle('on',x==='res');x==='open'?loadTennis():loadTres()}
 function tiles(a){return `<div class="tiles">${a.map(([v,l])=>`<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('')}</div>`}
 function plays(){
  const a=D.active;
@@ -129,11 +127,10 @@ function plays(){
 function badge(r){const c=r.result==='win'?'win':r.result==='loss'?'loss':'other';return `<span class="badge ${c}">${r.result==='win'?'WIN':r.result==='loss'?'LOSS':r.result==='push'?'PUSH':'VOID'}</span>`}
 function results(){
  const g=D.graded,m=D.summary;
- if(!g.length){$('s-results').innerHTML='<div class="empty">No graded plays yet.<br>Plays are graded a few minutes after each game ends.</div>';return}
+ if(!g.length){$('s-res2').innerHTML='<div class="empty">No graded plays yet.<br>Plays are graded a few minutes after each game ends.</div>';return}
  const done=g.filter(r=>['win','loss','push'].includes(r.result));
  const pl=f=>done.reduce((x,r)=>x+S.bank*f(r)*r.profit,0);
- let h=tiles([[m.record,'record'],[sg(m.units,2),'units'],[sg(m.roi,1,'%'),'ROI'],[sm(m.flat_pl),'flat P/L ($50)'],[sm(m.kelly_pl),'¼ Kelly P/L']])+
- `<div class="list"><div class="li"><span>Flat ${S.flat}%</span><span class="r">${sg(pl(()=>S.flat/100),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>½ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.5)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>¼ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.25)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div></div>
+ let h=`<h2>Your bankroll settings</h2><div class="list"><div class="li"><span>Flat ${S.flat}%</span><span class="r">${sg(pl(()=>S.flat/100),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>½ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.5)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div><div class="li"><span>¼ Kelly (2% cap)</span><span class="r">${sg(pl(r=>Math.min(.02,(r.kelly||0)*.25)),2).replace(/([+-]?)(\d)/,'$1$$$2')}</span></div></div>
  <div class="note">Profit on a $${S.bank} bankroll, no compounding.${m.beat_close!=null?` Beat FanDuel's close on ${m.beat_close}% of plays.`:''}</div><h2>Graded plays</h2>`;
  h+=g.map(r=>`<div class="card ${r.result==='win'?'win':r.result==='loss'?'loss':'other'}">
   <div class="row"><div class="who">${r.player}</div>${badge(r)}</div>
@@ -141,7 +138,7 @@ function results(){
   <div class="chips"><span class="chip">Actual <b>${r.actual??'–'}</b></span><span class="chip">FD ${odds(r.price)}</span><span class="chip">EV ${sg(r.ev_pct)}%</span>${r.last_price!=null?`<span class="chip">Close ${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</span>`:''}<span class="chip">${r.kickoff_local}</span></div>
   <div class="chips"><span class="chip">Flat $50 ${sm(r.flat_pl)}</span><span class="chip">¼ Kelly $${(r.kelly_stake||0).toFixed(2)} ${sm(r.kelly_pl)}</span></div>
  </div>`).join('');
- $('s-results').innerHTML=h;
+ $('s-res2').innerHTML=h;
 }
 function week(){
  const w=D.weekly;
@@ -154,8 +151,8 @@ function week(){
 }
 async function loadTennis(){try{T=await (await fetch('/api/tennis')).json()}catch(e){return}tennis()}
 function tennis(){
- if(!T){$('s-tennis').innerHTML='<div class="empty">Loading…</div>';return}
- if(!T.available){$('s-tennis').innerHTML='<div class="empty">Tennis tracker not found.</div>';return}
+ if(!T){$('s-topen').innerHTML='<div class="empty">Loading…</div>';return}
+ if(!T.available){$('s-topen').innerHTML='<div class="empty">Tennis tracker not found.</div>';return}
  const src=rsub==='tour'?'tour':'lowtier', x=T[src]||T.lowtier, s=x.summary, L=T.last||{};
  const res=r=>r.result==='dog_won'?'<span class="badge win">DOG WON</span>':r.result==='fav_won'?'<span class="badge other">FAV WON</span>':r.result?`<span class="badge other">${r.result.toUpperCase()}</span>`:'<span class="badge open">OPEN</span>';
  const when=c=>c?new Date(c).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'';
@@ -166,7 +163,7 @@ function tennis(){
   <div class="sub">vs ${r.favorite} ${odds(r.fav_price)} · ${when(r.commence)}</div>
   <div class="chips">${(r.flags||[]).filter(f=>f!=='utr_close').map(f=>`<span class="chip flag">${f.replace(/_/g,' ')}</span>`).join('')}${elo(r)}${r.last_dog_price&&r.last_dog_price!=r.dog_price?`<span class="chip">Now ${odds(r.last_dog_price)}</span>`:''}${r.profit!==''&&r.profit!=null?`<span class="chip">${sg(+r.profit,2)}u</span>`:''}</div>
  </div>`;
- $('s-tennis').innerHTML=`<div class="seg"><button class="${rsub!=='tour'?'on':''}" onclick="rsub='low';tennis()">Challenger / ITF</button><button class="${rsub==='tour'?'on':''}" onclick="rsub='tour';tennis()">ATP / WTA</button></div>`+
+ $('s-topen').innerHTML=`<div class="seg"><button class="${rsub!=='tour'?'on':''}" onclick="rsub='low';tennis()">Challenger / ITF</button><button class="${rsub==='tour'?'on':''}" onclick="rsub='tour';tennis()">ATP / WTA</button></div>`+
  tiles([[s.logged,'flagged'],[s.graded?s.dog_wins+'/'+s.graded:'–','dogs won'],[s.graded?sg(s.units,2):'–','paper units']])+
  `<div class="note">Paper tracker, not picks: FanDuel underdogs at +500 or longer, soonest start first; warning signs on the favourite show as chips. Elo fav / dog is the internal rating, for information only (not a sign); "thin" = under 20 rated matches.${x.hidden?` ${x.hidden} without a sign are hidden but still tracked.`:''}${T.quota?` OddsPapi ${T.quota[0]}/${T.quota[1]} this month.`:''}${T.error?` <span class="err">${T.error}</span>`:''}</div>`+
  (x.rows.length?(()=>{const op=x.rows.filter(r=>!r.result),gd=x.rows.filter(r=>r.result);return '<h2>Open ('+op.length+')</h2>'+(op.length?op.map(card).join(''):'<div class="empty">No open longshots.</div>')+(gd.length?'<div class="note">'+gd.length+' graded: see the Tennis W/L tab.</div>':'')})():`<div class="empty">No longshots yet.<br>Last scan ${rsub==='tour'?(L.tour_scan||'pending'):(L.lowtier_scan||'pending')}.</div>`)+
@@ -217,9 +214,9 @@ async function saveUtr(inp){
 }
 function render(){if(!D)return;const s=D.state;$('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');plays();results();week();if(tab==='tennis')tennis()}
 async function load(){try{D=await (await fetch('/api')).json();render()}catch(e){$('status').innerHTML='<span class="err">Can\'t reach the dashboard. Is the PC on and Tailscale connected?</span>'}}
-function refresh(){load();if(tab==='tennis')loadTennis();if(tab==='tres')loadTres();if(tab==='kalshi')loadKalshi()}
+function refresh(){load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi()}
 function openSheet(){$('bank').value=S.bank;$('flat').value=S.flat;$('sizing').value=S.sizing;$('sheet').hidden=false}
 function closeSheet(){S.bank=+$('bank').value||0;S.flat=+$('flat').value||0;S.sizing=$('sizing').value;localStorage.bank=S.bank;localStorage.flat=S.flat;localStorage.sizing=S.sizing;$('sheet').hidden=true;render()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
-go(tab);load();setInterval(()=>{load();if(tab==='tennis')loadTennis();if(tab==='tres')loadTres();if(tab==='kalshi')loadKalshi()},60000);
+go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi()},60000);
 </script></body></html>
