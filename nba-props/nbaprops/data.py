@@ -12,7 +12,8 @@ SEASON_LABEL = {y: f"{y-1}-{str(y)[2:]}" for y in range(2010, 2040)}   # hoopR 2
 
 PCOLS = {"game_id": "game_id", "season": "season", "game_date": "date", "game_date_time": "tip",
          "athlete_id": "pid", "athlete_display_name": "name", "team_id": "tid", "opponent_team_id": "oid",
-         "team_abbreviation": "team", "opponent_team_abbreviation": "opp", "home_away": "home_away",
+         "team_abbreviation": "team", "opponent_team_abbreviation": "opp", "team_display_name": "team_full",
+         "opponent_team_display_name": "opp_full", "home_away": "home_away",
          "minutes": "min", "field_goals_made": "fgm", "field_goals_attempted": "fga",
          "three_point_field_goals_made": "fg3m", "three_point_field_goals_attempted": "fg3a",
          "free_throws_made": "ftm", "free_throws_attempted": "fta", "offensive_rebounds": "oreb",
@@ -40,6 +41,11 @@ def load_box(seasons=None, data=DATA):
     p["date"] = pd.to_datetime(p["date"])
     for c in ["min", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "oreb", "ast", "tov", "pf", "pts"]:
         p[c] = pd.to_numeric(p[c], errors="coerce")
+    # drop All-Star and other exhibition games filed as regular season: those "teams" play 1 game, real ones dozens
+    ng = p.groupby(["season", "tid"]).game_id.nunique()
+    real = set(ng[ng >= 0.5 * ng.groupby(level=0).transform("median")].index)
+    keep = p.groupby("game_id").apply(lambda x: all((s_, t_) in real for s_, t_ in zip(x.season, x.tid)), include_groups=False)
+    p = p[p.game_id.isin(keep[keep].index)]
     p["dnp"] = p["dnp"].fillna(False).astype(bool)
     p["played"] = (~p["dnp"]) & (p["min"].fillna(0) > 0)
     p.loc[~p.played, ["min", "fgm", "fga", "fg3m", "fg3a", "ftm", "fta", "oreb", "ast", "tov", "pf", "pts"]] = np.nan
@@ -54,7 +60,6 @@ def load_box(seasons=None, data=DATA):
     tm = p.groupby(["game_id", "tid"])["min"].sum().rename("t_min").reset_index()
     t = t.merge(tm, on=["game_id", "tid"], how="left")
     o = t.rename(columns={c: "o" + c[1:] for c in t.columns if c.startswith("t_")}).rename(columns={"tid": "oid"})
-    o = o.drop(columns=["o_pts"]).rename(columns={"opts": "o_pts_dup"}) if "o_pts" in o else o
     o = o[["game_id", "oid", "o_fga", "o_fg3a", "o_fg3m", "o_fta", "o_oreb", "o_tov", "o_ast", "o_poss"]]
     g = t.merge(o, on="game_id")
     g = g[g.tid != g.oid]
