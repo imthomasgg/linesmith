@@ -1,0 +1,96 @@
+"""Offline test for nba_live_fav (fake APIs, temp files)."""
+import json, os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import nba_live_fav as N
+
+tmp = tempfile.mkdtemp()
+N.TRACK = tmp
+N.CSV, N.POLLS, N.STATE, N.LOG = (os.path.join(tmp, f) for f in ("b.csv", "p.jsonl", "st.json", "l.log"))
+os.environ["ODDS_API_KEY"] = "test"
+ts, iso = N.ts, N.iso
+
+# helpers
+assert N.event_ticker("POR", "DAL", ts("2026-12-11T01:10:00Z")) == "KXNBAGAME-26DEC10PORDAL"   # ET date
+assert N.event_ticker("POR", "DAL", ts("2026-03-20T23:30:00Z")) == "KXNBAGAME-26MAR20PORDAL"
+assert abs(N.dec(-150) - 1.6667) < 1e-3 and N.dec(120) == 2.2
+# fair: average of own mid and 1 - other mid; wide spread ignored
+f = N.kalshi_fair({"DAL": {"bid": 0.70, "ask": 0.72}, "POR": {"bid": 0.28, "ask": 0.30}}, "DAL", "POR")
+assert abs(f[0] - 0.71) < 1e-9
+f = N.kalshi_fair({"DAL": {"bid": 0.60, "ask": 0.72}, "POR": {"bid": 0.28, "ask": 0.30}}, "DAL", "POR")
+assert abs(f[0] - 0.71) < 1e-9                       # own spread 12c: uses the other market only
+assert N.kalshi_fair({"DAL": {"bid": 0.6, "ask": 0.7}, "POR": {"bid": None, "ask": 0.3}}, "DAL", "POR") is None
+# pick: best decimal among fresh qualifying books; stale quote ignored even if best
+p = N.pick(0.71, {"fanduel": (-120, 10), "draftkings": (-110, 30), "fanatics": (105, 300)})
+assert p[0] == "draftkings" and abs(p[3] - (0.71 * N.dec(-110) - 1)) < 1e-9
+assert N.pick(0.71, {"fanduel": (-180, 10)})[0] == "fanduel"   # 0.71 x 1.5556 - 1 = +10.4%
+assert N.pick(0.71, {"fanduel": (-200, 10)}) is None             # +6.5%
+assert N.pick(0.71, {"fanduel": (-110, 30), "draftkings": (-110, 5)})[0] == "fanduel"   # tie: FanDuel first
+
+# ---- end to end with fake APIs: POR @ DAL, tip 01:00Z
+tip = ts("2026-12-11T01:00:00Z")
+EV = "KXNBAGAME-26DEC10PORDAL"
+state = {"now": tip + 1800, "kal": {"DAL": (0.70, 0.72), "POR": (0.28, 0.30)}, "result": "",
+         "q": {"fanduel": (-150, 20), "draftkings": (-200, 10), "fanatics": (-140, 400)}, "remaining": "4600000"}
+calls = []
+
+
+def odds_body():
+    bms = []
+    for b, (am, age) in state["q"].items():
+        lu = iso(state["now"] - age)
+        bms.append({"key": b, "last_update": lu, "markets": [{"key": "h2h", "last_update": lu, "outcomes": [
+            {"name": "Dallas Mavericks", "price": am}, {"name": "Portland Trail Blazers", "price": 150}]}]})
+    return [{"id": "x", "commence_time": iso(tip), "home_team": "Dallas Mavericks", "away_team": "Portland Trail Blazers",
+             "bookmakers": bms},
+            {"id": "y", "commence_time": iso(tip + 3 * 3600), "home_team": "Utah Jazz", "away_team": "Miami Heat",
+             "bookmakers": []}]
+
+
+def fake_http(url, want_headers=False):
+    calls.append(url)
+    if url.startswith(N.ODDS):
+        assert "bookmakers=fanduel%2Cdraftkings%2Cfanatics" in url and "markets=h2h" in url
+        return (odds_body(), {"X-Requests-Remaining": state["remaining"]})
+    if "/markets?event_ticker=" + EV in url:
+        st = "finalized" if state["result"] else "active"
+        return {"markets": [{"ticker": f"{EV}-{c}", "yes_bid_dollars": str(b), "yes_ask_dollars": str(a), "status": st,
+                             "result": state["result"] if c == "DAL" else ""} for c, (b, a) in state["kal"].items()]}
+    if "/markets/" + EV + "-DAL" in url:
+        return {"market": {"result": state["result"]}}
+    raise AssertionError(url)
+
+
+N.http = fake_http
+w = N.poll(now=state["now"])
+assert w == N.FAST, w
+rows = N.load_rows()
+assert len(rows) == 1, rows
+r = rows[0]
+# fair 0.71: FD -150 -> 1.6667 x 0.71 = +18.3%; DK -200 = +6.5% (no); Fanatics -140 stale (400 s)
+assert r["book"] == "fanduel" and r["team"] == "DAL" and r["american"] == "-150" and r["edge"] == "0.1833", r
+assert r["market"] == EV + "-DAL" and r["min_in"] == "30"
+# next poll 60 s later: FD moved to -170 (worse) -> not still offered; no new bet for the same team
+state["now"] += 60; state["q"]["fanduel"] = (-170, 5)
+N.poll(now=state["now"])
+r = N.load_rows()[0]
+assert r["still_offered"] == "0" and r["next_american"] == "-170", r
+assert len(N.load_rows()) == 1
+# 5 min later Kalshi has moved up
+state["now"] += 300; state["kal"] = {"DAL": (0.74, 0.76), "POR": (0.24, 0.26)}
+N.poll(now=state["now"])
+r = N.load_rows()[0]
+assert r["kalshi_fair_5m"] == "0.75" and r["edge_5m"] == str(round(0.75 * 1.6667 - 1, 4)), r
+# game over, settled: DAL won
+state["now"] = tip + 3 * 3600; state["result"] = "yes"
+N.poll(now=state["now"])
+r = N.load_rows()[0]
+assert r["result"] == "won" and abs(float(r["pl"]) - 0.6667) < 1e-3, r
+v = N.view()
+assert v["bets"] == 1 and v["settled"] == 1 and v["w"] == 1 and v["roi"] == 66.7 and v["still_offered_pct"] == 0, v
+assert v["by_book"]["fanduel"] == 1 and v["credits"] == 4600000.0
+# credit guard
+state["remaining"] = "99999"; state["now"] += 60
+N.poll(now=state["now"])
+assert N.load_state()["stopped"].startswith("credit guard")
+n = len(calls); assert N.poll(now=state["now"] + 60) == N.SLOW and len(calls) == n   # no more API calls
+print("ok")

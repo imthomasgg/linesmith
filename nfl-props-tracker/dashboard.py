@@ -162,15 +162,17 @@ input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6
 .empty{color:var(--mute);padding:36px;text-align:center;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
 </style></head><body>
 <header><h1>Linesmith Betting Model</h1><div class="status" id="status"></div></header>
-<nav><button id="t1" class="on" onclick="show(1)">Plays</button><button id="t2" onclick="show(2)">Results</button><button id="t5" onclick="show(5)">Tennis</button><button id="t7" onclick="show(7)">Kalshi</button></nav>
-<main><div id="p1"></div><div id="r" hidden><div id="p3"></div><h3 class="sec">Graded plays</h3><div id="p2"></div></div>
+<nav><button id="t1" class="on" onclick="show(1)">NFL</button><button id="t2" onclick="show(2)">NBA</button><button id="t5" onclick="show(5)">Tennis</button><button id="t7" onclick="show(7)">Kalshi</button></nav>
+<main><div id="nf"><div class="seg"><button id="s-plays" class="on" onclick="nsub('plays')">Plays</button><button id="s-nres" onclick="nsub('res')">Results</button></div><div id="p1"></div><div id="r" hidden><div id="p3"></div><h3 class="sec">Graded plays</h3><div id="p2"></div></div></div><div id="p8" hidden></div>
 <div id="tn" hidden><div class="seg"><button id="s-open" class="on" onclick="tsub('open')">Open longshots</button><button id="s-res" onclick="tsub('res')">Results</button></div><div id="p5"></div><div id="p6" hidden></div></div><div id="p7" hidden></div></main>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
 const odds=o=>o==null||o===""?"–":(o>0?"+":"")+Math.round(o);
 const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}</span>`;
-function show(n){const P={1:'p1',2:'r',5:'tn',7:'p7'};if(n===5)tsub(TSUB);if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
+function show(n){const P={1:'nf',2:'p8',5:'tn',7:'p7'};if(n===2)nba();if(n===5)tsub(TSUB);if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
 let TSUB='open';
+function nsub(x){document.getElementById('p1').hidden=x!=='plays';document.getElementById('r').hidden=x!=='res';document.getElementById('s-plays').classList.toggle('on',x==='plays');document.getElementById('s-nres').classList.toggle('on',x==='res')}
+async function nba(){const el=document.getElementById('p8');let n;try{n=await (await fetch('/api/nba')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=nbaLive(n)}
 function tsub(x){TSUB=x;document.getElementById('p5').hidden=x!=='open';document.getElementById('p6').hidden=x!=='res';document.getElementById('s-open').classList.toggle('on',x==='open');document.getElementById('s-res').classList.toggle('on',x==='res');x==='open'?tennis():tresults()}
 function side(r){return r.market==="anytime_td"?(r.side==="over"?"Yes":"No"):(r.side==="over"?"Over":"Under")+" "+r.line}
 function tile(v,l){return `<div class="tile"><b>${v}</b><span>${l}</span></div>`}
@@ -267,6 +269,14 @@ function nbaFade(n){
  <tr><td>FanDuel (other side, first snapshot 60 s+ later)</td><td class="n">${F.n}</td><td class="n">${F.n?F.w+'-'+(F.n-F.w-F.p)+(F.p?'-'+F.p:''):'–'}</td><td class="n">${F.n?sgn(F.units,2):'–'}</td><td class="n">${F.roi!=null?sgn(F.roi)+'%':'–'}</td></tr></table>
  ${n.rows.length?`<table style="margin-bottom:18px"><tr><th>Order</th><th>Game</th><th>Big order backed</th><th class="n">Size</th><th class="n">Kalshi</th><th class="n">FD no-vig</th><th>Fade</th><th class="n">Kalshi fade</th><th class="n">FD fade</th><th>Final</th><th class="n">P/L Kalshi</th><th class="n">P/L FD</th></tr>${n.rows.map(r=>`<tr><td>${new Date(r.order_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} <span class="tag">(${r.min_to_tip}m)</span></td><td>${r.game.slice(19,22)} @ ${r.game.slice(22,25)}</td><td>${r.backed} ${ln(r.order_side==='yes'?-r.strike:+r.strike)}</td><td class="n">$${(+r.usd).toLocaleString()}</td><td class="n">${c(r.k_after)}</td><td class="n">${c(r.fd_novig)}</td><td>${r.faded} ${ln(r.order_side==='yes'?+r.strike:-r.strike)}</td><td class="n">${c(r.fade_price)}</td><td class="n">${r.fd_fade_line!==''?ln(+r.fd_fade_line)+' '+am(+r.fd_fade_price):'–'}</td><td>${r.final||'open'}</td><td class="n">${r.pl_kalshi!==''?sgn(+r.pl_kalshi,2):'–'}</td><td class="n">${r.pl_fd!==''?sgn(+r.pl_fd,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No NBA fade bets yet. Games are checked 45+ minutes after tip.</div>'}`;
 }
+function nbaLive(n){
+ if(!n)return '';if(n.error)return `<div class="err">NBA live favourites: ${n.error}</div>`;
+ const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', am=v=>v===''||v==null?'–':(v>0?'+':'')+Math.round(v), pc=v=>v===''||v==null?'–':sgn(v*100)+'%', bk={fanduel:'FanDuel',draftkings:'DraftKings',fanatics:'Fanatics'};
+ return `<h3 style="font-size:15px;margin:4px 0 8px">Live favourites vs Kalshi (FanDuel / DraftKings / Fanatics)</h3><div class="status">Paper only. Live NBA favourite where the best of FanDuel, DraftKings and Fanatics (quote 60 s old or newer) beats Kalshi's fair price by 10%+; first time per game and team, 1 unit. Tracker ${n.running?'<span class="pos">running</span>':'<span class="neg">'+(n.stopped||'not running')+'</span>'} · ${n.polls} polls · ${n.credits!=null?Math.round(n.credits).toLocaleString()+' Odds API credits left':''}. Checkpoint ${n.checkpoint}: pass needs 40+ settled, ROI &gt; 0, edge 5 min later still +5%, 60%+ still offered at the next poll.</div>
+ <table style="margin:8px 0 14px"><tr><th class="n">Bets</th><th class="n">Settled</th><th class="n">Record</th><th class="n">Units</th><th class="n">ROI</th><th class="n">Avg edge</th><th class="n">Edge 5 min later</th><th class="n">Still offered</th><th>By book</th></tr>
+ <tr><td class="n">${n.bets}</td><td class="n">${n.settled}</td><td class="n">${n.settled?n.w+'-'+(n.settled-n.w):'–'}</td><td class="n">${n.settled?sgn(n.units,2):'–'}</td><td class="n">${n.roi!=null?sgn(n.roi)+'%':'–'}</td><td class="n">${n.avg_edge!=null?sgn(n.avg_edge)+'%':'–'}</td><td class="n">${n.avg_edge_5m!=null?sgn(n.avg_edge_5m)+'%':'–'}</td><td class="n">${n.still_offered_pct!=null?n.still_offered_pct+'%':'–'}</td><td>FD ${n.by_book.fanduel} · DK ${n.by_book.draftkings} · Fanatics ${n.by_book.fanatics}</td></tr></table>
+ ${n.rows.length?`<table style="margin-bottom:18px"><tr><th>Logged</th><th>Game</th><th>Bet</th><th>Book</th><th class="n">Price</th><th class="n">Kalshi</th><th class="n">Edge</th><th class="n">Next poll</th><th class="n">Edge 5m</th><th>Result</th><th class="n">P/L</th></tr>${n.rows.map(r=>`<tr><td>${new Date(r.logged_at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} <span class="tag">(${r.min_in}m in)</span></td><td>${r.event.slice(17,20)} @ ${r.event.slice(20,23)}</td><td>${r.team}</td><td>${bk[r.book]||r.book}</td><td class="n">${am(r.american)}</td><td class="n">${c(r.kalshi_fair)}</td><td class="n">${pc(r.edge)}</td><td class="n">${r.next_american!==''?am(r.next_american)+(r.still_offered==='1'?' ✓':' ✗'):'–'}</td><td class="n">${pc(r.edge_5m)}</td><td>${r.result||'open'}</td><td class="n">${r.pl!==''?sgn(+r.pl,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No live favourite bets yet.</div>'}`;
+}
 let KSUB=localStorage.ksub||'tennis';
 function ksub(x){KSUB=x;localStorage.ksub=x;kalshiRender()}
 function kalshiRender(){
@@ -284,6 +294,7 @@ function kalshiRender(){
  ${rows.length?`<table><tr><th>Time</th><th>Tier</th><th>Backed</th><th>vs</th><th>Side</th><th class="n">Size</th><th class="n">Price</th><th class="n">Pre-match</th><th>Phase</th><th>Rule</th><th class="n">Next price</th><th>Result</th><th class="n">P/L next (u)</th></tr>${rows.map(r=>`<tr><td>${new Date(r.trade_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</td><td>${r.tier}</td><td>${r.player}</td><td class="tag">${r.opponent}</td><td>${r.side||'–'}</td><td class="n">$${Math.round(r.usd).toLocaleString()}</td><td class="n">${c(r.price)}</td><td class="n">${c(r.pre_price)}</td><td>${r.in_play_est==='1'?'in-play':'pre-match'}</td><td class="tag">${r.rule}</td><td class="n">${c(r.next_price)}</td><td>${r.result||'open'}</td><td class="n">${r.pl_next!=null?sgn(r.pl_next,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty">No large orders match the filter yet.</div>'}`;
 }
 setInterval(()=>{if(!document.getElementById('p7').hidden)kalshi()},60000);
+setInterval(()=>{if(!document.getElementById('p8').hidden)nba()},60000);
 setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementById('p6').hidden)tresults()},120000);
 setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementById('p5').hidden)tennis()},60000);
 load();setInterval(load,60000);
@@ -298,6 +309,16 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 body = json.dumps({"available": True, "error": f"{type(e).__name__}: {e}", "live": {}, "graded": []}).encode()
             ctype = "application/json"
+        elif self.path.startswith("/api/nba"):
+            try:
+                import tennis
+                if tennis.DIR not in sys.path:
+                    sys.path.insert(0, tennis.DIR)
+                import nba_live_fav
+                v = nba_live_fav.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}", "rows": []}
+            body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/kalshi"):
             try:
                 import tennis
@@ -365,6 +386,10 @@ if __name__ == "__main__":
             import nba_spread_fade; nba_spread_fade.start()
         except Exception as e:
             print(f"nba_spread_fade not started: {e}")
+        try:  # NBA live favourites vs Kalshi paper log (Thomas, 2026-12-11): Odds API every 60 s during games
+            import nba_live_fav; nba_live_fav.start()
+        except Exception as e:
+            print(f"nba_live_fav not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
