@@ -144,7 +144,7 @@ def main(mode):
                     g.to_csv(os.path.join(DATA, f"graded_bets_{stat}_{kind}.csv"), index=False)
         pd.DataFrame(chosen).to_csv(os.path.join(DATA, "graded_thresholds.csv"), index=False)
         for per, pooled in results:
-            print("\n==", pooled["play_type"]); print(per.round(4).to_string()); print(pooled.round(4).to_string())
+            print("\n==", pooled["play_type"]); print(per.round(4).to_string()); print(pooled.drop("play_type").astype(float).round(4).to_string())
         return
     raise SystemExit("sealed mode: run only after the three-season results are logged")
 
