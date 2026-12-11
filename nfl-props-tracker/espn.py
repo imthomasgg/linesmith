@@ -4,21 +4,34 @@ final_stats(away, home, commence) -> None if the game isn't final yet (or ESPN d
 otherwise {normalized player name: {market: value}} for every player in the box score.
 Team names are the full names The Odds API uses (e.g. "Buffalo Bills"), which match ESPN's displayName.
 """
-import json, time, urllib.request
+import json, time, urllib.error, urllib.request
 import pandas as pd
 import props as P
 
-BASE = "https://site.api.espn.com/apis/site/v2/sports/football/nfl"
+# ESPN serves the same feed from two hosts. site.api.espn.com started answering the server with 403
+# (Dec 2026) while site.web.api.espn.com kept working, so try each and stick with the first that answers.
+HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
+PATH = "/apis/site/v2/sports/football/nfl"
 _cache = {}  # event id -> stats (only final games are cached)
 
-def _get(url):
-    req = urllib.request.Request(url, headers={"User-Agent": "nfl-props-tracker"})
-    with urllib.request.urlopen(req, timeout=20) as r:
-        return json.load(r)
+def _get(path):
+    err = None
+    for h in list(HOSTS):
+        req = urllib.request.Request(h + PATH + path, headers={"User-Agent": "Mozilla/5.0 (nfl-props-tracker)"})
+        try:
+            with urllib.request.urlopen(req, timeout=20) as r:
+                d = json.load(r)
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            err = e
+            continue
+        if h != HOSTS[0]:  # remember the host that works
+            HOSTS.remove(h); HOSTS.insert(0, h)
+        return d
+    raise err
 
 def _event(away, home, commence):
     day = (pd.Timestamp(commence) - pd.Timedelta(hours=8)).strftime("%Y%m%d")  # US calendar date of the game
-    for e in _get(f"{BASE}/scoreboard?dates={day}").get("events", []):
+    for e in _get(f"/scoreboard?dates={day}").get("events", []):
         teams = {c["homeAway"]: c["team"]["displayName"] for c in e["competitions"][0]["competitors"]}
         if teams.get("home") == home and teams.get("away") == away:
             return e
@@ -36,7 +49,7 @@ def final_stats(away, home, commence):
         return None
     if e["id"] in _cache:
         return _cache[e["id"]]
-    box = _get(f"{BASE}/summary?event={e['id']}")["boxscore"]["players"]
+    box = _get(f"/summary?event={e['id']}")["boxscore"]["players"]
     raw = {}  # name -> {espn stat key: value}
     for team in box:
         for cat in team["statistics"]:
