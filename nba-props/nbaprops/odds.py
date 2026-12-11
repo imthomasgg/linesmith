@@ -9,6 +9,12 @@ MAIN = {"player_threes": "3pm", "player_assists": "ast"}
 ALT = {"player_threes_alternate": "3pm", "player_assists_alternate": "ast"}
 
 
+# book spelling -> box-score spelling (normalized), for names fuzzy matching can't bridge
+ALIAS = {"carlton carrington": "bub carrington", "nicolas claxton": "nic claxton", "moe wagner": "moritz wagner",
+         "cameron thomas": "cam thomas", "mohamed bamba": "mo bamba", "cam johnson": "cameron johnson",
+         "gregory jackson": "gg jackson", "murray dejounte": "dejounte murray", "b j boston": "brandon boston"}
+
+
 def norm_name(s):
     s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode().lower()
     s = re.sub(r"[.'`\-]", " ", s)
@@ -39,7 +45,7 @@ def match(df, box):
     g = box[box.home == 1][["game_id", "date", "team_full", "opp_full"]].drop_duplicates("game_id")
     g = g.rename(columns={"date": "et_date", "team_full": "home", "opp_full": "away"})
     df = df.merge(g, on=["et_date", "home", "away"], how="left")
-    ros = box[["game_id", "pid", "name"]].drop_duplicates()
+    ros = box[["game_id", "pid", "name"]].dropna().drop_duplicates()
     ros["nn"] = ros.name.map(norm_name)
     look = {(r.game_id, r.nn): r.pid for r in ros.itertuples()}
     by_game = ros.groupby("game_id").nn.apply(list).to_dict()
@@ -47,7 +53,10 @@ def match(df, box):
     pid = {}
     for r in names.itertuples():
         nn = norm_name(r.player)
+        nn = ALIAS.get(nn, nn)
         v = look.get((r.game_id, nn))
+        if v is None and " " in nn:                      # "Huerter Kevin" -> "kevin huerter"
+            t = nn.split(); v = look.get((r.game_id, " ".join(t[1:] + t[:1])))
         if v is None:
             c = difflib.get_close_matches(nn, by_game.get(r.game_id, []), n=1, cutoff=0.85)
             v = look.get((r.game_id, c[0])) if c else None
