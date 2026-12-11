@@ -100,7 +100,53 @@ def main(mode):
                 print(s, kind, "candidates at the lowest edge, no cap:", len(x),
                       "| median model-minus-fair:", round(float((x.p_model - x.p_fair).median()), 4))
         return
-    raise SystemExit("grade/sealed modes run only after the injury data is complete and the log is updated")
+    if mode == "grade":
+        if "--force" not in sys.argv:
+            short = [s for s in GRADED if s not in built]
+            if short:
+                raise SystemExit(f"injury reports missing for seasons {short}: not grading (see the plan)")
+        # settle every candidate once per (kind, edge, cap); pick thresholds on the other two seasons
+        settled = {}
+        for kind, edges in (("main", G.MAIN_EDGES), ("alt", G.LADDER_EDGES)):
+            for e in edges:
+                for cap in G.CAPS:
+                    parts = []
+                    for s, (o, elig, actual, cf, info) in built.items():
+                        x = G.select(o, kind, e, cap, elig)
+                        if len(x):
+                            parts.append(G.settle(x, actual, cf))
+                    settled[(kind, e, cap)] = pd.concat(parts) if parts else pd.DataFrame()
+        MINB = {"main": 300, "alt": 150}
+        results, chosen = [], []
+        for kind in ("main", "alt"):
+            for stat in ("3pm", "ast"):
+                graded = []
+                for test in built:
+                    pick = [s for s in built if s != test]
+                    best, best_roi = None, -np.inf
+                    for (k, e, cap), b in settled.items():
+                        if k != kind or b.empty: continue
+                        b = b[(b.stat == stat) & b.season.isin(pick)]
+                        n = b.groupby("season").size()
+                        if len(n) < len(pick) or n.min() < MINB[kind]: continue
+                        r = b.pnl_best.mean()
+                        if r > best_roi: best, best_roi = (e, cap), r
+                    chosen.append({"kind": kind, "stat": stat, "graded_season": test, "edge": best and best[0],
+                                   "cap": best and best[1], "roi_on_picking_seasons": best_roi})
+                    if best is None: continue
+                    b = settled[(kind, *best)]
+                    graded.append(b[(b.stat == stat) & (b.season == test)])
+                if graded:
+                    g = pd.concat(graded)
+                    per, pooled = G.summarize(g)
+                    per["play_type"] = f"{stat} {kind}"; pooled["play_type"] = f"{stat} {kind}"
+                    results.append((per, pooled))
+                    g.to_csv(os.path.join(DATA, f"graded_bets_{stat}_{kind}.csv"), index=False)
+        pd.DataFrame(chosen).to_csv(os.path.join(DATA, "graded_thresholds.csv"), index=False)
+        for per, pooled in results:
+            print("\n==", pooled["play_type"]); print(per.round(4).to_string()); print(pooled.round(4).to_string())
+        return
+    raise SystemExit("sealed mode: run only after the three-season results are logged")
 
 
 if __name__ == "__main__":
