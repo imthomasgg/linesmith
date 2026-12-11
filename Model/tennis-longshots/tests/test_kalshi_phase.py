@@ -88,3 +88,22 @@ T3.rows = [dict(base, market="M7", trade_time=iso(now - 3600), in_play_est="1", 
                 start_used=iso(now), start_src="closed_within_1h", result="")]
 T3.fix_pre(); assert T3.rows[0]["side"] == "" and len(calls) == 1, T3.rows  # in play, but no start before the order
 print("ALL OK (no start)")
+
+# pre-match orders are no longer tracked: once settled and close-checked, they move to the archive file
+K.PRE_ARCHIVE = os.path.join(tmp, "pre_archive.csv")
+T4 = K.Tracker()
+T4.rows = [dict(base, event="P1", in_play_est="0", result="won", market_close=iso(now)),   # final pre-match: archived
+           dict(base, event="P2", in_play_est="0", result="", market_close=""),           # still open: kept (may go in-play)
+           dict(base, event="P3", in_play_est="0", result="lost", market_close=""),       # close not checked yet: kept
+           dict(base, event="I1", in_play_est="1", result="won", market_close=iso(now))]  # in-play: kept
+T4.archive_pre()
+assert [r["event"] for r in T4.rows] == ["P2", "P3", "I1"], T4.rows
+import csv as _csv
+arch = list(_csv.DictReader(open(K.PRE_ARCHIVE, encoding="utf-8")))
+assert [r["event"] for r in arch] == ["P1"], arch
+T4.archive_pre(); assert len(list(_csv.DictReader(open(K.PRE_ARCHIVE, encoding="utf-8")))) == 1
+# the dashboard view shows in-play only
+T4.save()
+v = K.view()
+assert {s["phase"] for s in v["summary"]} == {"in-play"} and all(r["in_play_est"] == "1" for r in v["recent"]), v
+print("ALL OK (pre-match archived, view in-play only)")

@@ -27,6 +27,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 B = "https://api.elections.kalshi.com/trade-api/v2"
 SERIES = {"KXATPCHALLENGERMATCH": "Challenger", "KXITFMATCH": "ITF Men", "KXITFWMATCH": "ITF Women"}
 CSV = os.path.join(HERE, "tracking", "kalshi_big_trades.csv")
+PRE_ARCHIVE = os.path.join(HERE, "tracking", "kalshi_big_trades_prematch_archive.csv")  # settled pre-match rows, moved out
 LOG = os.path.join(HERE, "tracking", "kalshi_tracker.log")
 PID = os.path.join(HERE, "tracking", "kalshi_tracker.pid")
 FX = os.path.join(HERE, "tracking", "fixtures_cache.json")  # OddsPapi fixtures, written by lowtier.py
@@ -403,6 +404,22 @@ class Tracker:
             r["pl_next"] = pl(float(r["next_price"]) if r["next_price"] else None, won)
             r["pl_own"] = pl(float(r["price"]), won)
 
+    def archive_pre(self):
+        """Pre-match orders are no longer tracked (backtest showed no edge, Dec 2026). They are still logged at first,
+        because a row can move to in-play later (real start reported, or market closed within the hour). Once a row
+        is settled, its close checked and it is still pre-match, it moves to PRE_ARCHIVE."""
+        done = [r for r in self.rows if r["in_play_est"] == "0" and r["result"] and r.get("market_close")]
+        if not done:
+            return
+        new = not os.path.exists(PRE_ARCHIVE)
+        with open(PRE_ARCHIVE, "a", encoding="utf-8", newline="") as f:
+            w = csv.DictWriter(f, COLS, extrasaction="ignore")
+            if new:
+                w.writeheader()
+            w.writerows(done)
+        ids = {id(r) for r in done}
+        self.rows = [r for r in self.rows if id(r) not in ids]
+
     def cycle(self):
         opn = self.list_open()
         for t in self.mk.values():
@@ -427,6 +444,7 @@ class Tracker:
         self.reclassify()
         self.fix_pre()
         self.settle()
+        self.archive_pre()
         self.save()
         # forget closed markets once their rows are settled and no next-price is pending
         live = {r["market"] for r in self.rows if r["result"] == ""} | {p[1] for p in self.pending}
@@ -456,7 +474,9 @@ def view(recent=1500):
                 rows.append(r)
     rows.sort(key=lambda r: r["trade_time"])
     summary = []
-    for phase, ph in (("pre-match", "0"), ("in-play", "1")):
+    unverified = sum(1 for r in rows if r["in_play_est"] == "?")
+    rows = [r for r in rows if r["in_play_est"] == "1"]  # pre-match orders are no longer tracked (see archive_pre)
+    for phase, ph in (("in-play", "1"),):
         for side in ("dog", "fav"):
             for name, f in VIEW_RULES:
                 seen, bets, n_all = set(), [], 0
@@ -482,7 +502,6 @@ def view(recent=1500):
     last = [{k: r.get(k) for k in keep} for r in rows[-recent:]][::-1]
     started = rows[0]["trade_time"] if rows else None
     alive = os.path.exists(LOG) and time.time() - os.path.getmtime(LOG) < 600
-    unverified = sum(1 for r in rows if r["in_play_est"] == "?")
     return {"summary": summary, "recent": last, "total": len(rows), "since": started, "tracker_running": alive,
             "unverified": unverified,
             "today": sum(1 for r in rows if r["trade_time"][:10] == iso(time.time())[:10])}
