@@ -30,17 +30,28 @@ def test_pmfs_sum_to_one_and_lines():
 
 def test_teammate_availability_freed_minutes():
     # team 1: A and B play 10 games, then B is out in game 11. A should see ~B's minutes freed in game 11.
-    rows = []
-    for g in range(11):
-        for pid, mins in ((1, 30.0), (2, 25.0)):
-            played = not (pid == 2 and g == 10)
-            rows.append(dict(game_id=g, date=pd.Timestamp("2024-01-01") + pd.Timedelta(days=g), season=2024, tid=1,
-                             pid=pid, played=played, min=mins if played else np.nan, fga=10.0 if played else np.nan,
-                             fta=2.0 if played else np.nan, tov=1.0 if played else np.nan, ast=3.0 if played else np.nan))
-    p = F.teammate_availability(pd.DataFrame(rows))
-    a = p[(p.pid == 1)].set_index("game_id")
+    # B is inactive (not on the box) in game 10: A sees B's minutes freed. A dressed-but-unused B is not
+    # knowable before the game, so it frees nothing.
+    def rows(dnp_dressed):
+        out = []
+        for g in range(11):
+            for pid, mins in ((1, 30.0), (2, 25.0)):
+                if pid == 2 and g == 10 and not dnp_dressed:
+                    continue
+                played = not (pid == 2 and g == 10)
+                out.append(dict(game_id=g, date=pd.Timestamp("2024-01-01") + pd.Timedelta(days=g), season=2024, tid=1,
+                                pid=pid, played=played, min=mins if played else np.nan, fga=10.0 if played else np.nan,
+                                fta=2.0 if played else np.nan, tov=1.0 if played else np.nan, ast=3.0 if played else np.nan))
+        return pd.DataFrame(out)
+    a = F.teammate_availability(rows(False)).query("pid == 1").set_index("game_id")
     assert abs(a.loc[10, "freed_min"] - 25.0) < 1e-9
     assert abs(a.loc[5, "freed_min"]) < 1e-9
+    b = F.teammate_availability(rows(True)).query("pid == 1").set_index("game_id")
+    assert abs(b.loc[10, "freed_min"]) < 1e-9
+    # injury report says questionable (55%): half-ish freed
+    ti = pd.DataFrame([dict(game_id=10, tid=1, pid=2, p_in=0.55)])
+    c = F.teammate_availability(rows(False), tonight_in=ti).query("pid == 1").set_index("game_id")
+    assert abs(c.loc[10, "freed_min"] - 25.0 * 0.45) < 1e-9
 
 
 if __name__ == "__main__":

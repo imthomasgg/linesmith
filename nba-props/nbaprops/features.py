@@ -121,7 +121,8 @@ def teammate_availability(p, window=10, tonight_in=None):
     """Minutes, usage and assists freed up by teammates who are out tonight, net of who was already out lately.
 
     For each team-game: freed_X = sum over teammates j of X_j * (share_j - in_j), where share_j is the fraction of
-    the team's last `window` games that j played, in_j = 1 if j plays tonight, and X_j is j's recent per-game value.
+    the team's last `window` games that j played, in_j is the chance j plays tonight as known before the game
+    (available x his recent rate of playing when available), and X_j is j's recent per-game value.
     The focal player's own term is removed. Teammates long out (share ~ 0) add nothing; a teammate returning from a
     long absence counts negative (he takes minutes back).
 
@@ -133,11 +134,12 @@ def teammate_availability(p, window=10, tonight_in=None):
     p = p.copy()
     p["usg_poss"] = p.fga + 0.44 * p.fta + p.tov
     roster = p[["game_id", "date", "season", "tid", "pid", "played", "min", "usg_poss", "ast"]].copy()
+    roster["dressed"] = True
     if tonight_in is not None:
         gd = roster[["game_id", "date", "season"]].drop_duplicates("game_id")
         extra = tonight_in.merge(roster[["game_id", "pid"]], on=["game_id", "pid"], how="left", indicator=True)
         extra = extra[extra._merge == "left_only"][["game_id", "tid", "pid"]].merge(gd, on="game_id")
-        extra = extra.assign(played=False, min=np.nan, usg_poss=np.nan, ast=np.nan)
+        extra = extra.assign(played=False, min=np.nan, usg_poss=np.nan, ast=np.nan, dressed=False)
         roster = pd.concat([roster, extra[roster.columns]], ignore_index=True)
     out = []
     for tid, t in roster.groupby("tid"):
@@ -148,10 +150,23 @@ def teammate_availability(p, window=10, tonight_in=None):
         PL = np.zeros((G, J)); M = np.full((G, J), np.nan); U = np.full((G, J), np.nan); A = np.full((G, J), np.nan)
         r, c = t.game_id.map(gi).to_numpy(), t.pid.map(pj).to_numpy()
         PL[r, c] = t.played.to_numpy(float); M[r, c] = t["min"]; U[r, c] = t.usg_poss; A[r, c] = t.ast
-        IN = PL.copy()
+        DR = np.zeros((G, J)); DR[r, c] = t.dressed.to_numpy(float)
+        # chance he plays if available = share of his last `window` dressed games he played (1 with no history)
+        PD = np.ones((G, J))
+        for j in range(J):
+            idx = np.where(DR[:, j] > 0)[0]
+            if len(idx) == 0: continue
+            csp = np.concatenate([[0], np.cumsum(PL[idx, j])])
+            pos = np.searchsorted(idx, np.arange(G), side="left"); lo_ = np.maximum(pos - window, 0)
+            with np.errstate(invalid="ignore", divide="ignore"):
+                PD[:, j] = np.where(pos > 0, (csp[pos] - csp[lo_]) / np.maximum(pos - lo_, 1), 1.0)
+        # tonight: in = available x plays-if-available. Available = dressed (training) or, for graded games,
+        # the injury report's chance by status (tonight_in), so the same definition is used in both.
+        IN = DR * PD
         if tonight_in is not None:
             ti = tonight_in[(tonight_in.tid == tid) & tonight_in.game_id.isin(gi) & tonight_in.pid.isin(pj)]
-            IN[ti.game_id.map(gi).to_numpy(), ti.pid.map(pj).to_numpy()] = ti.p_in.to_numpy(float)
+            rr_, cc_ = ti.game_id.map(gi).to_numpy(), ti.pid.map(pj).to_numpy()
+            IN[rr_, cc_] = ti.p_in.to_numpy(float) * PD[rr_, cc_]
         # per-player recent per-game values from his last `window` games played (prior), ffilled across gaps
         def recent(V):
             R = np.full((G, J), np.nan)
