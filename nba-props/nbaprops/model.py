@@ -173,8 +173,8 @@ def p_at_least(P, line):
 
 # ---------- fit / predict ----------
 
-DEFAULT_GRID = {"h_rate": [8, 15, 30, 60], "season_decay": [0.3, 0.6, 0.85], "h_pct": [150, 400, 1000],
-                "K3": [10, 30, 100], "KA": [10, 30, 100], "kappa": [100, 250, 500]}
+DEFAULT_GRID = {"h_rate": [8, 15, 30, 60], "season_decay": [0.3, 0.6, 0.85], "h_pct": [400, 1000, 3000],
+                "K3": [3, 10, 30, 100], "KA": [10, 30, 100], "kappa": [100, 250, 500]}
 
 
 def prepare(p):

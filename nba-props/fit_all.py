@@ -7,9 +7,14 @@ from nbaprops import model as M
 OUT = os.environ.get("NBA_MODELS", "/mnt/project-files/nba-props/models")
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
-    base = M.prepare(load_box(range(2017, 2028)))
-    base.to_pickle(os.path.join(OUT, "base.pkl"))
-    for test in (2024, 2025, 2026, 2027):           # 2023-24, 2024-25, 2025-26, 2026-27 (sealed)
+    import pandas as pd
+    bp = os.path.join(OUT, "base.pkl")
+    if os.path.exists(bp):
+        base = pd.read_pickle(bp)
+    else:
+        base = M.prepare(load_box(range(2017, 2028))); base.to_pickle(bp)
+    tests = [int(a) for a in sys.argv[1:]] or [2024, 2025, 2026, 2027]   # 2023-24 .. 2026-27 (sealed)
+    for test in tests:
         t = time.time()
         m = M.fit(base, range(2017, test), [test - 2, test - 1], verbose=True)
         m.pop("minutes_debug", None)
