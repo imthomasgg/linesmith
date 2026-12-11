@@ -15,7 +15,7 @@ DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "
 STATE_FILE = os.path.join(DIR, "tracking", "dashboard_state.json")
 EVERY = {"lowtier_scan": 4 * 3600, "lowtier_grade": 2 * 3600, "tour_scan": 30 * 60, "tour_grade": 3600,
          "fav_sets_sweep": 3600, "elo_refresh": 6 * 3600,
-         "fd_kalshi_paper": 3600}
+         "fd_kalshi_paper": 3600, "fd_vs_kalshi_paper": 3600}
 # elo_refresh (Thomas, 2026-12-09): rebuild tracking/elo_current.csv from local files (no API calls) so the tennis
 # tabs can show each player's internal Elo. Display only: it is not a warning sign and nothing filters on it.
 # fav_sets_sweep (Thomas, 2026-12-09): research paper log of favourite -1.5 sets on every finished low-tier match,
@@ -47,6 +47,12 @@ def _fd_kalshi_paper():
     import fd_kalshi_paper
     fd_kalshi_paper.sweep(40)
 
+def _fd_vs_kalshi_paper():
+    # Thomas, 2026-12-11: paper log of "bet FanDuel when its price beats Kalshi by 10%+" on Challenger / ITF singles,
+    # checked after each match from free OddsPapi history + Kalshi's public API. Never a paid call; not on the dashboard.
+    import fd_vs_kalshi_paper
+    fd_vs_kalshi_paper.sweep(40)
+
 def worker():
     if not STATE["available"]:
         return
@@ -59,11 +65,11 @@ def worker():
             jobs = {"lowtier_scan": lambda: L.scan(), "lowtier_grade": L.grade,
                     "tour_scan": lambda: S.scan(), "tour_grade": S.grade,
                     "fav_sets_sweep": lambda: L.fav_sets_sweep(60), "elo_refresh": _elo_refresh,
-                    "fd_kalshi_paper": _fd_kalshi_paper}
+                    "fd_kalshi_paper": _fd_kalshi_paper, "fd_vs_kalshi_paper": _fd_vs_kalshi_paper}
             for name, fn in jobs.items():
                 if time.time() - STATE["last"].get(name, 0) < EVERY[name]:
                     continue
-                quiet = name in ("fav_sets_sweep", "elo_refresh", "fd_kalshi_paper")  # research job: keep it out of the dashboard's status line
+                quiet = name in ("fav_sets_sweep", "elo_refresh", "fd_kalshi_paper", "fd_vs_kalshi_paper")  # research job: keep it out of the dashboard's status line
                 if not quiet:
                     STATE["running"] = name
                 try:
