@@ -2,6 +2,7 @@
 
   python run_grade.py dryrun   -> builds every offer and bet candidate, no outcomes touched (plumbing check)
   python run_grade.py grade    -> the real run: threshold pick on two seasons, graded on the third, rotated
+  python run_grade.py extra    -> rows 5-7: no-model baseline, teammates-out redistribution off, model blended with market
   python run_grade.py sealed   -> opens 2026-27 once, for play types that passed
 """
 import os, sys, glob, pickle, json
@@ -14,6 +15,7 @@ DATA = os.environ.get("NBA_DATA", "/mnt/project-files/nba-props/data")
 MODELS = os.environ.get("NBA_MODELS", "/mnt/project-files/nba-props/models")
 P_IN = {"Out": 0.0, "Doubtful": 0.03, "Questionable": 0.55, "Probable": 0.94, "Available": 0.77}   # from 2021-22
 GRADED = [2024, 2025, 2026]; SEALED = 2027
+BLEND_W = [0.25, 0.5, 0.75]     # row 7 grid, fixed before the run
 
 
 def availability(base, rep, seasons):
@@ -48,7 +50,7 @@ def phi_for_market(model, base, season):
     return out
 
 
-def build_season(season, base, rep, props):
+def build_season(season, base, rep, props, redistribution=True):
     model = pickle.load(open(os.path.join(MODELS, f"model_for_{season}.pkl"), "rb"))
     ti, status, cov, unmatched = availability(base, rep, [season])
     b2 = F.teammate_availability(base.drop(columns=[c for c in base if c.startswith("freed_") or c in ("team_usg_recent", "usg_poss")]),
@@ -58,6 +60,9 @@ def build_season(season, base, rep, props):
         print(json.dumps({"season": season, "games_with_report": 0}), flush=True)
         return None
     rows = (b2.season == season) & b2.game_id.isin(cov_games)
+    if not redistribution:      # row 6: teammates-out adjustment switched off at prediction time
+        for c in ("freed_min", "freed_usg", "freed_ast", "freed_usg_share"):
+            b2.loc[rows, c] = 0.0
     d, P3, PA = M.predict(model, b2, rows)
     preds = {(g, p): {"3pm": P3[i], "ast": PA[i]} for i, (g, p) in enumerate(zip(d.game_id, d.pid))}
     # player guardrails: enough games, not questionable/doubtful/out at the snapshot
@@ -80,6 +85,92 @@ def build_season(season, base, rep, props):
     return o, elig, actual, G.close_fair(df, nv, phi), info
 
 
+def blended(o, w):
+    """Row 7: p = w * model + (1 - w) * no-vig market; the cap still compares the blend with the market."""
+    if w is None:
+        return o
+    o = o.copy()
+    ok = o.p_fair.notna()
+    o.loc[ok, "p_model"] = w * o.loc[ok, "p_model"] + (1 - w) * o.loc[ok, "p_fair"]
+    o["ev_best"] = o.p_model * o.best_dec - 1
+    o["ev_med"] = o.p_model * o.med_dec - 1
+    return o
+
+
+def grade_built(built, blend=None):
+    """Rotated threshold pick: for each graded season, pick (edge, cap[, blend w]) on the other two, grade on it."""
+    # settle every candidate once per (kind, edge, cap); pick thresholds on the other two seasons
+    settled = {}
+    for w in (blend or [None]):
+        offers = {s: (blended(o, w), elig, actual, cf) for s, (o, elig, actual, cf, info) in built.items()}
+        for kind, edges in (("main", G.MAIN_EDGES), ("alt", G.LADDER_EDGES)):
+            for e in edges:
+                for cap in G.CAPS:
+                    parts = []
+                    for s, (o, elig, actual, cf) in offers.items():
+                        x = G.select(o, kind, e, cap, elig)
+                        if len(x):
+                            parts.append(G.settle(x, actual, cf).assign(blend_w=w))
+                    settled[(kind, e, cap, w)] = pd.concat(parts) if parts else pd.DataFrame()
+    MINB = {"main": 300, "alt": 150}
+    results, chosen, graded_bets = [], [], {}
+    for kind in ("main", "alt"):
+        for stat in ("3pm", "ast"):
+            graded = []
+            for test in built:
+                pick = [s for s in built if s != test]
+                best, best_roi = None, -np.inf
+                for (k, e, cap, w), b in settled.items():
+                    if k != kind or b.empty: continue
+                    b = b[(b.stat == stat) & b.season.isin(pick)]
+                    n = b.groupby("season").size()
+                    if len(n) < len(pick) or n.min() < MINB[kind]: continue
+                    r = b.pnl_best.mean()
+                    if r > best_roi: best, best_roi = (e, cap, w), r
+                chosen.append({"kind": kind, "stat": stat, "graded_season": test, "edge": best and best[0],
+                               "cap": best and best[1], "blend_w": best and best[2], "roi_on_picking_seasons": best_roi})
+                if best is None: continue
+                b = settled[(kind, *best)]
+                graded.append(b[(b.stat == stat) & (b.season == test)])
+            if graded:
+                g = pd.concat(graded)
+                per, pooled = G.summarize(g)
+                per["play_type"] = f"{stat} {kind}"; pooled["play_type"] = f"{stat} {kind}"
+                results.append((per, pooled))
+                graded_bets[(stat, kind)] = g
+    return results, chosen, graded_bets
+
+
+def baseline(built):
+    """Row 5: no model. Every main line Over, then every Under (the most-posted point per player-stat), and every ladder rung."""
+    out = {}
+    for s, (o, elig, actual, cf, info) in built.items():
+        x = o[(o.n_books >= 2) & o.p_fair.notna()]
+        x = x[[(g, p) in elig for g, p in zip(x.game_id, x.pid)]]
+        m = x[x.kind == "main"].sort_values("n_books", ascending=False)
+        pts = m.drop_duplicates(["game_id", "pid", "stat"])[["game_id", "pid", "stat", "point"]]
+        m = m.merge(pts, on=["game_id", "pid", "stat", "point"])
+        for side in ("Over", "Under"):
+            out.setdefault(("main", side), []).append(G.settle(m[m.side == side], actual, cf))
+        out.setdefault(("alt", "Over"), []).append(G.settle(x[(x.kind == "alt") & (x.side == "Over")], actual, cf))
+    rows = []
+    for (kind, side), parts in out.items():
+        b = pd.concat(parts)
+        for stat in ("3pm", "ast"):
+            per, pooled = G.summarize(b[b.stat == stat])
+            rows.append({"test": "baseline", "play_type": f"{stat} {kind} every {side}", **pooled.to_dict(),
+                         **{f"roi_best_{k}": v for k, v in per.roi_best.items()}})
+    return rows
+
+
+def summary_rows(test, results, chosen):
+    rows = []
+    for per, pooled in results:
+        d = {"test": test, **pooled.to_dict(), **{f"roi_best_{k}": v for k, v in per.roi_best.items()}}
+        rows.append(d)
+    return rows
+
+
 def main(mode):
     base = pd.read_pickle(os.path.join(MODELS, "base.pkl"))
     rep = load_reports(os.path.join(DATA, "injury", "injury_reports.jsonl"))
@@ -88,6 +179,22 @@ def main(mode):
     props["game_id"] = props.game_id.astype(int); props["pid"] = props.pid.astype(int)
     props["season"] = props.game_id.map(base.drop_duplicates("game_id").set_index("game_id").season)
     seasons = GRADED if mode != "sealed" else [SEALED]
+    if mode == "extra":     # rows 5-7 of the experiment log
+        on = {s: build_season(s, base, rep, props) for s in seasons}
+        off = {s: build_season(s, base, rep, props, redistribution=False) for s in seasons}
+        rows = baseline(on)
+        rows += summary_rows("redistribution on", *grade_built(on)[:2])
+        res, ch, gb = grade_built(off)
+        rows += summary_rows("redistribution off", res, ch)
+        res, ch, gb = grade_built(on, blend=BLEND_W)
+        rows += summary_rows("blend with market", res, ch)
+        pd.DataFrame(ch).to_csv(os.path.join(DATA, "graded_thresholds_blend.csv"), index=False)
+        for (stat, kind), g in gb.items():
+            g.to_csv(os.path.join(DATA, f"graded_bets_blend_{stat}_{kind}.csv"), index=False)
+        r = pd.DataFrame(rows)
+        r.to_csv(os.path.join(DATA, "extra_rows_5_7.csv"), index=False)
+        print(r.drop(columns=[c for c in r if c.startswith("logloss")]).round(4).to_string())
+        return
     built = {s: build_season(s, base, rep, props) for s in seasons}
     built = {s: v for s, v in built.items() if v is not None}
     for s, (o, elig, actual, cf, info) in built.items():
@@ -105,43 +212,9 @@ def main(mode):
             short = [s for s in GRADED if s not in built]
             if short:
                 raise SystemExit(f"injury reports missing for seasons {short}: not grading (see the plan)")
-        # settle every candidate once per (kind, edge, cap); pick thresholds on the other two seasons
-        settled = {}
-        for kind, edges in (("main", G.MAIN_EDGES), ("alt", G.LADDER_EDGES)):
-            for e in edges:
-                for cap in G.CAPS:
-                    parts = []
-                    for s, (o, elig, actual, cf, info) in built.items():
-                        x = G.select(o, kind, e, cap, elig)
-                        if len(x):
-                            parts.append(G.settle(x, actual, cf))
-                    settled[(kind, e, cap)] = pd.concat(parts) if parts else pd.DataFrame()
-        MINB = {"main": 300, "alt": 150}
-        results, chosen = [], []
-        for kind in ("main", "alt"):
-            for stat in ("3pm", "ast"):
-                graded = []
-                for test in built:
-                    pick = [s for s in built if s != test]
-                    best, best_roi = None, -np.inf
-                    for (k, e, cap), b in settled.items():
-                        if k != kind or b.empty: continue
-                        b = b[(b.stat == stat) & b.season.isin(pick)]
-                        n = b.groupby("season").size()
-                        if len(n) < len(pick) or n.min() < MINB[kind]: continue
-                        r = b.pnl_best.mean()
-                        if r > best_roi: best, best_roi = (e, cap), r
-                    chosen.append({"kind": kind, "stat": stat, "graded_season": test, "edge": best and best[0],
-                                   "cap": best and best[1], "roi_on_picking_seasons": best_roi})
-                    if best is None: continue
-                    b = settled[(kind, *best)]
-                    graded.append(b[(b.stat == stat) & (b.season == test)])
-                if graded:
-                    g = pd.concat(graded)
-                    per, pooled = G.summarize(g)
-                    per["play_type"] = f"{stat} {kind}"; pooled["play_type"] = f"{stat} {kind}"
-                    results.append((per, pooled))
-                    g.to_csv(os.path.join(DATA, f"graded_bets_{stat}_{kind}.csv"), index=False)
+        results, chosen, graded_bets = grade_built(built)
+        for (stat, kind), g in graded_bets.items():
+            g.to_csv(os.path.join(DATA, f"graded_bets_{stat}_{kind}.csv"), index=False)
         pd.DataFrame(chosen).to_csv(os.path.join(DATA, "graded_thresholds.csv"), index=False)
         for per, pooled in results:
             print("\n==", pooled["play_type"]); print(per.round(4).to_string()); print(pooled.drop("play_type").astype(float).round(4).to_string())
