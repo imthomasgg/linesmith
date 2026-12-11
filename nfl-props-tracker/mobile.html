@@ -74,14 +74,14 @@ a{color:var(--acc)}</style></head><body>
 <header><div><div class="brand">Linesmith Betting Model</div><h1 id="title">Plays</h1></div><div><button class="iconbtn" onclick="refresh()" aria-label="Refresh">↻</button> <button class="iconbtn" onclick="openSheet()" aria-label="Settings">⚙︎</button></div></header>
 <div class="status" id="status"></div>
 <main>
-<section id="s-plays"></section>
-<section id="s-results" hidden><div id="s-week"></div><div id="s-res2"></div></section>
+<section id="s-nfl"><div class="seg"><button id="ns-plays" class="on" onclick="nsub('plays')">Plays</button><button id="ns-res" onclick="nsub('res')">Results</button></div><div id="s-plays"></div><div id="s-results" hidden><div id="s-week"></div><div id="s-res2"></div></div></section>
+<section id="s-nba" hidden></section>
 <section id="s-tennis" hidden><div class="seg"><button id="ts-open" class="on" onclick="tsub('open')">Open longshots</button><button id="ts-res" onclick="tsub('res')">Results</button></div><div id="s-topen"></div><div id="s-tres" hidden></div></section>
 <section id="s-kalshi" hidden></section>
 </main>
 <nav>
-<button id="n-plays" class="on" onclick="go('plays')"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Plays</button>
-<button id="n-results" onclick="go('results')"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>Results</button>
+<button id="n-nfl" class="on" onclick="go('nfl')"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>NFL</button>
+<button id="n-nba" onclick="go('nba')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/></svg>NBA</button>
 <button id="n-tennis" onclick="go('tennis')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6c3.5 3.5 3.5 9.3 0 12.8M18.4 5.6c-3.5 3.5-3.5 9.3 0 12.8"/></svg>Tennis</button>
 <button id="n-kalshi" onclick="go('kalshi')"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>Kalshi</button>
 </nav>
@@ -95,7 +95,7 @@ a{color:var(--acc)}</style></head><body>
 </div></div>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
-const TITLES={plays:"Plays",results:"Results",tennis:"Tennis",kalshi:"Kalshi paper logs"};
+const TITLES={nfl:"NFL",nba:"NBA live favourites",tennis:"Tennis",kalshi:"Kalshi paper logs"};
 const $=id=>document.getElementById(id);
 const odds=o=>o==null||o===""||isNaN(o)?"–":(o>0?"+":"")+Math.round(o);
 const sg=(v,d=1,suf='')=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}${suf}</span>`;
@@ -106,9 +106,11 @@ function pick(r){return r.market==="anytime_td"?(r.side==="over"?"Scores a TD":"
 const S={bank:+(localStorage.bank||1000),flat:+(localStorage.flat||1),sizing:localStorage.sizing||'q'};
 function stakeFrac(r){const k=r.kelly||0;return S.sizing==='f'?S.flat/100:Math.min(.02,k*(S.sizing==='h'?.5:.25))}
 const SZ={q:'¼ Kelly',h:'½ Kelly',f:'Flat'};
-let D=null,T=null,tab=localStorage.mtab||'plays',rsub='all',TS=localStorage.mts||'open';
-if(tab==='week')tab='results';if(tab==='tres'){tab='tennis';TS='res'}
-function go(t){tab=t;localStorage.mtab=t;['plays','results','tennis','kalshi'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='tennis')tsub(TS);if(t==='kalshi')loadKalshi()}
+let D=null,T=null,tab=localStorage.mtab||'nfl',rsub='all',TS=localStorage.mts||'open',NS=localStorage.mns||'plays';
+if(tab==='week'||tab==='results'){tab='nfl';NS='res'}if(tab==='plays')tab='nfl';if(tab==='tres'){tab='tennis';TS='res'}
+function go(t){tab=t;localStorage.mtab=t;['nfl','nba','tennis','kalshi'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='nfl')nsub(NS);if(t==='nba')loadNba();if(t==='tennis')tsub(TS);if(t==='kalshi')loadKalshi()}
+function nsub(x){NS=x;localStorage.mns=x;$('s-plays').hidden=x!=='plays';$('s-results').hidden=x!=='res';$('ns-plays').classList.toggle('on',x==='plays');$('ns-res').classList.toggle('on',x==='res')}
+async function loadNba(){let n;try{n=await (await fetch('/api/nba')).json()}catch(e){$('s-nba').innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}$('s-nba').innerHTML=nbaLiveM(n)}
 function tsub(x){TS=x;localStorage.mts=x;$('s-topen').hidden=x!=='open';$('s-tres').hidden=x!=='res';$('ts-open').classList.toggle('on',x==='open');$('ts-res').classList.toggle('on',x==='res');x==='open'?loadTennis():loadTres()}
 function tiles(a){return `<div class="tiles">${a.map(([v,l])=>`<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('')}</div>`}
 function plays(){
@@ -186,6 +188,18 @@ function nbaM(n){
  <div class="list"><div class="li"><div>Kalshi fade (+1¢ + fee)<div class="sub">${K.n?K.w+'-'+(K.n-K.w)+' vs '+K.implied+'% implied':'none settled'}</div></div><div class="r"><b>${K.roi!=null?sg(K.roi,1,'%'):'–'}</b><div class="sub">${K.n?sg(K.units,2)+'u':''}</div></div></div>
  <div class="li"><div>FanDuel fade<div class="sub">${F.n?F.w+'-'+(F.n-F.w-F.p)+(F.p?'-'+F.p:''):'none settled'}</div></div><div class="r"><b>${F.roi!=null?sg(F.roi,1,'%'):'–'}</b><div class="sub">${F.n?sg(F.units,2)+'u':''}</div></div></div></div>`+(n.rows.length?n.rows.slice(0,50).map(card).join(''):'<div class="empty">No NBA fade bets yet.</div>');
 }
+function nbaLiveM(n){
+ if(!n)return '';if(n.error)return `<div class="note err">NBA live favourites: ${n.error}</div>`;
+ const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', am=v=>v===''||v==null?'–':(v>0?'+':'')+Math.round(v), pc=v=>v===''||v==null?'–':sg(v*100,1,'%'), bk={fanduel:'FanDuel',draftkings:'DraftKings',fanatics:'Fanatics'};
+ const card=r=>`<div class="card ${r.result==='won'?'win':r.result==='lost'?'loss':'other'}">
+  <div class="row"><div class="sub">${new Date(r.logged_at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} · ${r.min_in}m in</div><span class="badge ${r.result==='won'?'win':r.result==='lost'?'loss':'open'}">${r.result?r.result.toUpperCase():'OPEN'}</span></div>
+  <div class="row" style="margin-top:6px"><div class="who">${r.team} ML · ${bk[r.book]||r.book}</div><div class="big">${am(r.american)}</div></div>
+  <div class="sub">${r.event.slice(17,20)} @ ${r.event.slice(20,23)}</div>
+  <div class="chips"><span class="chip">Kalshi ${c(r.kalshi_fair)}</span><span class="chip">Edge ${pc(r.edge)}</span>${r.next_american!==''?`<span class="chip">Next ${am(r.next_american)} ${r.still_offered==='1'?'✓':'✗'}</span>`:''}${r.edge_5m!==''?`<span class="chip">5m ${pc(r.edge_5m)}</span>`:''}${r.pl!==''?`<span class="chip">P/L ${sg(+r.pl,2)}u</span>`:''}</div></div>`;
+ return `<div class="note">Paper only. Best of FanDuel / DraftKings / Fanatics beating Kalshi's fair price by 10%+ on a live favourite (quote ≤60 s old), first per game, 1u. Tracker ${n.running?'running':'<span class="err">'+(n.stopped||'not running')+'</span>'}${n.credits!=null?' · '+Math.round(n.credits).toLocaleString()+' credits left':''}. Checkpoint ${n.checkpoint}.</div>
+ <div class="list"><div class="li"><div>${n.bets} bets · ${n.open} open<div class="sub">${n.settled?n.w+'-'+(n.settled-n.w):'none settled'} · FD ${n.by_book.fanduel} DK ${n.by_book.draftkings} FAN ${n.by_book.fanatics}</div></div><div class="r"><b>${n.roi!=null?sg(n.roi,1,'%'):'–'}</b><div class="sub">${n.settled?sg(n.units,2)+'u':''}</div></div></div>
+ <div class="li"><div>Edge at log / 5 min later<div class="sub">still offered at next poll</div></div><div class="r"><b>${n.avg_edge!=null?sg(n.avg_edge,1,'%'):'–'} / ${n.avg_edge_5m!=null?sg(n.avg_edge_5m,1,'%'):'–'}</b><div class="sub">${n.still_offered_pct!=null?n.still_offered_pct+'%':'–'}</div></div></div></div>`+(n.rows.length?n.rows.slice(0,50).map(card).join(''):'<div class="empty">No live favourite bets yet.</div>');
+}
 let KS=localStorage.mks||'tennis';
 function kssub(x){KS=x;localStorage.mks=x;kalshiM()}
 function kalshiM(){
@@ -230,9 +244,9 @@ async function saveUtr(inp){
 }
 function render(){if(!D)return;const s=D.state;$('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');plays();results();week();if(tab==='tennis')tennis()}
 async function load(){try{D=await (await fetch('/api')).json();render()}catch(e){$('status').innerHTML='<span class="err">Can\'t reach the dashboard. Is the PC on and Tailscale connected?</span>'}}
-function refresh(){load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi()}
+function refresh(){load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba()}
 function openSheet(){$('bank').value=S.bank;$('flat').value=S.flat;$('sizing').value=S.sizing;$('sheet').hidden=false}
 function closeSheet(){S.bank=+$('bank').value||0;S.flat=+$('flat').value||0;S.sizing=$('sizing').value;localStorage.bank=S.bank;localStorage.flat=S.flat;localStorage.sizing=S.sizing;$('sheet').hidden=true;render()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
-go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi()},60000);
+go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba()},60000);
 </script></body></html>
