@@ -18,12 +18,22 @@ GRADED = [2024, 2025, 2026]; SEALED = 2027
 BLEND_W = [0.25, 0.5, 0.75]     # row 7 grid, fixed before the run
 
 
-def availability(base, rep, seasons):
-    """tonight_in for graded games from the last injury report before bet time (tip - 60 min, Eastern)."""
+def bet_times(props):
+    """Eastern (naive) time of each game's bet snapshot, taken from the odds themselves."""
+    b = props[props.snap == "bet"].groupby("game_id").snap_time.max()
+    return pd.to_datetime(b, utc=True).dt.tz_convert("America/New_York").dt.tz_localize(None)
+
+
+def availability(base, rep, seasons, bet_et=None):
+    """tonight_in for graded games from the last injury report at or before the odds bet snapshot (Eastern).
+    Games with no snapshot fall back to the actual tip - 75 min (box-score tips run ~10 min after the listed start)."""
     b = base[base.season.isin(seasons)].copy()
     b["tip_et"] = pd.to_datetime(b.tip).dt.tz_convert("America/New_York").dt.tz_localize(None)
     bt = b.groupby(["game_id", "tid", "team_full"]).agg(game_date=("date", "first"), bet_et=("tip_et", "first")).reset_index()
-    bt["bet_et"] -= pd.Timedelta(minutes=60)
+    bt["bet_et"] -= pd.Timedelta(minutes=75)
+    if bet_et is not None:
+        snap = bt.game_id.map(bet_et)
+        bt["bet_et"] = snap.where(snap.notna(), bt.bet_et)
     st = status_at(rep, bt.rename(columns={"team_full": "team"})[["game_date", "team", "bet_et"]])
     covered = set(map(tuple, st[["game_date", "team"]].drop_duplicates().to_numpy()))
     bt["has_report"] = [(d, t) in covered for d, t in zip(bt.game_date, bt.team_full)]
@@ -52,7 +62,7 @@ def phi_for_market(model, base, season):
 
 def build_season(season, base, rep, props, redistribution=True):
     model = pickle.load(open(os.path.join(MODELS, f"model_for_{season}.pkl"), "rb"))
-    ti, status, cov, unmatched = availability(base, rep, [season])
+    ti, status, cov, unmatched = availability(base, rep, [season], bet_times(props))
     b2 = F.teammate_availability(base.drop(columns=[c for c in base if c.startswith("freed_") or c in ("team_usg_recent", "usg_poss")]),
                                  tonight_in=ti[ti.game_id.isin(base[base.season == season].game_id)])
     cov_games = set(cov[cov.has_report].game_id)
@@ -141,6 +151,29 @@ def grade_built(built, blend=None):
     return results, chosen, graded_bets
 
 
+CACHE = os.environ.get("NBA_CACHE", "/mnt/project-files/nba-props/cache")
+
+
+def build_cached(season, base, rep, props, redistribution):
+    """build_season, saved to disk so a container restart doesn't redo the pricing (the close-price lookup is rebuilt)."""
+    os.makedirs(CACHE, exist_ok=True)
+    path = os.path.join(CACHE, f"built_{season}_{'on' if redistribution else 'off'}.pkl")
+    if os.path.exists(path):
+        o, elig, actual, cf_args, info = pickle.load(open(path, "rb"))
+    else:
+        G_close = G.close_fair
+        captured = {}
+        G.close_fair = lambda df, nv, phi: captured.setdefault("a", (df, nv, phi))
+        try:
+            o, elig, actual, _, info = build_season(season, base, rep, props, redistribution)
+        finally:
+            G.close_fair = G_close
+        cf_args = captured["a"]
+        pickle.dump((o, elig, actual, cf_args, info), open(path + ".tmp", "wb")); os.replace(path + ".tmp", path)
+    print(json.dumps({**info, "redistribution": redistribution}), flush=True)
+    return o, elig, actual, G.close_fair(*cf_args), info
+
+
 def baseline(built):
     """Row 5: no model. Every main line Over, then every Under (the most-posted point per player-stat), and every ladder rung."""
     out = {}
@@ -180,10 +213,14 @@ def main(mode):
     props["season"] = props.game_id.map(base.drop_duplicates("game_id").set_index("game_id").season)
     seasons = GRADED if mode != "sealed" else [SEALED]
     if mode == "extra":     # rows 5-7 of the experiment log
-        on = {s: build_season(s, base, rep, props) for s in seasons}
-        off = {s: build_season(s, base, rep, props, redistribution=False) for s in seasons}
+        on = {s: build_cached(s, base, rep, props, True) for s in seasons}
+        off = {s: build_cached(s, base, rep, props, False) for s in seasons}
         rows = baseline(on)
-        rows += summary_rows("redistribution on", *grade_built(on)[:2])
+        res, ch, gb = grade_built(on)
+        rows += summary_rows("redistribution on", res, ch)
+        pd.DataFrame(ch).to_csv(os.path.join(DATA, "graded_thresholds.csv"), index=False)
+        for (stat, kind), g in gb.items():
+            g.to_csv(os.path.join(DATA, f"graded_bets_{stat}_{kind}.csv"), index=False)
         res, ch, gb = grade_built(off)
         rows += summary_rows("redistribution off", res, ch)
         res, ch, gb = grade_built(on, blend=BLEND_W)
