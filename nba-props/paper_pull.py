@@ -6,6 +6,7 @@ backtest (60 and 5 minutes before the listed start). Each run also appends the g
 <stats>/game_dates.txt so the injury pull picks them up.
 Key: ODDS_API_KEY env var or ~/.config/nfl/odds_api_key. Never print or commit it.
 Usage: python paper_pull.py <outdir> <statsdir>     Resumable and safe to rerun; it only fetches what is missing.
+On the server it runs nightly from server_paper.py (key from /etc/linesmith.env).
 """
 import glob, os, sys, json, csv, gzip, time, urllib.request, urllib.parse, urllib.error, datetime as dt
 
@@ -18,13 +19,17 @@ SNAPS = {"bet": 60, "close": 5}
 CREDIT_CAP = 18000                          # this test only, counted in paper_spent.txt
 BASE = "https://api.the-odds-api.com/v4"
 
-k = os.environ.get("ODDS_API_KEY")
-if not k:
-    p = os.path.expanduser("~/.config/nfl/odds_api_key")
-    k = open(p).read().strip() if os.path.exists(p) else None
-if not k:
-    sys.exit("Set ODDS_API_KEY or ~/.config/nfl/odds_api_key")
-spent, rem = 0, None
+spent, rem, k = 0, None, None
+
+
+def key():
+    v = os.environ.get("ODDS_API_KEY")
+    if not v:
+        p = os.path.expanduser("~/.config/nfl/odds_api_key")
+        v = open(p).read().strip() if os.path.exists(p) else None
+    if not v:
+        raise SystemExit("Set ODDS_API_KEY or ~/.config/nfl/odds_api_key")
+    return v
 
 
 def get(path, **params):
@@ -51,10 +56,11 @@ def get(path, **params):
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def main():
-    out, stats = sys.argv[1], sys.argv[2]
-    os.makedirs(out, exist_ok=True)
-    global spent
+def main(out=None, stats=None):
+    out, stats = out or sys.argv[1], stats or sys.argv[2]
+    os.makedirs(out, exist_ok=True); os.makedirs(stats, exist_ok=True)
+    global spent, k
+    k = key()
     spent_p = os.path.join(out, "paper_spent.txt")
     spent = int(open(spent_p).read()) if os.path.exists(spent_p) else 0
     save = lambda: open(spent_p, "w").write(str(spent))
@@ -71,7 +77,7 @@ def main():
     d = START
     while d <= last:                                   # events per finished day (1 credit each, cached)
         if d.isoformat() not in days_done:
-            if spent >= CREDIT_CAP: say(f"STOP: credit cap reached ({spent})"); save(); return
+            if spent >= CREDIT_CAP: say(f"STOP: credit cap reached ({spent})"); save(); return {"spent": spent, "cap_reached": True}
             lo = dt.datetime.combine(d, dt.time(15, 0)); hi = lo + dt.timedelta(hours=24)
             data = get(f"/historical/sports/{SPORT}/events", date=iso(lo), commenceTimeFrom=iso(lo), commenceTimeTo=iso(hi))
             for e in (data or {}).get("data", []):
@@ -99,7 +105,7 @@ def main():
             if (e["id"], s) not in done]
     say(f"{len(events)} games known through {last}; {len(todo)} snapshots to pull; {len(new)} new game days for injuries")
     if not todo:
-        return
+        return {"spent": spent, "remaining": rem}
     run = 1 + len(glob.glob(os.path.join(out, "paper_raw_r*.jsonl.gz")))
     raw = gzip.open(os.path.join(out, f"paper_raw_r{run}.jsonl.gz"), "wt", encoding="utf-8")
     cf = gzip.open(os.path.join(out, f"paper_props_r{run}.csv.gz"), "wt", newline="", encoding="utf-8"); w = csv.writer(cf)
@@ -124,6 +130,7 @@ def main():
     finally:
         raw.close(); cf.close(); save()
     say(f"done; paper credits used in total {spent} of {CREDIT_CAP}, account remaining {rem}")
+    return {"spent": spent, "remaining": rem}
 
 
 if __name__ == "__main__":

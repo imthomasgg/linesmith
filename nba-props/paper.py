@@ -21,22 +21,30 @@ FROZEN = {"stat": "3pm", "kind": "main", "blend_w": 0.25, "min_edge": 0.06, "cap
 HOOPR = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/{tag}/{name}"
 
 
-def refresh_box(year=2027):
+def refresh_box(year=2027, only_missing=False):
+    os.makedirs(os.path.join(DATA, "hoopr"), exist_ok=True)
     for tag, name in (("espn_nba_player_boxscores", f"player_box_{year}.parquet"),
                       ("espn_nba_team_boxscores", f"team_box_{year}.parquet")):
         dst = os.path.join(DATA, "hoopr", name)
+        if only_missing and os.path.exists(dst):
+            continue
         urllib.request.urlretrieve(HOOPR.format(tag=tag, name=name), dst + ".tmp")
         pd.read_parquet(dst + ".tmp")            # must parse before it replaces the old file
         os.replace(dst + ".tmp", dst)
 
 
-def main():
-    if "--no-refresh" not in sys.argv:
+def main(refresh=None):
+    if refresh is None:
+        refresh = "--no-refresh" not in sys.argv
+    if refresh:
         refresh_box()
     box = load_box(range(2017, 2028))
     print("box scores through", box.date.max(), flush=True)
     base = M.prepare(box)
-    props = O.load_props(sorted(glob.glob(os.path.join(DATA, "paper", "paper_props_r*.csv.gz"))))
+    files = sorted(glob.glob(os.path.join(DATA, "paper", "paper_props_r*.csv.gz")))
+    if not files:
+        print("no paper odds yet"); return {"bets": 0, "note": "no paper odds yet"}
+    props = O.load_props(files)
     props = O.match(props, base)
     props = props.dropna(subset=["game_id", "pid"])
     props["game_id"] = props.game_id.astype(int); props["pid"] = props.pid.astype(int)
@@ -45,7 +53,7 @@ def main():
     rep = load_reports(os.path.join(DATA, "injury", "injury_reports.jsonl"))
     built = R.build_season(2027, base, rep, props)
     if built is None:
-        print("no paper games with injury reports yet"); return
+        print("no paper games with injury reports yet"); return {"bets": 0, "note": "no paper games with injury reports yet"}
     o, elig, actual, cf, info = built
     x = G.select(R.blended(o, FROZEN["blend_w"]), FROZEN["kind"], FROZEN["min_edge"], FROZEN["cap"], elig)
     x = x[x.stat == FROZEN["stat"]]
@@ -55,6 +63,8 @@ def main():
     for col, p in (("kelly_bet_u", b.p_model), ("kelly_close_u", b.p_close)):
         b[col.replace("_u", "_stake")] = 25 * np.clip((p * b.best_dec - 1) / (b.best_dec - 1), 0, None)
         b[col] = b[col.replace("_u", "_stake")] * b.pnl_best
+    who = base.drop_duplicates(["game_id", "pid"]).set_index(["game_id", "pid"])[["name", "team", "opp"]]
+    b = b.drop(columns=["team"]).join(who, on=["game_id", "pid"])   # team id -> abbreviations for the dashboard
     out = os.path.join(DATA, "paper"); os.makedirs(out, exist_ok=True)
     b.to_csv(os.path.join(out, "paper_bets.csv"), index=False)
     s = {"games_priced": int(o.game_id.nunique()), "last_game": str(pd.to_datetime(b.date).max().date()) if len(b) else None,
@@ -66,6 +76,7 @@ def main():
         s["logloss_market"] = float(pooled.logloss_market)
     json.dump(s, open(os.path.join(out, "paper_summary.json"), "w"), indent=1, default=str)
     print(json.dumps(s, default=str))
+    return s
 
 
 if __name__ == "__main__":

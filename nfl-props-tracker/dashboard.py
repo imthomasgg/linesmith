@@ -172,7 +172,7 @@ const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Numbe
 function show(n){const P={1:'nf',2:'p8',5:'tn',7:'p7'};if(n===2)nba();if(n===5)tsub(TSUB);if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
 let TSUB='open';
 function nsub(x){document.getElementById('p1').hidden=x!=='plays';document.getElementById('r').hidden=x!=='res';document.getElementById('s-plays').classList.toggle('on',x==='plays');document.getElementById('s-nres').classList.toggle('on',x==='res')}
-async function nba(){const el=document.getElementById('p8');let n;try{n=await (await fetch('/api/nba')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=nbaLive(n)}
+async function nba(){const el=document.getElementById('p8');let n;try{n=await (await fetch('/api/nba')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=props3(n.props3)+nbaLive(n)}
 function tsub(x){TSUB=x;document.getElementById('p5').hidden=x!=='open';document.getElementById('p6').hidden=x!=='res';document.getElementById('s-open').classList.toggle('on',x==='open');document.getElementById('s-res').classList.toggle('on',x==='res');x==='open'?tennis():tresults()}
 function side(r){return r.market==="anytime_td"?(r.side==="over"?"Yes":"No"):(r.side==="over"?"Over":"Under")+" "+r.line}
 function tile(v,l){return `<div class="tile"><b>${v}</b><span>${l}</span></div>`}
@@ -269,6 +269,15 @@ function nbaFade(n){
  <tr><td>FanDuel (other side, first snapshot 60 s+ later)</td><td class="n">${F.n}</td><td class="n">${F.n?F.w+'-'+(F.n-F.w-F.p)+(F.p?'-'+F.p:''):'–'}</td><td class="n">${F.n?sgn(F.units,2):'–'}</td><td class="n">${F.roi!=null?sgn(F.roi)+'%':'–'}</td></tr></table>
  ${n.rows.length?`<table style="margin-bottom:18px"><tr><th>Order</th><th>Game</th><th>Big order backed</th><th class="n">Size</th><th class="n">Kalshi</th><th class="n">FD no-vig</th><th>Fade</th><th class="n">Kalshi fade</th><th class="n">FD fade</th><th>Final</th><th class="n">P/L Kalshi</th><th class="n">P/L FD</th></tr>${n.rows.map(r=>`<tr><td>${new Date(r.order_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} <span class="tag">(${r.min_to_tip}m)</span></td><td>${r.game.slice(19,22)} @ ${r.game.slice(22,25)}</td><td>${r.backed} ${ln(r.order_side==='yes'?-r.strike:+r.strike)}</td><td class="n">$${(+r.usd).toLocaleString()}</td><td class="n">${c(r.k_after)}</td><td class="n">${c(r.fd_novig)}</td><td>${r.faded} ${ln(r.order_side==='yes'?+r.strike:-r.strike)}</td><td class="n">${c(r.fade_price)}</td><td class="n">${r.fd_fade_line!==''?ln(+r.fd_fade_line)+' '+am(+r.fd_fade_price):'–'}</td><td>${r.final||'open'}</td><td class="n">${r.pl_kalshi!==''?sgn(+r.pl_kalshi,2):'–'}</td><td class="n">${r.pl_fd!==''?sgn(+r.pl_fd,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No NBA fade bets yet. Games are checked 45+ minutes after tip.</div>'}`;
 }
+function props3(p){
+ if(!p)return '';if(p.error)return `<div class="err">NBA 3s paper test: ${p.error}</div>`;
+ const s=p.summary||{}, st=p.status||{}, pc=v=>v==null?'–':sgn(v*100)+'%', pr=v=>v==null?'–':Math.round(v*100)+'%', dec=v=>v==null?'–':(v>=2?'+'+Math.round((v-1)*100):'-'+Math.round(100/(v-1)));
+ const fails=Object.entries(st.steps||{}).filter(([k,x])=>!x.ok).map(([k,x])=>k+': '+x.error).join(' · ');
+ return `<h3 style="font-size:15px;margin:4px 0 8px">3-pointers main lines: model blended with market (paper test)</h3><div class="status">Paper only, 1u flat, quarter Kelly shown for comparison. Frozen Dec 12: 25% model / 75% no-vig market, bet when edge at the best price is 6%+ and the model is within 12 pts of the market. Games from Dec 11, scored each morning at 5:30 ET. ${p.running?'<span class="pos">Running now</span>':(st.finished?'Last run '+new Date(st.finished).toLocaleString():'Not run yet')}${fails?` · <span class="neg">${fails}</span>`:''} · ${p.credits_used.toLocaleString()} of ${p.credits_cap.toLocaleString()} credits used. Verdict at season end: needs ROI &gt; 0 at best and median price, CLV &gt; 0 with 52%+ beating the close, z ≥ 2.54.</div>
+ <table style="margin:8px 0 14px"><tr><th class="n">Bets</th><th class="n">Record</th><th class="n">Units (1u)</th><th class="n">ROI best</th><th class="n">ROI median book</th><th class="n">Kelly units</th><th class="n">Avg CLV</th><th class="n">Beat close</th><th class="n">z</th></tr>
+ <tr><td class="n">${s.bets||0}</td><td class="n">${s.bets?Math.round(s.win_rate*s.bets)+'-'+(s.bets-Math.round(s.win_rate*s.bets)):'–'}</td><td class="n">${s.flat_units!=null?sgn(s.flat_units,2):'–'}</td><td class="n">${pc(s.roi_best)}</td><td class="n">${pc(s.roi_med)}</td><td class="n">${s.kelly_bet_units!=null?sgn(s.kelly_bet_units,2):'–'}</td><td class="n">${pc(s.avg_clv)}</td><td class="n">${pr(s.beat_close)}</td><td class="n">${s.z!=null?s.z.toFixed(2):'–'}</td></tr></table>
+ ${p.rows.length?`<table style="margin-bottom:18px"><tr><th>Date</th><th>Player</th><th>Game</th><th>Bet</th><th>Book</th><th class="n">Price</th><th class="n">Blend</th><th class="n">Market</th><th class="n">3PM</th><th>Result</th><th class="n">P/L</th><th class="n">CLV</th></tr>${p.rows.map(r=>`<tr><td>${r.date}</td><td>${r.name||''}</td><td class="tag">${r.team||''} v ${r.opp||''}</td><td>${r.side} ${r.point}</td><td>${r.best_book}</td><td class="n">${dec(r.best_dec)}</td><td class="n">${pr(r.p_model)}</td><td class="n">${pr(r.p_fair)}</td><td class="n">${r.y!=null?r.y:'–'}</td><td>${r.win===1?'won':r.win===0?'lost':'open'}</td><td class="n">${r.pnl_best!=null?sgn(r.pnl_best,2):'–'}</td><td class="n">${pc(r.clv)}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No 3s paper bets yet. The first run scores games from Dec 11.</div>'}`;
+}
 function nbaLive(n){
  if(!n)return '';if(n.error)return `<div class="err">NBA live favourites: ${n.error}</div>`;
  const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', am=v=>v===''||v==null?'–':(v>0?'+':'')+Math.round(v), pc=v=>v===''||v==null?'–':sgn(v*100)+'%', bk={fanduel:'FanDuel',draftkings:'DraftKings',fanatics:'Fanatics'};
@@ -300,6 +309,8 @@ setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementB
 load();setInterval(load,60000);
 </script></body></html>"""
 
+NBA_PROPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nba-props")
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/tennis_results"):
@@ -318,6 +329,13 @@ class H(BaseHTTPRequestHandler):
                 v = nba_live_fav.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}", "rows": []}
+            try:  # NBA 3s main-line paper test (experiment row 9)
+                if NBA_PROPS not in sys.path:
+                    sys.path.insert(0, NBA_PROPS)
+                import paper_view
+                v["props3"] = paper_view.view()
+            except Exception as e:
+                v["props3"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
             body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/kalshi"):
             try:
@@ -390,6 +408,12 @@ if __name__ == "__main__":
             import nba_live_fav; nba_live_fav.start()
         except Exception as e:
             print(f"nba_live_fav not started: {e}")
+        try:  # NBA 3s main-line paper test (Thomas, 2026-12-12): nightly run at 05:30 ET in its own process
+            if NBA_PROPS not in sys.path:
+                sys.path.insert(0, NBA_PROPS)
+            import paper_view; paper_view.start()
+        except Exception as e:
+            print(f"nba 3s paper test not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
