@@ -75,6 +75,8 @@ def main(refresh=None):
     props["game_id"] = props.game_id.astype(int); props["pid"] = props.pid.astype(int)
     props["season"] = props.game_id.map(base.drop_duplicates("game_id").set_index("game_id").season)
     props = props[props.et_date >= FROZEN["start"]]
+    if props.empty:     # odds pulled for games the box scores don't have yet (hoopR lags about a day)
+        print("paper odds waiting on box scores"); return {"bets": 0, "note": "paper odds waiting on box scores"}
     rep = load_reports(os.path.join(DATA, "injury", "injury_reports.jsonl"))
     built = R.build_season(2027, base, rep, props)
     if built is None:
