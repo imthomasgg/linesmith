@@ -232,7 +232,7 @@ def main(mode):
         r.to_csv(os.path.join(DATA, "extra_rows_5_7.csv"), index=False)
         print(r.drop(columns=[c for c in r if c.startswith("logloss")]).round(4).to_string())
         return
-    built = {s: build_season(s, base, rep, props) for s in seasons}
+    built = {} if mode == "sealed" else {s: build_season(s, base, rep, props) for s in seasons}
     built = {s: v for s, v in built.items() if v is not None}
     for s, (o, elig, actual, cf, info) in built.items():
         print(json.dumps(info), flush=True)
@@ -256,7 +256,47 @@ def main(mode):
         for per, pooled in results:
             print("\n==", pooled["play_type"]); print(per.round(4).to_string()); print(pooled.drop("play_type").astype(float).round(4).to_string())
         return
-    raise SystemExit("sealed mode: run only after the three-season results are logged")
+    if mode == "sealed":
+        # usage: run_grade.py sealed 3pm:main:blend [...]   (only play types that passed on the three graded seasons)
+        targets = [a.split(":") for a in sys.argv[2:] if ":" in a]
+        if not targets:
+            raise SystemExit("name the passing play types, e.g. 3pm:main:blend")
+        graded = {s: build_cached(s, base, rep, props, True) for s in GRADED}
+        sealed = build_cached(SEALED, base, rep, props, True)
+        rows = []
+        for stat, kind, variant in targets:
+            blend = BLEND_W if variant == "blend" else None
+            both = {**graded, SEALED: sealed}
+            # pick on all three graded seasons only, grade on the sealed one
+            settled = {}
+            for w in (blend or [None]):
+                for e in (G.MAIN_EDGES if kind == "main" else G.LADDER_EDGES):
+                    for cap in G.CAPS:
+                        parts = []
+                        for s, (o, elig, actual, cf, info) in both.items():
+                            x = G.select(blended(o, w), kind, e, cap, elig)
+                            x = x[x.stat == stat]
+                            if len(x):
+                                parts.append(G.settle(x, actual, cf).assign(blend_w=w))
+                        settled[(e, cap, w)] = pd.concat(parts) if parts else pd.DataFrame()
+            MINB = {"main": 300, "alt": 150}[kind]
+            best, best_roi = None, -np.inf
+            for k, b in settled.items():
+                if b.empty: continue
+                t = b[b.season.isin(GRADED)]
+                n = t.groupby("season").size()
+                if len(n) < len(GRADED) or n.min() < MINB: continue
+                if t.pnl_best.mean() > best_roi: best, best_roi = k, t.pnl_best.mean()
+            g = settled[best]; g = g[g.season == SEALED]
+            g.to_csv(os.path.join(DATA, f"sealed_bets_{stat}_{kind}_{variant}.csv"), index=False)
+            per, pooled = G.summarize(g)
+            rows.append({"play_type": f"{stat} {kind} {variant}", "edge": best[0], "cap": best[1], "blend_w": best[2],
+                         **pooled.to_dict()})
+        r = pd.DataFrame(rows)
+        r.to_csv(os.path.join(DATA, "sealed_results.csv"), index=False)
+        print(r.round(4).to_string())
+        return
+    raise SystemExit("unknown mode")
 
 
 if __name__ == "__main__":
