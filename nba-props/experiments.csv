@@ -11,3 +11,6 @@ row,play_type,test,graded_on,bets,roi_best,roi_median,avg_clv,beat_close,logloss
 7,assists main,model blended with no-vig market,2023-24..2025-26,2830,0.0428,-0.0248,0.0060,0.502,,,7,2.03,2.45,fail (median ROI and z),ff6a4ed
 7,assists ladders,model blended with no-vig market,2023-24..2025-26,10956,-0.0291,-0.1893,0.1614,0.706,,,7,-0.82,2.45,fail,ff6a4ed
 8,3s main,sealed check of row 7 blend (edge 6% cap 12% w 0.25 picked on all three seasons),2026-27 to Dec 10,125,-0.0140,-0.0954,0.0211,0.760,0.7058,0.7021,8,-0.16,n/a,fail (ROI -1.4%; CLV +2.1% passes),1147b6d
+10,3s main,calibration layer (logit model + logit market per side; rotated fit),2023-24..2025-26,4319,0.1208,0.0568,-0.0068,0.459,0.6838,0.6908,10,6.63,2.58,fail (CLV),see experiments/
+11,3s main,wider 3P% kappa grid + minutes shrink (tuned),2023-24..2025-26,9738,0.0672,0.0224,-0.0298,0.283,0.6859,0.6825,11,6.00,2.61,fail; tuning kept original settings,see experiments/
+12,3s main,v1 with no bets in first 10 games,2023-24..2025-26,8395,0.0777,0.0329,-0.0297,0.283,0.6854,0.6836,12,6.34,2.64,fail (CLV and log loss),see experiments/
