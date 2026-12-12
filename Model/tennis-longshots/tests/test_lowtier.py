@@ -116,5 +116,28 @@ x = [r for r in T.read_csv(T.FAV_SETS) if r["match_id"] == "lm"][0]
 print("refreshed:", x["winner"], x["fav_2_0"], x["fav_2_0_est_pct"], x["result_source"])
 assert x["winner"] == "favourite" and x["fav_2_0"] == "" and x["fav_2_0_est_pct"] == "4"  # 152-minute match
 assert T.p20_estimate(None) == 44 and T.p20_estimate(70) == 98
+# grade(): a cancelled fixture (status 3) is voided with no history call (OddsPapi's free plan answers 403
+# RESTRICTED_ACCESS for it), and one fixture whose history call fails doesn't stop the others being graded and saved
+boom = dict(lm, fixtureId="boom")
+x3 = [f for f in FX if f["fixtureId"] == "x3"][0]
+T.FX_CACHE = os.path.join(tmp2, "fx.json")
+json.dump({"fixtures": [lm, x3, boom]}, open(T.FX_CACHE, "w"))
+base = dict(logged_at="2026-12-01 00:00 UTC", tier="Challenger", favorite="Alejo Sanchez Quilez", fav_price=-700, dog_price=430)
+T.write_csv(T.LOG, [dict(base, match_id="boom", commence="2026-12-04T09:00:00Z", dog="Imanol Lopez Morillo", dog_id="242512"),
+                    dict(base, match_id="x3", commence="2026-11-30T10:00:00Z", dog="Someone Else", dog_id="1"),
+                    dict(base, match_id="lm", commence="2026-12-04T09:00:00Z", dog="Imanol Lopez Morillo", dog_id="242512")], T.COLS)
+class FakeApi3:
+    calls = []
+    def get(self, path, **kw):
+        assert path == "historical-odds", path
+        FakeApi3.calls.append(kw["fixtureId"])
+        if kw["fixtureId"] == "boom":
+            raise RuntimeError("HTTP Error 403: Forbidden")
+        return H
+T.Api = FakeApi3
+T.grade()
+res = {r["match_id"]: r["result"] for r in T.read_csv(T.LOG)}
+print("grade():", res, FakeApi3.calls)
+assert res == {"boom": "", "x3": "void", "lm": "fav_won"} and "x3" not in FakeApi3.calls
 T.Api = _Api
 print("ALL OK")

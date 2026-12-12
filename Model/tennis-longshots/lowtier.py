@@ -126,6 +126,10 @@ class Api:
                     sys.exit("OddsPapi request quota used up for this month.")
                 if e.code in (404, 422, 400):
                     return None
+                if e.code == 403 and code == "RESTRICTED_ACCESS":
+                    # e.g. free-plan historical odds on a fixture OddsPapi doesn't count as finished (2026-12-12:
+                    # one cancelled ITF match returned this and crashed every grade run for two days)
+                    return None
                 if e.code >= 500 and i < 4:
                     time.sleep(2 ** i); continue
                 raise
@@ -454,6 +458,10 @@ def add(fav, dog, dog_price, start_local, fav_price=None):
 def grade_fixture(api, fx, dog_side, fixtures, entry_dec=None, keep=None):
     """Returns dict of open/close/pinnacle/result for the dog. entry_dec: price taken (decimal), if any.
     keep: optional dict that receives the raw price history and the winner side (for fav_sets logging)."""
+    if fx.get("statusId") == 3:  # cancelled: void, and no history call (free plan refuses it for unfinished fixtures)
+        if keep is not None:
+            keep["raw"], keep["winner"] = {}, None
+        return {"result": "void"}
     raw = {}
     hist = history(api, fx["fixtureId"], raw)
     start = ts(fx.get("trueStartTime") or fx["startTime"])
@@ -738,7 +746,12 @@ def grade():
         dog_side = 0 if (str(fx.get("participant1Id")) == str(r["dog_id"]) or
                          same_player(pname(fx["participant1Name"]), r["dog"])) else 1
         keep = {}
-        finish_row(r, grade_fixture(api, fx, dog_side, fixtures, keep=keep), r["dog_price"])
+        try:
+            g = grade_fixture(api, fx, dog_side, fixtures, keep=keep)
+        except Exception as e:  # one bad fixture must not stop the rest (or the write below)
+            print(f"grade {r['match_id']}: {type(e).__name__}: {e}")
+            continue
+        finish_row(r, g, r["dog_price"])
         if r.get("result"):
             n += 1
             if r["result"] in ("dog_won", "fav_won") and keep.get("raw"):
