@@ -1,0 +1,130 @@
+"""Paper test (experiment log row 9): 3s main-line odds for games since the freeze, two snapshots per game.
+
+Approved by Thomas 2026-12-12 03:53 UTC: up to 18,000 more Odds API credits for the rest of the 2026-27 season.
+Pulls only finished game days (up to yesterday, Eastern), market player_threes, same books and snapshots as the
+backtest (60 and 5 minutes before the listed start). Each run also appends the game days it found to
+<stats>/game_dates.txt so the injury pull picks them up.
+Key: ODDS_API_KEY env var or ~/.config/nfl/odds_api_key. Never print or commit it.
+Usage: python paper_pull.py <outdir> <statsdir>     Resumable and safe to rerun; it only fetches what is missing.
+"""
+import glob, os, sys, json, csv, gzip, time, urllib.request, urllib.parse, urllib.error, datetime as dt
+
+SPORT = "basketball_nba"
+MARKETS = "player_threes"
+BOOKS = "draftkings,fanduel,betmgm,williamhill_us,betrivers,espnbet,fanatics,pinnacle,bovada,betonlineag"
+START = dt.date(2026, 12, 11)
+SEASON_END = dt.date(2027, 4, 11)          # last regular-season day; later days are ignored
+SNAPS = {"bet": 60, "close": 5}
+CREDIT_CAP = 18000                          # this test only, counted in paper_spent.txt
+BASE = "https://api.the-odds-api.com/v4"
+
+k = os.environ.get("ODDS_API_KEY")
+if not k:
+    p = os.path.expanduser("~/.config/nfl/odds_api_key")
+    k = open(p).read().strip() if os.path.exists(p) else None
+if not k:
+    sys.exit("Set ODDS_API_KEY or ~/.config/nfl/odds_api_key")
+spent, rem = 0, None
+
+
+def get(path, **params):
+    global spent, rem
+    params["apiKey"] = k
+    url = f"{BASE}{path}?{urllib.parse.urlencode(params)}"
+    for attempt in range(6):
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r:
+                spent += int(r.headers.get("x-requests-last") or 0)
+                rem = r.headers.get("x-requests-remaining")
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code in (404, 422):
+                return None
+            if e.code == 429 or e.code >= 500:
+                time.sleep(3 * (attempt + 1)); continue
+            raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError):
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError("API failed 6 times: " + path)
+
+
+iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def main():
+    out, stats = sys.argv[1], sys.argv[2]
+    os.makedirs(out, exist_ok=True)
+    global spent
+    spent_p = os.path.join(out, "paper_spent.txt")
+    spent = int(open(spent_p).read()) if os.path.exists(spent_p) else 0
+    save = lambda: open(spent_p, "w").write(str(spent))
+    ev_p = os.path.join(out, "paper_events.json")
+    events = json.load(open(ev_p)) if os.path.exists(ev_p) else {}
+    days_p = os.path.join(out, "paper_days.txt")
+    days_done = set(open(days_p).read().split()) if os.path.exists(days_p) else set()
+    log = open(os.path.join(out, "paper_log.txt"), "a", encoding="utf-8")
+    def say(s):
+        s = f"{dt.datetime.now(dt.timezone.utc):%Y-%m-%d %H:%M:%S} {s}"; print(s, flush=True); log.write(s + "\n"); log.flush()
+
+    et_now = dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=5)
+    last = min(et_now.date() - dt.timedelta(days=1), SEASON_END)
+    d = START
+    while d <= last:                                   # events per finished day (1 credit each, cached)
+        if d.isoformat() not in days_done:
+            if spent >= CREDIT_CAP: say(f"STOP: credit cap reached ({spent})"); save(); return
+            lo = dt.datetime.combine(d, dt.time(15, 0)); hi = lo + dt.timedelta(hours=24)
+            data = get(f"/historical/sports/{SPORT}/events", date=iso(lo), commenceTimeFrom=iso(lo), commenceTimeTo=iso(hi))
+            for e in (data or {}).get("data", []):
+                e["slate"] = d.isoformat(); events[e["id"]] = e
+            json.dump(events, open(ev_p, "w")); days_done.add(d.isoformat())
+            open(days_p, "w").write("\n".join(sorted(days_done))); save()
+        d += dt.timedelta(days=1)
+
+    gd_p = os.path.join(stats, "game_dates.txt")       # feed the injury pull
+    have = set(open(gd_p).read().split()) if os.path.exists(gd_p) else set()
+    new = sorted({e["slate"] for e in events.values()} - have)
+    if new:
+        open(gd_p, "a").write("".join(x + "\n" for x in new))
+
+    done = set()
+    for f in glob.glob(os.path.join(out, "paper_raw_r*.jsonl.gz")):
+        try:
+            with gzip.open(f, "rt", encoding="utf-8") as fh:
+                for line in fh:
+                    try: r = json.loads(line); done.add((r["event_id"], r["snap"]))
+                    except (json.JSONDecodeError, KeyError): pass
+        except (EOFError, OSError, gzip.BadGzipFile):
+            pass
+    todo = [(e, s, m) for e in sorted(events.values(), key=lambda e: e["commence_time"]) for s, m in SNAPS.items()
+            if (e["id"], s) not in done]
+    say(f"{len(events)} games known through {last}; {len(todo)} snapshots to pull; {len(new)} new game days for injuries")
+    if not todo:
+        return
+    run = 1 + len(glob.glob(os.path.join(out, "paper_raw_r*.jsonl.gz")))
+    raw = gzip.open(os.path.join(out, f"paper_raw_r{run}.jsonl.gz"), "wt", encoding="utf-8")
+    cf = gzip.open(os.path.join(out, f"paper_props_r{run}.csv.gz"), "wt", newline="", encoding="utf-8"); w = csv.writer(cf)
+    w.writerow(["event_id", "slate", "commence", "home", "away", "snap", "snap_time", "book",
+                "market", "player", "side", "point", "price"])
+    try:
+        for e, snap, mins in todo:
+            if spent >= CREDIT_CAP:
+                say(f"STOP: credit cap reached ({spent})"); break
+            tip = dt.datetime.strptime(e["commence_time"], "%Y-%m-%dT%H:%M:%SZ")
+            data = get(f"/historical/sports/{SPORT}/events/{e['id']}/odds", date=iso(tip - dt.timedelta(minutes=mins)),
+                       bookmakers=BOOKS, markets=MARKETS, oddsFormat="american")
+            ev = (data or {}).get("data") or {}
+            for b in ev.get("bookmakers", []):
+                for m in b.get("markets", []):
+                    for o in m.get("outcomes", []):
+                        w.writerow([e["id"], e["slate"], e["commence_time"], e["home_team"], e["away_team"], snap,
+                                    (data or {}).get("timestamp"), b["key"], m["key"], o.get("description"),
+                                    o.get("name"), o.get("point"), o.get("price")])
+            cf.flush()
+            raw.write(json.dumps({"event_id": e["id"], "snap": snap, "resp": data}) + "\n"); raw.flush(); save()
+    finally:
+        raw.close(); cf.close(); save()
+    say(f"done; paper credits used in total {spent} of {CREDIT_CAP}, account remaining {rem}")
+
+
+if __name__ == "__main__":
+    main()
