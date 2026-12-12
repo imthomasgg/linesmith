@@ -18,6 +18,31 @@ import run_grade as R
 DATA, MODELS = R.DATA, R.MODELS
 FROZEN = {"stat": "3pm", "kind": "main", "blend_w": 0.25, "min_edge": 0.06, "cap": 0.12, "model": "model_for_2027.pkl",
           "start": "2026-12-11"}
+# Row 13 (frozen Dec 12 2026): calibration layer fit on 2023-24..2025-26, per side; edge/cap picked on those seasons
+CALIB = {"Over": (-0.05485869, 0.41794803, 0.50811200), "Under": (0.05485875, 0.41791773, 0.50811863),
+         "min_edge": 0.08, "cap": 0.12}
+
+
+def _logit(p):
+    p = np.clip(p, 1e-4, 1 - 1e-4); return np.log(p / (1 - p))
+
+
+def calibrated(o):
+    o = o.copy()
+    for side in ("Over", "Under"):
+        a, b, c = CALIB[side]
+        m = (o.side == side) & o.p_fair.notna()
+        o.loc[m, "p_model"] = 1 / (1 + np.exp(-(a + b * _logit(o.loc[m, "p_model"]) + c * _logit(o.loc[m, "p_fair"]))))
+    o["ev_best"] = o.p_model * o.best_dec - 1; o["ev_med"] = o.p_model * o.med_dec - 1
+    return o
+
+
+VARIANTS = {
+    "blend25": {"label": "25% model blend (row 9)", "prob": lambda o: R.blended(o, FROZEN["blend_w"]),
+                "min_edge": FROZEN["min_edge"], "cap": FROZEN["cap"], "bets": "paper_bets.csv", "summary": "paper_summary.json"},
+    "calib": {"label": "Calibration layer (row 13)", "prob": calibrated, "min_edge": CALIB["min_edge"], "cap": CALIB["cap"],
+              "bets": "paper_bets_calib.csv", "summary": "paper_summary_calib.json"},
+}
 HOOPR = "https://github.com/sportsdataverse/sportsdataverse-data/releases/download/{tag}/{name}"
 
 
@@ -55,29 +80,31 @@ def main(refresh=None):
     if built is None:
         print("no paper games with injury reports yet"); return {"bets": 0, "note": "no paper games with injury reports yet"}
     o, elig, actual, cf, info = built
-    x = G.select(R.blended(o, FROZEN["blend_w"]), FROZEN["kind"], FROZEN["min_edge"], FROZEN["cap"], elig)
-    x = x[x.stat == FROZEN["stat"]]
-    b = G.settle(x, actual, cf)
-    # staking comparison only (the test itself is graded at 1u flat): quarter Kelly on a fixed 100u bankroll,
-    # sized from the bet-time blend probability, and from the closing fair probability (hindsight, not bettable)
-    for col, p in (("kelly_bet_u", b.p_model), ("kelly_close_u", b.p_close)):
-        b[col.replace("_u", "_stake")] = 25 * np.clip((p * b.best_dec - 1) / (b.best_dec - 1), 0, None)
-        b[col] = b[col.replace("_u", "_stake")] * b.pnl_best
-    who = base.drop_duplicates(["game_id", "pid"]).set_index(["game_id", "pid"])[["name", "team", "opp"]]
-    b = b.drop(columns=["team"]).join(who, on=["game_id", "pid"])   # team id -> abbreviations for the dashboard
     out = os.path.join(DATA, "paper"); os.makedirs(out, exist_ok=True)
-    b.to_csv(os.path.join(out, "paper_bets.csv"), index=False)
-    s = {"games_priced": int(o.game_id.nunique()), "last_game": str(pd.to_datetime(b.date).max().date()) if len(b) else None,
-         "bets": int(len(b)), "flat_units": float(b.pnl_best.sum()),
-         "kelly_bet_units": float(b.kelly_bet_u.sum()), "kelly_close_units": float(b.kelly_close_u.sum()), **info}
-    if len(b) >= 2:
-        per, pooled = G.summarize(b)
-        s.update({k: float(v) for k, v in pooled.items()})
-        s["logloss_market"] = float(pooled.logloss_market)
-    json.dump(s, open(os.path.join(out, "paper_summary.json"), "w"), indent=1, default=str)
-    print(json.dumps(s, default=str))
-    return s
-
+    who = base.drop_duplicates(["game_id", "pid"]).set_index(["game_id", "pid"])[["name", "team", "opp"]]
+    res = {}
+    for v, cfg in VARIANTS.items():
+        x = G.select(cfg["prob"](o), FROZEN["kind"], cfg["min_edge"], cfg["cap"], elig)
+        x = x[x.stat == FROZEN["stat"]]
+        b = G.settle(x, actual, cf)
+        # staking comparison only (the test itself is graded at 1u flat): quarter Kelly on a fixed 100u bankroll,
+        # sized from the bet-time probability, and from the closing fair probability (hindsight, not bettable)
+        for col, p in (("kelly_bet_u", b.p_model), ("kelly_close_u", b.p_close)):
+            b[col.replace("_u", "_stake")] = 25 * np.clip((p * b.best_dec - 1) / (b.best_dec - 1), 0, None)
+            b[col] = b[col.replace("_u", "_stake")] * b.pnl_best
+        b = b.drop(columns=["team"]).join(who, on=["game_id", "pid"])   # team id -> abbreviations for the dashboard
+        b.to_csv(os.path.join(out, cfg["bets"]), index=False)
+        s = {"variant": v, "label": cfg["label"], "games_priced": int(o.game_id.nunique()),
+             "last_game": str(pd.to_datetime(b.date).max().date()) if len(b) else None,
+             "bets": int(len(b)), "flat_units": float(b.pnl_best.sum()),
+             "kelly_bet_units": float(b.kelly_bet_u.sum()), "kelly_close_units": float(b.kelly_close_u.sum()), **info}
+        if len(b) >= 2:
+            per, pooled = G.summarize(b)
+            s.update({k: float(v) for k, v in pooled.items()})
+        json.dump(s, open(os.path.join(out, cfg["summary"]), "w"), indent=1, default=str)
+        print(json.dumps(s, default=str))
+        res[v] = s
+    return res
 
 if __name__ == "__main__":
     main()
