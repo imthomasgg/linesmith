@@ -18,6 +18,7 @@ def test_with_results():
     open(os.path.join(p, "paper_bets.csv"), "w").write("date,name,side,point,best_dec,win,pnl_best\n2026-12-11,A B,Under,2.5,1.9,1,0.9\n")
     v = paper_view.view()
     assert v["credits_used"] == 140 and v["rows"][0]["pnl_best"] == 0.9 and v["rows"][0]["name"] == "A B"
+    assert [x["key"] for x in v["variants"]] == ["blend25", "calib"] and v["variants"][1]["rows"] == []
 
 
 if __name__ == "__main__":

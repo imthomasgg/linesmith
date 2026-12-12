@@ -67,25 +67,40 @@ def _num(v):
         return None
 
 
+VARIANTS = (("blend25", "25% model blend", "paper_summary.json", "paper_bets.csv",
+             "25% model / 75% no-vig market, edge 6%+, within 12 pts of the market (row 9)"),
+            ("calib", "Calibration layer", "paper_summary_calib.json", "paper_bets_calib.csv",
+             "about 42% model / 51% market on the logit scale, fit on 2023-26, edge 8%+, within 12 pts (row 13)"))
+KEEP = ("date", "name", "team", "opp", "side", "point", "best_dec", "med_dec", "best_book", "p_model", "p_fair",
+        "y", "win", "pnl_best", "clv", "kelly_bet_stake", "kelly_bet_u")
+TEXT = ("date", "name", "team", "opp", "side", "best_book")
+
+
+def _rows(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = list(csv.DictReader(f))
+    except Exception:
+        return []
+    rows.sort(key=lambda r: r.get("date", ""), reverse=True)
+    return [{k: (r.get(k) if k in TEXT else _num(r.get(k))) for k in KEEP} for r in rows[:200]]
+
+
 def view():
-    out = {"running": _state["running"], "status": None, "summary": None, "rows": [], "credits_cap": 18000}
-    for k, f in (("status", "status.json"), ("summary", "paper_summary.json")):
-        try:
-            out[k] = json.load(open(os.path.join(PAPER, f)))
-        except Exception:
-            pass
+    out = {"running": _state["running"], "status": None, "summary": None, "rows": [], "credits_cap": 18000, "variants": []}
+    try:
+        out["status"] = json.load(open(os.path.join(PAPER, "status.json")))
+    except Exception:
+        pass
     try:
         out["credits_used"] = int(open(os.path.join(PAPER, "paper_spent.txt")).read())
     except Exception:
         out["credits_used"] = 0
-    try:
-        with open(os.path.join(PAPER, "paper_bets.csv"), encoding="utf-8") as f:
-            rows = list(csv.DictReader(f))
-        rows.sort(key=lambda r: r.get("date", ""), reverse=True)
-        keep = ("date", "name", "team", "opp", "side", "point", "best_dec", "med_dec", "best_book", "p_model", "p_fair",
-                "y", "win", "pnl_best", "clv", "kelly_bet_stake", "kelly_bet_u")
-        out["rows"] = [{k: (r.get(k) if k in ("date", "name", "team", "opp", "side", "best_book") else _num(r.get(k)))
-                        for k in keep} for r in rows[:200]]
-    except Exception:
-        pass
+    for key, label, sf, bf, rule in VARIANTS:
+        try:
+            summ = json.load(open(os.path.join(PAPER, sf)))
+        except Exception:
+            summ = None
+        out["variants"].append({"key": key, "label": label, "rule": rule, "summary": summ, "rows": _rows(os.path.join(PAPER, bf))})
+    out["summary"], out["rows"] = out["variants"][0]["summary"], out["variants"][0]["rows"]
     return out
