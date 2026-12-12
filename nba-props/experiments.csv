@@ -1,0 +1,13 @@
+row,play_type,test,graded_on,bets,roi_best,roi_median,avg_clv,beat_close,logloss_model,logloss_market,n,z,z_needed,result,commit
+0,all,odds pilot,Nov 2023,,,,,,,,0,,,done,
+1,3s main,v1 model thresholds from grid,2023-24..2025-26,4303,0.0570,0.0063,-0.0233,0.343,,,1,3.38,1.64,fail (CLV and log loss),ff6a4ed
+2,3s ladders,v1 model thresholds from grid,2023-24..2025-26,4098,0.0012,-0.1679,-0.0462,0.369,,,2,0.02,1.96,fail (lost 6.9% in 2025-26),ff6a4ed
+3,assists main,v1 model thresholds from grid,2023-24..2025-26,7032,0.0377,-0.0040,-0.0297,0.273,,,3,2.83,2.13,fail (median ROI CLV log loss),ff6a4ed
+4,assists ladders,v1 model thresholds from grid,2023-24..2025-26,11964,-0.0242,-0.1791,0.0953,0.609,,,4,-0.72,2.24,fail,ff6a4ed
+5,all,baseline every over / every under no model,2023-24..2025-26,,,,,,,,5,,2.33,reference: every variant loses (3s main unders -0.4% best price; all others -3% to -16%),ff6a4ed
+6,all,teammates-out redistribution off vs on,2023-24..2025-26,,,,,,,,6,,2.39,no variant passes; off is better for 3s main (+8.1% vs +5.7% but CLV -2.9%) and worse for assists main (+1.0% vs +3.8%),ff6a4ed
+7,3s main,model blended with no-vig market (w 0.25),2023-24..2025-26,1814,0.1528,0.0654,0.0372,0.769,0.6814,0.6857,7,5.89,2.45,pass,ff6a4ed
+7,3s ladders,model blended with no-vig market,2023-24..2025-26,1398,0.1648,-0.0817,0.0899,0.635,,,7,1.91,2.45,fail (lost 2.3% in 2025-26),ff6a4ed
+7,assists main,model blended with no-vig market,2023-24..2025-26,2830,0.0428,-0.0248,0.0060,0.502,,,7,2.03,2.45,fail (median ROI and z),ff6a4ed
+7,assists ladders,model blended with no-vig market,2023-24..2025-26,10956,-0.0291,-0.1893,0.1614,0.706,,,7,-0.82,2.45,fail,ff6a4ed
+8,3s main,sealed check of row 7 blend (edge 6% cap 12% w 0.25 picked on all three seasons),2026-27 to Dec 10,125,-0.0140,-0.0954,0.0211,0.760,0.7058,0.7021,8,-0.16,n/a,fail (ROI -1.4%; CLV +2.1% passes),1147b6d
