@@ -31,7 +31,7 @@ def availability(base, rep, seasons, bet_et=None):
     b["tip_et"] = pd.to_datetime(b.tip).dt.tz_convert("America/New_York").dt.tz_localize(None)
     bt = b.groupby(["game_id", "tid", "team_full"]).agg(game_date=("date", "first"), bet_et=("tip_et", "first")).reset_index()
     bt["bet_et"] -= pd.Timedelta(minutes=75)
-    if bet_et is not None:
+    if bet_et is not None and len(bet_et):     # an empty mapping makes pandas cast datetimes to float
         snap = bt.game_id.map(bet_et)
         bt["bet_et"] = snap.where(snap.notna(), bt.bet_et)
     st = status_at(rep, bt.rename(columns={"team_full": "team"})[["game_date", "team", "bet_et"]])
