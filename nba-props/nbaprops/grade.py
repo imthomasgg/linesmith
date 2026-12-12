@@ -73,7 +73,7 @@ def close_fair(df, nv, phi_mkt):
 def select(o, kind, min_edge, cap, elig):
     """Bets for one play type. elig: set of (game_id, pid) passing the player guardrails."""
     x = o[(o.kind == kind) & (o.n_books >= 2)].copy()
-    x = x[[(g, p) in elig for g, p in zip(x.game_id, x.pid)]]
+    x = x[np.array([(g, p) in elig for g, p in zip(x.game_id, x.pid)], dtype=bool)]
     x = x[x.p_fair.notna()]
     if cap is not None:
         x = x[(x.p_model - x.p_fair).abs() <= cap]
