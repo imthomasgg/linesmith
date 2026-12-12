@@ -6,9 +6,9 @@ R="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 PY="${2:-/srv/linesmith/.venv/bin/python}"
 cd "$R"
 echo "compile"
-"$PY" -m compileall -q nfl-props-tracker Model/tennis-longshots deploy >/dev/null
+"$PY" -m compileall -q nfl-props-tracker Model/tennis-longshots nba-props deploy >/dev/null
 test -s nfl-props-tracker/mobile.html
-for t in Model/tennis-longshots/tests/test_*.py; do
+for t in Model/tennis-longshots/tests/test_*.py nba-props/tests/test_*.py; do
   echo "test $t"
   timeout 300 "$PY" "$t" >/dev/null
 done
