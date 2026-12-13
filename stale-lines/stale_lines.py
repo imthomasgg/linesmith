@@ -11,6 +11,9 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   (bigger gaps are almost always a bad quote or a suspended market). Pre-game only.
 - Every poll the fair price of each logged flag is refreshed until the start, so the last one is the sharp close.
   CLV = close fair % x the decimal price first flagged - 1. That is the honest test of whether flags are real.
+- Results: each flag is graded 1 unit at the price first flagged. Game lines from the Odds API scores feed (matched by
+  event id, 2 credits a sport a call); NBA props from ESPN's box score (a player who didn't play = void, stake back).
+  Checked every GRADE_EVERY seconds while a flag's game started more than 2.5 hours ago and isn't graded yet.
 
 Runs as one thread inside the dashboard (start()): game lines every 5 minutes all day, props every 5 minutes for
 events that start within PROPS_HOURS. Costs (bookmakers= list of 11-13 books bills as 2 regions):
@@ -38,6 +41,10 @@ MAX_EV = 0.25
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
 SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
 EVERY, PROPS_HOURS = 300, 3.0
+GRADE_EVERY, GRADE_AFTER, GIVE_UP = 1800, 2.5 * 3600, 4 * 86400  # grade checks; wait after start; stop trying after
+ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
+ESPN_PATH = "/apis/site/v2/sports/basketball/nba"
+STAT = {"player_threes": "3PT", "player_assists": "AST", "player_points": "PTS", "player_rebounds": "REB"}
 NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "fanduel": "FanDuel",
          "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
          "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
@@ -46,7 +53,7 @@ MKT = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_three
        "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
 COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
-        "close_fair", "close_at", "clv"]
+        "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at"]
 STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
 
 
@@ -242,6 +249,127 @@ def record(rows, ev, sport, kind, flags, q, now):
     return board
 
 
+# ---------------------------------------------------------------- grading
+def espn(path):
+    for h in list(ESPN_HOSTS):
+        try:
+            req = urllib.request.Request(h + ESPN_PATH + path, headers={"User-Agent": "Mozilla/5.0 (linesmith)"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                d = json.load(r)
+            if h != ESPN_HOSTS[0]:
+                ESPN_HOSTS.remove(h); ESPN_HOSTS.insert(0, h)
+            return d
+        except Exception as e:
+            log(f"ESPN {type(e).__name__}: {e} {path.split('?')[0]}")
+    return None
+
+
+def norm(name):
+    import unicodedata
+    n = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+    n = "".join(c for c in n if c.isalnum() or c == " ")
+    return " ".join(w for w in n.split() if w not in ("jr", "sr", "ii", "iii", "iv"))
+
+
+def nick(team):
+    return team.split()[-1].lower()
+
+
+def box(away, home, commence):
+    """{normalized player: {stat label: value}} from ESPN once the game is final; None if not final or not found.
+    A player listed as not playing gets {} (void)."""
+    day = datetime.fromtimestamp(ts(commence) - 8 * 3600, timezone.utc).strftime("%Y%m%d")  # US date of the game
+    sb = espn(f"/scoreboard?dates={day}")
+    for e in (sb or {}).get("events", []):
+        t = {c["homeAway"]: nick(c["team"]["displayName"]) for c in e["competitions"][0]["competitors"]}
+        if t.get("home") != nick(home) or t.get("away") != nick(away):
+            continue
+        if not e["status"]["type"].get("completed"):
+            return None
+        s = espn(f"/summary?event={e['id']}")
+        if not s:
+            return None
+        out = {}
+        for team in s.get("boxscore", {}).get("players", []):
+            for st in team.get("statistics", []):
+                lab = [str(x).upper() for x in (st.get("labels") or st.get("names") or [])]
+                for a in st.get("athletes", []):
+                    v = a.get("stats") or []
+                    nm = norm(a["athlete"]["displayName"])
+                    if a.get("didNotPlay") or not v:
+                        out.setdefault(nm, {}); continue
+                    d = out.setdefault(nm, {})
+                    for k, x in zip(lab, v):
+                        try:
+                            d[k] = float(str(x).split("-")[0])  # 3PT is "made-attempted"
+                        except ValueError:
+                            pass
+        return out
+    return None
+
+
+def settle(r, actual):
+    """win/loss/push for one flag given the number that decides it (margin for spreads/moneyline, total, stat)."""
+    pt = 0.0 if r["point"] in ("", None) else float(r["point"])
+    if r["market"] == "h2h":
+        x = actual
+    elif r["market"] == "spreads":
+        x = actual + pt
+    else:
+        x = (actual - pt) * (1 if r["pick"] == "Over" else -1)
+    return "win" if x > 0 else "loss" if x < 0 else "push"
+
+
+def grade(rows, now=None, sport_scores=None):
+    """Grade flags whose game should be over. Returns how many were graded."""
+    now = now or time.time()
+    todo = [r for r in rows.values() if not r.get("result") and now - ts(r["commence"]) > GRADE_AFTER]
+    if not todo:
+        return 0
+    scores, boxes, n = {}, {}, 0
+    inv = {v: k for k, v in SPORTS.items()}
+    for r in todo:
+        res = actual = None
+        if r["kind"] == "game":
+            sk = inv[r["sport"]]
+            if sk not in scores:
+                d = get(f"{sk}/scores", daysFrom=3)
+                scores[sk] = {e["id"]: e for e in (d or []) if e.get("completed") and e.get("scores")}
+            e = scores[sk].get(r["event_id"])
+            if e:
+                sc = {x["name"]: float(x["score"]) for x in e["scores"]}
+                if r["market"] == "totals":
+                    actual = sum(sc.values())
+                elif r["pick"] in sc and len(sc) == 2:
+                    actual = sc[r["pick"]] - sum(v for k, v in sc.items() if k != r["pick"])
+                if actual is not None:
+                    res = settle(r, actual)
+        else:
+            home, away = r["game"].split(" @ ")[1], r["game"].split(" @ ")[0]
+            if r["event_id"] not in boxes:
+                boxes[r["event_id"]] = box(away, home, r["commence"])
+            b = boxes[r["event_id"]]
+            if b is not None:
+                p = b.get(norm(r["player"]))
+                if not p or STAT[r["market"]] not in p:
+                    res = "void"
+                else:
+                    actual = p[STAT[r["market"]]]
+                    res = settle(r, actual)
+        if res is None:
+            if now - ts(r["commence"]) > GIVE_UP:
+                res = "no result"
+            else:
+                continue
+        r["result"], r["graded_at"] = res, iso(now)
+        r["actual"] = "" if actual is None else actual
+        r["profit"] = round(dec(float(r["price"])) - 1, 4) if res == "win" else -1.0 if res == "loss" else 0.0
+        if res == "no result":
+            r["profit"] = ""
+        n += 1
+    return n
+
+
 # ---------------------------------------------------------------- polling
 def poll(rows=None, now=None):
     now = now or time.time()
@@ -284,7 +412,7 @@ def poll(rows=None, now=None):
 
 
 def loop():
-    rows = load_log()
+    rows, last_grade = load_log(), 0
     while True:
         t0 = time.time()
         try:
@@ -292,6 +420,14 @@ def loop():
         except Exception as e:
             STATUS["error"] = f"{type(e).__name__}: {e}"
             log("poll crashed: " + traceback.format_exc().replace("\n", " | "))
+        if time.time() - last_grade > GRADE_EVERY:
+            last_grade = time.time()
+            try:
+                g = grade(rows)
+                if g:
+                    save_log(rows); log(f"graded {g}")
+            except Exception:
+                log("grade crashed: " + traceback.format_exc().replace("\n", " | "))
         time.sleep(max(30, EVERY - (time.time() - t0)))
 
 
@@ -322,7 +458,11 @@ def summarise(rs):
     clv = [c for c in clv if c is not None]
     life = [(ts(r["last_seen"]) - ts(r["first_seen"])) / 60 + EVERY / 60 for r in rs if r.get("last_seen")]
     life.sort()
-    return {"n": len(rs), "avg_ev": round(sum(_f(r["ev"]) for r in rs) / len(rs), 2) if rs else None,
+    g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
+    w, l, p = (sum(r["result"] == k for r in g) for k in ("win", "loss", "push"))
+    units = sum(_f(r["profit"]) or 0 for r in g)
+    return {"graded": len(g), "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(units, 2),
+            "roi": round(100 * units / len(g), 1) if g else None, "n": len(rs), "avg_ev": round(sum(_f(r["ev"]) for r in rs) / len(rs), 2) if rs else None,
             "with_close": len(clv), "avg_clv": round(sum(clv) / len(clv), 2) if clv else None,
             "beat_close": round(100 * sum(c > 0 for c in clv) / len(clv), 1) if clv else None,
             "median_life": round(life[len(life) // 2]) if life else None}

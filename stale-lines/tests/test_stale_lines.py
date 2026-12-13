@@ -95,4 +95,45 @@ assert v["running"] and v["open"] == 3 and len(v["board"]) == 2, v["board"]
 v = S.view(now=S.ts("2026-12-13T22:00:00Z"))  # after both starts: all three graded on CLV
 assert not v["running"] and v["summary"]["n"] == 3 and v["summary"]["with_close"] == 3, v["summary"]
 assert {x["group"] for x in v["by_agree"]} == {"A second sharp source agrees", "No second source"}, v["by_agree"]
+
+# grading: game lines from the Odds API scores feed, props from the ESPN box score
+assert S.settle({"market": "spreads", "point": "-3.5", "pick": "Home"}, 4) == "win"
+assert S.settle({"market": "spreads", "point": "3", "pick": "Away"}, -3) == "push"
+assert S.settle({"market": "totals", "point": "220.5", "pick": "Under"}, 221) == "loss"
+assert S.norm("Nikola Jokić Jr.") == "nikola jokic"
+
+
+def fake_get2(path, **p):
+    assert path == "basketball_nba/scores", path
+    return [{"id": "g1", "completed": True, "scores": [{"name": "Home", "score": "110"}, {"name": "Away", "score": "112"}]},
+            {"id": "zz", "completed": False, "scores": None}]
+
+
+SB = {"events": [{"id": "401", "status": {"type": {"completed": True}},
+                  "competitions": [{"competitors": [{"homeAway": "home", "team": {"displayName": "Home"}},
+                                                    {"homeAway": "away", "team": {"displayName": "Away"}}]}]}]}
+SUM = {"boxscore": {"players": [{"statistics": [{"labels": ["MIN", "PTS", "REB", "AST", "3PT"], "athletes": [
+    {"athlete": {"displayName": "A Player"}, "stats": ["33", "21", "4", "6", "3-8"]},
+    {"athlete": {"displayName": "B Bench"}, "stats": [], "didNotPlay": True}]}]}]}}
+espn_calls = []
+
+
+def fake_espn(path):
+    espn_calls.append(path)
+    return SB if path.startswith("/scoreboard?dates=20261213") else SUM if path == "/summary?event=401" else None
+
+
+S.get, S.espn = fake_get2, fake_espn
+rows = S.load_log()
+assert S.grade(rows, now=S.ts("2026-12-13T20:00:00Z")) == 0  # nothing 2.5 h past its start yet
+assert S.grade(rows, now=S.ts("2026-12-14T02:00:00Z")) == 3
+S.save_log(rows)
+rows = S.load_log()
+g = {r["market"]: r for r in rows.values()}
+assert g["h2h"]["result"] == "win" and abs(float(g["h2h"]["profit"]) - 1.5) < 1e-9, g["h2h"]  # Away +150 won by 2
+assert g["spreads"]["result"] == "loss" and float(g["spreads"]["profit"]) == -1, g["spreads"]  # Home -3.5 lost
+assert g["player_threes"]["result"] == "win" and g["player_threes"]["actual"] == "3.0", g["player_threes"]  # 3 > 2.5
+assert S.grade(rows, now=S.ts("2026-12-14T03:00:00Z")) == 0  # graded once only
+v = S.view(now=S.ts("2026-12-14T03:00:00Z"))
+assert v["summary"]["graded"] == 3 and v["summary"]["record"] == "2-1" and v["summary"]["units"] == 1.6, v["summary"]
 print("ok")

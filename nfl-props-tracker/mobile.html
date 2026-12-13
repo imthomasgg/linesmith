@@ -278,11 +278,11 @@ async function loadStale(){
   <div class="row" style="margin-top:6px"><div class="who">${slPick(r)}</div><div class="big">${odds(r.price)}</div></div>
   <div class="sub">${N[r.book]||r.book} · fair ${odds(r.fair_odds)} (${r.fair}%) · ${slAg(r.confirm,N)}</div>
   <div class="sub">${r.game} · book updated ${r.book_age} min ago · flagged ${slT(r.first_seen)}</div></div>`;
- const li=(l,r)=>`<div class="li"><div>${l}<div class="sub">${r.n} flags · EV ${r.avg_ev!=null?sg(r.avg_ev,1,'%'):'–'} · lasted ${r.median_life??'–'} min</div></div><div class="r"><b>${r.avg_clv!=null?sg(r.avg_clv,2,'%'):'–'}</b><div class="sub">${r.beat_close!=null?r.beat_close+'% beat close':''}</div></div></div>`;
+ const li=(l,r)=>`<div class="li"><div>${l}<div class="sub">${r.n} flags · EV ${r.avg_ev!=null?sg(r.avg_ev,1,'%'):'–'} · lasted ${r.median_life??'–'} min</div></div><div class="sub">${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${r.avg_clv!=null?sg(r.avg_clv,2,'%'):'–'}</b><div class="sub">${r.beat_close!=null?r.beat_close+'% beat close':''}</div></div></div>`;
  el.innerHTML=`<div class="note">Pinnacle (game lines) and FanDuel (NBA props), vig removed, vs 10 US books at the same line. Paper only. ${v.running?'Running':'<span class="err">Not running</span>'} · last poll ${slT(st.last_poll)}${st.credits_left!=null?' · '+st.credits_left.toLocaleString()+' credits left':''}${st.error?` · <span class="err">failed: ${st.error}</span>`:''}</div>
  <h2>Live now (${b.length})</h2>${b.length?b.map(card).join(''):'<div class="empty">No stale lines right now.</div>'}
- <h2>Do the flags beat the close?</h2><div class="list">${li('All flags on started games',s)}${(v.by_agree||[]).map(r=>li(r.group,r)).join('')}${(v.by_market||[]).map(r=>li(r.sport+' '+r.market,r)).join('')}</div>
- <div class="note">Right side: average CLV against the sharp close. Badge green = a second sharp source agrees, red = it disagrees.</div>`;
+ <h2>CLV and P/L</h2><div class="list">${li('All flags on started games',s)}${(v.by_agree||[]).map(r=>li(r.group,r)).join('')}${(v.by_market||[]).map(r=>li(r.sport+' '+r.market,r)).join('')}</div>
+ <div class="note">Right side: average CLV against the sharp close. P/L = 1 unit a flag at the price first flagged. Badge green = a second sharp source agrees, red = it disagrees.</div>`;
 }
 go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()},60000);
 </script></body></html>
