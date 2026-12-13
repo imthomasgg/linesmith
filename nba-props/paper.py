@@ -103,6 +103,8 @@ def main(refresh=None):
         if len(b) >= 2:
             per, pooled = G.summarize(b)
             s.update({k: float(v) for k, v in pooled.items()})
+            if b.date.nunique() < 10:     # z bootstraps whole game dates: meaningless with only a few dates
+                s["se"] = s["z"] = None
         json.dump(s, open(os.path.join(out, cfg["summary"]), "w"), indent=1, default=str)
         print(json.dumps(s, default=str))
         res[v] = s
