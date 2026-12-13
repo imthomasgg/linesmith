@@ -1,0 +1,378 @@
+"""Stale-line scanner (Thomas, 2026-12-13). Paper only: it flags prices, it never bets.
+
+Idea: a sharp book's price, with the vig taken out, is the fair price. A US book still offering a better price than
+that fair price has a stale line. Same line only (a spread or total at the same number, a prop at the same number).
+- Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
+  Confirmation: Betfair Exchange and Novig, devigged the same way, where they quote the same line.
+- NBA props (3s, assists, points, rebounds; main lines): fair = FanDuel, devigged. Confirmation: Pinnacle and Novig.
+- Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
+  vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
+- Flag when EV = fair % x decimal price - 1 is at least MIN_EV (2% game lines, 3% props) and at most MAX_EV
+  (bigger gaps are almost always a bad quote or a suspended market). Pre-game only.
+- Every poll the fair price of each logged flag is refreshed until the start, so the last one is the sharp close.
+  CLV = close fair % x the decimal price first flagged - 1. That is the honest test of whether flags are real.
+
+Runs as one thread inside the dashboard (start()): game lines every 5 minutes all day, props every 5 minutes for
+events that start within PROPS_HOURS. Costs (bookmakers= list of 11-13 books bills as 2 regions):
+6 credits a sport a poll for game lines, 8 credits an event a poll for props. About 200K credits a month at most.
+view() feeds /api/stale."""
+import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TRACK = os.path.join(HERE, "tracking")
+LOG_CSV = os.path.join(TRACK, "stale_flags.csv")
+BOARD = os.path.join(TRACK, "stale_board.json")
+LOG = os.path.join(TRACK, "stale_lines.log")
+API = "https://api.the-odds-api.com/v4/sports"
+
+SPORTS = {"basketball_nba": "NBA", "americanfootball_nfl": "NFL", "icehockey_nhl": "NHL", "basketball_ncaab": "NCAAB"}
+GAME_MARKETS = ["h2h", "spreads", "totals"]
+PROP_MARKETS = ["player_threes", "player_assists", "player_points", "player_rebounds"]
+TARGETS = ["fanduel", "draftkings", "betmgm", "williamhill_us", "espnbet", "fanatics", "hardrockbet", "betrivers",
+           "ballybet", "betparx"]
+GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig"]
+PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
+MIN_EV = {"game": 0.02, "prop": 0.03}
+MAX_EV = 0.25
+MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
+SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
+EVERY, PROPS_HOURS = 300, 3.0
+NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "fanduel": "FanDuel",
+         "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
+         "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
+         "betparx": "betPARX"}
+MKT = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_threes": "3s made",
+       "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
+COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
+        "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
+        "close_fair", "close_at", "clv"]
+STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
+
+
+def log(s):
+    os.makedirs(TRACK, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def ts(s):
+    return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
+
+
+def get(path, **params):
+    """GET from the Odds API; returns parsed JSON or None. Records credits left from the response headers."""
+    params["apiKey"] = os.environ.get("ODDS_API_KEY", "")
+    url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
+    for i in range(3):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "linesmith"}), timeout=30) as r:
+                left, last = r.headers.get("x-requests-remaining"), r.headers.get("x-requests-last")
+                if left is not None:
+                    STATUS["credits_left"] = int(float(left))
+                if last is not None:
+                    STATUS["credits_used_poll"] += int(float(last))
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                time.sleep(3 * (i + 1)); continue
+            log(f"HTTP {e.code} {path}"); return None
+        except Exception as e:
+            log(f"{type(e).__name__}: {e} {path}"); time.sleep(3)
+    return None
+
+
+# ---------------------------------------------------------------- pricing
+def dec(a):
+    return 1 + (a / 100 if a > 0 else 100 / -a)
+
+
+def imp(a):
+    return 1 / dec(a)
+
+
+def amer(p):
+    """Fair probability -> American odds."""
+    return round(-100 * p / (1 - p)) if p > 0.5 else round(100 * (1 - p) / p)
+
+
+def quotes(ev, kind):
+    """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point)."""
+    out = {}
+    for b in ev.get("bookmakers", []):
+        q = out.setdefault(b["key"], {})
+        for m in b.get("markets", []):
+            up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
+            for o in m.get("outcomes", []):
+                pt = o.get("point")
+                pt = None if pt is None or m["key"] == "h2h" else round(float(pt), 1)
+                player = o.get("description", "") if kind == "prop" else ""
+                if o.get("price") is not None:
+                    q[(m["key"], player, o["name"], pt)] = (float(o["price"]), up)
+    return out
+
+
+def opposite(q, key):
+    mkt, player, name, pt = key
+    if mkt == "h2h":
+        others = [k for k in q if k[0] == "h2h" and k[2] != name]
+        return others[0] if len(others) == 1 else None
+    if mkt == "spreads":
+        others = [k for k in q if k[0] == "spreads" and k[2] != name and k[3] == (None if pt is None else round(-pt, 1))]
+        return others[0] if len(others) == 1 else None
+    flip = {"Over": "Under", "Under": "Over"}.get(name)
+    return (mkt, player, flip, pt) if flip else None
+
+
+def fair(q, key, now=None):
+    """Devigged probability of `key` from one book's quotes, or None."""
+    if not q or key not in q:
+        return None
+    o = opposite(q, key)
+    if o is None or o not in q:
+        return None
+    a, b = imp(q[key][0]), imp(q[o][0])
+    if a + b > MAX_OVERROUND or a + b < 0.98:
+        return None
+    if now is not None and now - min(q[key][1], q[o][1]) > SHARP_MAX_AGE:
+        return None
+    return devig(a, b)
+
+
+def devig(a, b):
+    """Power devig of a two-way market: returns fair % of side a. a, b = implied % of each side."""
+    if a + b <= 1:
+        return a / (a + b)
+    lo, hi = 1.0, 3.0
+    for _ in range(60):
+        k = (lo + hi) / 2
+        lo, hi = (k, hi) if a ** k + b ** k > 1 else (lo, k)
+    return a ** ((lo + hi) / 2)
+
+
+def scan_event(ev, kind, now):
+    """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more."""
+    q = quotes(ev, kind)
+    sharp = PROP_SHARP if kind == "prop" else GAME_SHARP
+    conf = PROP_CONFIRM if kind == "prop" else GAME_CONFIRM
+    if sharp not in q:
+        return [], q
+    flags = []
+    for book in TARGETS:
+        if book == sharp or book not in q:
+            continue
+        for key, (price, up) in q[book].items():
+            f = fair(q[sharp], key, now)
+            if f is None:
+                continue
+            e = f * dec(price) - 1
+            if not (MIN_EV[kind] <= e <= MAX_EV):
+                continue
+            c = {}
+            for cb in conf:
+                cf = fair(q.get(cb), key)
+                if cf is not None:
+                    c[cb] = round(100 * (cf * dec(price) - 1), 1)
+            mkt, player, name, pt = key
+            flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
+                          "book_age": now - up, "sharp_age": now - q[sharp][key][1],
+                          "market": mkt, "player": player, "pick": name, "point": pt})
+    return flags, q
+
+
+# ---------------------------------------------------------------- log
+def load_log():
+    if not os.path.exists(LOG_CSV):
+        return {}
+    with open(LOG_CSV, newline="", encoding="utf-8") as f:
+        return {r["id"]: r for r in csv.DictReader(f)}
+
+
+def save_log(rows):
+    os.makedirs(TRACK, exist_ok=True)
+    tmp = LOG_CSV + ".tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=COLS)
+        w.writeheader()
+        for r in sorted(rows.values(), key=lambda r: r["first_seen"]):
+            w.writerow({c: r.get(c, "") for c in COLS})
+    os.replace(tmp, LOG_CSV)
+
+
+def fid(ev_id, book, key):
+    mkt, player, name, pt = key
+    return f"{ev_id}|{book}|{mkt}|{player}|{name}|{'' if pt is None else pt}"
+
+
+def record(rows, ev, sport, kind, flags, q, now):
+    """Add or update this event's flags in the log; refresh the sharp fair (the close, once the game starts)."""
+    sharp = q.get(PROP_SHARP if kind == "prop" else GAME_SHARP, {})
+    game = f"{ev['away_team']} @ {ev['home_team']}"
+    board = []
+    for fl in flags:
+        i = fid(ev["id"], fl["book"], fl["key"])
+        r = rows.get(i)
+        if r is None:
+            r = rows[i] = {"id": i, "sport": sport, "kind": kind, "event_id": ev["id"], "game": game,
+                           "commence": ev["commence_time"], "market": fl["market"], "player": fl["player"],
+                           "pick": fl["pick"], "point": "" if fl["point"] is None else fl["point"], "book": fl["book"],
+                           "price": int(fl["price"]), "fair": round(fl["fair"], 4), "ev": round(100 * fl["ev"], 2),
+                           "confirm": json.dumps(fl["confirm"]), "first_seen": iso(now), "polls": 0,
+                           "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2)}
+        r["last_seen"], r["polls"] = iso(now), int(r.get("polls") or 0) + 1
+        if 100 * fl["ev"] > float(r["best_ev"]):
+            r["best_price"], r["best_ev"] = int(fl["price"]), round(100 * fl["ev"], 2)
+        board.append({**{k: v for k, v in fl.items() if k != "key"}, "sport": sport, "kind": kind, "game": game,
+                      "commence": ev["commence_time"], "first_seen": r["first_seen"], "polls": r["polls"],
+                      "fair_odds": amer(fl["fair"]), "ev": round(100 * fl["ev"], 2), "fair": round(100 * fl["fair"], 1),
+                      "book_age": round(fl["book_age"] / 60), "sharp_age": round(fl["sharp_age"] / 60)})
+    if ts(ev["commence_time"]) > now:  # pre-game: the latest sharp fair stands as the close until the start
+        for r in rows.values():
+            if r["event_id"] != ev["id"]:
+                continue
+            pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
+            f = fair(sharp, (r["market"], r["player"], r["pick"], pt))
+            if f is not None:
+                r["close_fair"], r["close_at"] = round(f, 4), iso(now)
+                r["clv"] = round(100 * (f * dec(float(r["price"])) - 1), 2)
+    return board
+
+
+# ---------------------------------------------------------------- polling
+def poll(rows=None, now=None):
+    now = now or time.time()
+    rows = load_log() if rows is None else rows
+    STATUS["credits_used_poll"], board, errors = 0, [], []
+    books = ",".join(TARGETS + [GAME_SHARP] + GAME_CONFIRM)
+    for sk, sport in SPORTS.items():
+        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american")
+        if evs is None:
+            errors.append(f"{sport} game lines"); continue
+        for ev in evs:
+            if ts(ev["commence_time"]) <= now:
+                continue  # in-play: not this scanner's job
+            flags, q = scan_event(ev, "game", now)
+            board += record(rows, ev, sport, "game", flags, q, now)
+    events = get("basketball_nba/events")
+    if events is None:
+        errors.append("NBA events")
+    pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
+    for e in events or []:
+        start = ts(e["commence_time"])
+        if not (now < start <= now + PROPS_HOURS * 3600):
+            continue
+        ev = get(f"basketball_nba/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(PROP_MARKETS),
+                 oddsFormat="american")
+        if ev is None:
+            errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
+        flags, q = scan_event(ev, "prop", now)
+        board += record(rows, ev, "NBA", "prop", flags, q, now)
+    save_log(rows)
+    board.sort(key=lambda b: -b["ev"])
+    STATUS.update(last_poll=iso(now), error="; ".join(errors) or None)
+    os.makedirs(TRACK, exist_ok=True)
+    with open(BOARD + ".tmp", "w", encoding="utf-8") as f:
+        json.dump({"status": STATUS, "board": board}, f)
+    os.replace(BOARD + ".tmp", BOARD)
+    log(f"poll: {len(board)} flags, {STATUS['credits_used_poll']} credits, {STATUS['credits_left']} left"
+        + (f", failed: {STATUS['error']}" if errors else ""))
+    return board
+
+
+def loop():
+    rows = load_log()
+    while True:
+        t0 = time.time()
+        try:
+            poll(rows)
+        except Exception as e:
+            STATUS["error"] = f"{type(e).__name__}: {e}"
+            log("poll crashed: " + traceback.format_exc().replace("\n", " | "))
+        time.sleep(max(30, EVERY - (time.time() - t0)))
+
+
+def start():
+    if not os.environ.get("ODDS_API_KEY"):
+        print("stale_lines: no ODDS_API_KEY, not started"); return
+    log("start")
+    threading.Thread(target=loop, daemon=True, name="stale_lines").start()
+
+
+# ---------------------------------------------------------------- dashboard
+def _f(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def agree(c):
+    """'yes' if any confirmation source also shows +EV at this price, 'no' if they all show -EV, '' if none quote it."""
+    if not c:
+        return ""
+    return "yes" if any(v > 0 for v in c.values()) else "no"
+
+
+def summarise(rs):
+    clv = [_f(r.get("clv")) for r in rs]
+    clv = [c for c in clv if c is not None]
+    life = [(ts(r["last_seen"]) - ts(r["first_seen"])) / 60 + EVERY / 60 for r in rs if r.get("last_seen")]
+    life.sort()
+    return {"n": len(rs), "avg_ev": round(sum(_f(r["ev"]) for r in rs) / len(rs), 2) if rs else None,
+            "with_close": len(clv), "avg_clv": round(sum(clv) / len(clv), 2) if clv else None,
+            "beat_close": round(100 * sum(c > 0 for c in clv) / len(clv), 1) if clv else None,
+            "median_life": round(life[len(life) // 2]) if life else None}
+
+
+def view(now=None):
+    now = now or time.time()
+    b = {}
+    if os.path.exists(BOARD):
+        try:
+            with open(BOARD, encoding="utf-8") as f:
+                b = json.load(f)
+        except Exception:
+            b = {}
+    st = b.get("status", {})
+    fresh = bool(st.get("last_poll")) and now - ts(st["last_poll"]) < 2 * EVERY + 120
+    board = [x for x in b.get("board", []) if ts(x["commence"]) > now] if fresh else []
+    rows = list(load_log().values())
+    for r in rows:
+        r["confirm"] = json.loads(r["confirm"] or "{}") if isinstance(r.get("confirm"), str) else r.get("confirm")
+        r["agree"] = agree(r["confirm"])
+    for x in board:
+        x["agree"] = agree(x["confirm"])
+    done = [r for r in rows if ts(r["commence"]) <= now]  # started: close is final
+    groups = {}
+    for r in done:
+        groups.setdefault((r["sport"], MKT.get(r["market"], r["market"])), []).append(r)
+    by_book = {}
+    for r in done:
+        by_book.setdefault(NAMES.get(r["book"], r["book"]), []).append(r)
+    lab = {"yes": "A second sharp source agrees", "no": "Second sharp sources disagree", "": "No second source"}
+    by_agree = [dict(group=lab[k], **summarise([r for r in done if r["agree"] == k])) for k in ("yes", "no", "")]
+    return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
+            "min_ev": {k: 100 * v for k, v in MIN_EV.items()},
+            "summary": summarise(done), "open": len(rows) - len(done),
+            "by_market": sorted([dict(sport=s, market=m, **summarise(g)) for (s, m), g in groups.items()],
+                                key=lambda x: -x["n"]),
+            "by_agree": [x for x in by_agree if x["n"]],
+            "by_book": sorted([dict(book=k, **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
+            "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:150]}
+
+
+if __name__ == "__main__":
+    if "--once" in sys.argv:  # one poll, print the board
+        for x in poll():
+            print(f"{x['sport']:5} {x['game'][:40]:40} {MKT[x['market']]:9} {x['player'][:18]:18} {x['pick']} "
+                  f"{x['point'] if x['point'] is not None else ''} {NAMES.get(x['book'], x['book']):10} "
+                  f"{x['price']:+.0f} fair {x['fair_odds']:+d} EV {x['ev']:.1f}% {x['confirm']}")
+        print(STATUS)
+    else:
+        start()
+        while True:
+            time.sleep(3600)

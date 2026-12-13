@@ -7,6 +7,7 @@ GitHub `main` is the source of truth. The server runs whatever is on `main`, onc
 - `nfl-props-tracker/`: `dashboard.py` (web page on 127.0.0.1:8050, NFL scan every 15 min, grader every 5 min, tennis jobs via `tennis.py`), models, backtests.
 - `Model/tennis-longshots/`: `lowtier.py`, `longshots.py`, `kalshi_tracker.py`, `fd_kalshi_paper.py`, research in `analysis/`, tests in `tests/`.
   `tennis.py` finds it at `../Model/tennis-longshots`, so keep the two folders side by side.
+- `stale-lines/`: `stale_lines.py`, the stale-line scanner (Pinnacle devigged for NBA/NFL/NHL/NCAAB game lines, FanDuel devigged for NBA props, vs 10 US books, every 5 min). Runs inside the dashboard; "Stale lines" tab.
 - `deploy/`: server setup and automation.
 
 Data (`tracking/`, `data/`, `analysis/out`, `analysis/data`, `analysis/ext`, `props_v2_bets.csv`) stays on the server and is never committed.
