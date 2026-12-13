@@ -502,7 +502,7 @@ def view(now=None):
                                 key=lambda x: -x["n"]),
             "by_agree": [x for x in by_agree if x["n"]],
             "by_book": sorted([dict(book=k, **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
-            "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:150]}
+            "logged": len(rows), "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
 
 
 if __name__ == "__main__":
