@@ -192,11 +192,25 @@ def scan_event(ev, kind, now):
 
 
 # ---------------------------------------------------------------- log
+def play(r):
+    """One play = one side of one market in one game (and one player for props), whatever the book or the number.
+    Only the first time a play hits is logged (Thomas, 2026-12-13)."""
+    return (r["event_id"], r["market"], r.get("player", ""), r["pick"])
+
+
+def dedupe(rows):
+    """Keep the first flag of each play (earliest first_seen), drop repeats at other books or other numbers."""
+    keep = {}
+    for r in sorted(rows.values(), key=lambda r: r["first_seen"]):
+        keep.setdefault(play(r), r)
+    return {r["id"]: r for r in keep.values()}
+
+
 def load_log():
     if not os.path.exists(LOG_CSV):
         return {}
     with open(LOG_CSV, newline="", encoding="utf-8") as f:
-        return {r["id"]: r for r in csv.DictReader(f)}
+        return dedupe({r["id"]: r for r in csv.DictReader(f)})
 
 
 def save_log(rows):
@@ -220,9 +234,18 @@ def record(rows, ev, sport, kind, flags, q, now):
     sharp = q.get(PROP_SHARP if kind == "prop" else GAME_SHARP, {})
     game = f"{ev['away_team']} @ {ev['home_team']}"
     board = []
-    for fl in flags:
+    logged = {play(r): r for r in rows.values() if r["event_id"] == ev["id"]}
+    for fl in sorted(flags, key=lambda f: -f["ev"]):  # same play at several books in one poll: log the best price
         i = fid(ev["id"], fl["book"], fl["key"])
         r = rows.get(i)
+        first = logged.get((ev["id"], fl["market"], fl["player"], fl["pick"]))
+        if r is None and first is not None:  # play already logged (other book or number): show it live, don't log it
+            board.append({**{k: v for k, v in fl.items() if k != "key"}, "sport": sport, "kind": kind, "game": game,
+                          "commence": ev["commence_time"], "first_seen": first["first_seen"], "polls": 0,
+                          "repeat": True, "fair_odds": amer(fl["fair"]), "ev": round(100 * fl["ev"], 2),
+                          "fair": round(100 * fl["fair"], 1), "book_age": round(fl["book_age"] / 60),
+                          "sharp_age": round(fl["sharp_age"] / 60)})
+            continue
         if r is None:
             r = rows[i] = {"id": i, "sport": sport, "kind": kind, "event_id": ev["id"], "game": game,
                            "commence": ev["commence_time"], "market": fl["market"], "player": fl["player"],
@@ -230,6 +253,7 @@ def record(rows, ev, sport, kind, flags, q, now):
                            "price": int(fl["price"]), "fair": round(fl["fair"], 4), "ev": round(100 * fl["ev"], 2),
                            "confirm": json.dumps(fl["confirm"]), "first_seen": iso(now), "polls": 0,
                            "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2)}
+            logged[play(r)] = r
         r["last_seen"], r["polls"] = iso(now), int(r.get("polls") or 0) + 1
         if 100 * fl["ev"] > float(r["best_ev"]):
             r["best_price"], r["best_ev"] = int(fl["price"]), round(100 * fl["ev"], 2)
