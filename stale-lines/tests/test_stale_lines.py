@@ -82,8 +82,11 @@ assert pr["player"] == "A Player" and pr["confirm"]["novig"] > 0 and pr["ev"] >=
 # second poll 5 min later: Pinnacle moves to Home -125 and DraftKings still hasn't moved. The flag keeps its first
 # price; best EV, close fair and CLV follow Pinnacle. The prop disappears from the feed: it stays logged.
 game["bookmakers"][0] = bk("pinnacle", [ml(-150, 135), sp(-3.5, -125, 105), tot(220.5, -110, -100)])
+game["bookmakers"][3] = bk("fanduel", [ml(-140, 155), sp(-2.5, -200, 160)])  # FanDuel now stale on Away too
 board = S.poll(now=NOW + 300)
 rows = S.load_log()
+assert len(rows) == 3, rows.keys()  # Away ML at FanDuel is the same play as DraftKings': shown live, not logged
+assert any(b["book"] == "fanduel" and b.get("repeat") for b in board), board
 spr = next(r for r in rows.values() if r["market"] == "spreads")
 assert spr["price"] == "110" and spr["polls"] == "2" and float(spr["clv"]) > float(spr["ev"]) > 0, spr
 assert float(spr["best_ev"]) == float(spr["clv"]), spr
@@ -91,7 +94,7 @@ mlr = next(r for r in rows.values() if r["market"] == "h2h")
 assert mlr["polls"] == "2", mlr
 
 v = S.view(now=NOW + 300)
-assert v["running"] and v["open"] == 3 and len(v["board"]) == 2, v["board"]
+assert v["running"] and v["open"] == 3 and len(v["board"]) == 3, v["board"]
 v = S.view(now=S.ts("2026-12-13T22:00:00Z"))  # after both starts: all three graded on CLV
 assert not v["running"] and v["summary"]["n"] == 3 and v["summary"]["with_close"] == 3, v["summary"]
 assert {x["group"] for x in v["by_agree"]} == {"A second sharp source agrees", "No second source"}, v["by_agree"]
@@ -136,4 +139,9 @@ assert g["player_threes"]["result"] == "win" and g["player_threes"]["actual"] ==
 assert S.grade(rows, now=S.ts("2026-12-14T03:00:00Z")) == 0  # graded once only
 v = S.view(now=S.ts("2026-12-14T03:00:00Z"))
 assert v["summary"]["graded"] == 3 and v["summary"]["record"] == "2-1" and v["summary"]["units"] == 1.6, v["summary"]
+
+# an old log with repeats keeps only the first hit of each play
+old = {"x1": dict(rows[next(iter(rows))], id="x1", first_seen="2026-12-13T17:00:00Z", book="betmgm")}
+merged = S.dedupe({**rows, **old})
+assert len(merged) == 3 and "x1" in merged, merged.keys()
 print("ok")
