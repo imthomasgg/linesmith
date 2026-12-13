@@ -1,0 +1,98 @@
+"""Offline test for stale_lines (fake Odds API, temp files)."""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import stale_lines as S
+
+tmp = tempfile.mkdtemp()
+S.TRACK = tmp
+S.LOG_CSV, S.BOARD, S.LOG = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log"))
+NOW = S.ts("2026-12-13T18:00:00Z")
+UP = "2026-12-13T17:58:00Z"
+
+# devig: even market splits 50/50; power devig takes more vig off the longshot than a proportional split
+assert abs(S.devig(S.imp(-110), S.imp(-110)) - 0.5) < 1e-9
+a, b = S.imp(-461), S.imp(364)
+assert S.devig(b, a) < b / (a + b) and abs(S.devig(a, b) + S.devig(b, a) - 1) < 1e-9
+assert S.amer(0.5) == 100 and S.amer(0.2) == 400 and S.amer(0.8) == -400
+
+
+def bk(key, markets, up=UP):
+    return {"key": key, "last_update": up, "markets": [{"key": m, "last_update": up, "outcomes": o} for m, o in markets]}
+
+
+def ml(h, a):
+    return ("h2h", [{"name": "Home", "price": h}, {"name": "Away", "price": a}])
+
+
+def sp(pt, h, a):
+    return ("spreads", [{"name": "Home", "point": pt, "price": h}, {"name": "Away", "point": -pt, "price": a}])
+
+
+def tot(pt, o, u):
+    return ("totals", [{"name": "Over", "point": pt, "price": o}, {"name": "Under", "point": pt, "price": u}])
+
+
+game = {"id": "g1", "commence_time": "2026-12-13T21:00:00Z", "home_team": "Home", "away_team": "Away",
+        "bookmakers": [bk("pinnacle", [ml(-150, 135), sp(-3.5, -105, -105), tot(220.5, -110, -100)]),
+                       bk("betfair_ex_eu", [ml(-145, 145)]),
+                       bk("draftkings", [ml(-160, 150),            # Away +150 vs fair ~+142: +3.5% -> flag
+                                         sp(-3.5, 110, -130),      # Home -3.5 +110 vs fair +100: +5% -> flag
+                                         tot(221.5, -105, -115)]),  # different total: never compared
+                       bk("fanduel", [ml(-140, 120), sp(-2.5, -200, 160)]),  # nothing; -2.5 has no Pinnacle match
+                       bk("betmgm", [ml(-150, 400)]),              # +400 = +60% EV: bad quote, over MAX_EV
+                       bk("bovada", [ml(-150, 200)])]}             # not a target book
+live = dict(game, id="g0", commence_time="2026-12-13T17:00:00Z")  # started: skipped
+old_pin = dict(game, id="g2", bookmakers=[bk("pinnacle", [ml(-150, 135)], up="2026-12-13T15:00:00Z"),
+                                          bk("draftkings", [ml(-160, 150)])])  # Pinnacle quote 3h old: skipped
+prop_ev = {"id": "e1", "commence_time": "2026-12-13T19:30:00Z", "home_team": "Home", "away_team": "Away",
+           "bookmakers": [bk("fanduel", [("player_threes", [{"name": "Over", "description": "A Player", "point": 2.5, "price": -120},
+                                                            {"name": "Under", "description": "A Player", "point": 2.5, "price": -110}])]),
+                          bk("draftkings", [("player_threes", [{"name": "Over", "description": "A Player", "point": 2.5, "price": 110},
+                                                               {"name": "Under", "description": "A Player", "point": 2.5, "price": -140}])]),
+                          bk("novig", [("player_threes", [{"name": "Over", "description": "A Player", "point": 2.5, "price": -105},
+                                                          {"name": "Under", "description": "A Player", "point": 2.5, "price": -105}])])]}
+late = {"id": "e2", "commence_time": "2026-12-14T00:00:00Z", "home_team": "X", "away_team": "Y"}  # 6h out: no props pull
+calls = []
+
+
+def fake_get(path, **p):
+    calls.append(path)
+    if path == "basketball_nba/odds":
+        return [game, live, old_pin]
+    if path.endswith("/odds") and "events" not in path:
+        return []
+    if path == "basketball_nba/events":
+        return [{k: prop_ev[k] for k in ("id", "commence_time", "home_team", "away_team")}, late]
+    if path == "basketball_nba/events/e1/odds":
+        return prop_ev if len(calls) < 8 else dict(prop_ev, bookmakers=[])
+    raise AssertionError(path)
+
+
+S.get = fake_get
+board = S.poll(now=NOW)
+assert "basketball_nba/events/e2/odds" not in calls, calls
+got = {(b["book"], b["market"], b["pick"], b["point"]) for b in board}
+assert got == {("draftkings", "h2h", "Away", None), ("draftkings", "spreads", "Home", -3.5),
+               ("draftkings", "player_threes", "Over", 2.5)}, got
+dk_ml = next(b for b in board if b["market"] == "h2h")
+assert 2 < dk_ml["ev"] < 6 and dk_ml["confirm"]["betfair_ex_eu"] > 0 and "novig" not in dk_ml["confirm"], dk_ml
+pr = next(b for b in board if b["kind"] == "prop")
+assert pr["player"] == "A Player" and pr["confirm"]["novig"] > 0 and pr["ev"] >= 3, pr
+
+# second poll 5 min later: Pinnacle moves to Home -125 and DraftKings still hasn't moved. The flag keeps its first
+# price; best EV, close fair and CLV follow Pinnacle. The prop disappears from the feed: it stays logged.
+game["bookmakers"][0] = bk("pinnacle", [ml(-150, 135), sp(-3.5, -125, 105), tot(220.5, -110, -100)])
+board = S.poll(now=NOW + 300)
+rows = S.load_log()
+spr = next(r for r in rows.values() if r["market"] == "spreads")
+assert spr["price"] == "110" and spr["polls"] == "2" and float(spr["clv"]) > float(spr["ev"]) > 0, spr
+assert float(spr["best_ev"]) == float(spr["clv"]), spr
+mlr = next(r for r in rows.values() if r["market"] == "h2h")
+assert mlr["polls"] == "2", mlr
+
+v = S.view(now=NOW + 300)
+assert v["running"] and v["open"] == 3 and len(v["board"]) == 2, v["board"]
+v = S.view(now=S.ts("2026-12-13T22:00:00Z"))  # after both starts: all three graded on CLV
+assert not v["running"] and v["summary"]["n"] == 3 and v["summary"]["with_close"] == 3, v["summary"]
+assert {x["group"] for x in v["by_agree"]} == {"A second sharp source agrees", "No second source"}, v["by_agree"]
+print("ok")

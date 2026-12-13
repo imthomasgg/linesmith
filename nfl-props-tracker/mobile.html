@@ -78,12 +78,14 @@ a{color:var(--acc)}</style></head><body>
 <section id="s-nba" hidden></section>
 <section id="s-tennis" hidden><div class="seg"><button id="ts-open" class="on" onclick="tsub('open')">Open longshots</button><button id="ts-res" onclick="tsub('res')">Results</button></div><div id="s-topen"></div><div id="s-tres" hidden></div></section>
 <section id="s-kalshi" hidden></section>
+<section id="s-stale" hidden></section>
 </main>
 <nav>
 <button id="n-nfl" class="on" onclick="go('nfl')"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>NFL</button>
 <button id="n-nba" onclick="go('nba')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/></svg>NBA</button>
 <button id="n-tennis" onclick="go('tennis')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6c3.5 3.5 3.5 9.3 0 12.8M18.4 5.6c-3.5 3.5-3.5 9.3 0 12.8"/></svg>Tennis</button>
 <button id="n-kalshi" onclick="go('kalshi')"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>Kalshi</button>
+<button id="n-stale" onclick="go('stale')"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>Stale</button>
 </nav>
 <div class="sheet" id="sheet" hidden onclick="if(event.target===this)closeSheet()"><div>
  <div class="row"><b style="font-size:17px">Settings</b><a href="/desktop">Desktop view</a></div>
@@ -95,7 +97,7 @@ a{color:var(--acc)}</style></head><body>
 </div></div>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
-const TITLES={nfl:"NFL",nba:"NBA live favourites",tennis:"Tennis",kalshi:"Kalshi paper logs"};
+const TITLES={nfl:"NFL",nba:"NBA live favourites",tennis:"Tennis",kalshi:"Kalshi paper logs",stale:"Stale lines"};
 const $=id=>document.getElementById(id);
 const odds=o=>o==null||o===""||isNaN(o)?"–":(o>0?"+":"")+Math.round(o);
 const sg=(v,d=1,suf='')=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}${suf}</span>`;
@@ -108,7 +110,7 @@ function stakeFrac(r){const k=r.kelly||0;return S.sizing==='f'?S.flat/100:Math.m
 const SZ={q:'¼ Kelly',h:'½ Kelly',f:'Flat'};
 let D=null,T=null,tab=localStorage.mtab||'nfl',rsub='all',TS=localStorage.mts||'open',NS=localStorage.mns||'plays';
 if(tab==='week'||tab==='results'){tab='nfl';NS='res'}if(tab==='plays')tab='nfl';if(tab==='tres'){tab='tennis';TS='res'}
-function go(t){tab=t;localStorage.mtab=t;['nfl','nba','tennis','kalshi'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='nfl')nsub(NS);if(t==='nba')loadNba();if(t==='tennis')tsub(TS);if(t==='kalshi')loadKalshi()}
+function go(t){tab=t;localStorage.mtab=t;['nfl','nba','tennis','kalshi','stale'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='nfl')nsub(NS);if(t==='nba')loadNba();if(t==='tennis')tsub(TS);if(t==='kalshi')loadKalshi();if(t==='stale')loadStale()}
 function nsub(x){NS=x;localStorage.mns=x;$('s-plays').hidden=x!=='plays';$('s-results').hidden=x!=='res';$('ns-plays').classList.toggle('on',x==='plays');$('ns-res').classList.toggle('on',x==='res')}
 async function loadNba(){let n;try{n=await (await fetch('/api/nba')).json()}catch(e){$('s-nba').innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}$('s-nba').innerHTML=props3M(n.props3)+nbaLiveM(n)}
 function tsub(x){TS=x;localStorage.mts=x;$('s-topen').hidden=x!=='open';$('s-tres').hidden=x!=='res';$('ts-open').classList.toggle('on',x==='open');$('ts-res').classList.toggle('on',x==='res');x==='open'?loadTennis():loadTres()}
@@ -259,9 +261,28 @@ async function saveUtr(inp){
 }
 function render(){if(!D)return;const s=D.state;$('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');plays();results();week();if(tab==='tennis')tennis()}
 async function load(){try{D=await (await fetch('/api')).json();render()}catch(e){$('status').innerHTML='<span class="err">Can\'t reach the dashboard. Is the PC on and Tailscale connected?</span>'}}
-function refresh(){load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba()}
+function refresh(){load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()}
 function openSheet(){$('bank').value=S.bank;$('flat').value=S.flat;$('sizing').value=S.sizing;$('sheet').hidden=false}
 function closeSheet(){S.bank=+$('bank').value||0;S.flat=+$('flat').value||0;S.sizing=$('sizing').value;localStorage.bank=S.bank;localStorage.flat=S.flat;localStorage.sizing=S.sizing;$('sheet').hidden=true;render()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
-go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba()},60000);
+const SLM={h2h:"Moneyline",spreads:"Spread",totals:"Total",player_threes:"3s made",player_assists:"Assists",player_points:"Points",player_rebounds:"Rebounds"};
+const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals')return `${r.pick} ${pt}`;return r.pick};
+const slT=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
+const slAg=(c,N)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'✓':'✗'}`).join(' · '):'no second source'};
+async function loadStale(){
+ const el=$('s-stale');let v;
+ try{v=await (await fetch('/api/stale')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the stale-line scanner.</div>';return}
+ if(v.error&&!v.status){el.innerHTML=`<div class="note err">${v.error}</div>`;return}
+ const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[];
+ const card=r=>`<div class="card"><div class="row"><div class="sub">${r.sport} · ${slT(r.commence)} · ${SLM[r.market]||r.market}</div><span class="badge ${r.agree==='yes'?'win':r.agree==='no'?'loss':'other'}">+${r.ev.toFixed(1)}%</span></div>
+  <div class="row" style="margin-top:6px"><div class="who">${slPick(r)}</div><div class="big">${odds(r.price)}</div></div>
+  <div class="sub">${N[r.book]||r.book} · fair ${odds(r.fair_odds)} (${r.fair}%) · ${slAg(r.confirm,N)}</div>
+  <div class="sub">${r.game} · book updated ${r.book_age} min ago · flagged ${slT(r.first_seen)}</div></div>`;
+ const li=(l,r)=>`<div class="li"><div>${l}<div class="sub">${r.n} flags · EV ${r.avg_ev!=null?sg(r.avg_ev,1,'%'):'–'} · lasted ${r.median_life??'–'} min</div></div><div class="r"><b>${r.avg_clv!=null?sg(r.avg_clv,2,'%'):'–'}</b><div class="sub">${r.beat_close!=null?r.beat_close+'% beat close':''}</div></div></div>`;
+ el.innerHTML=`<div class="note">Pinnacle (game lines) and FanDuel (NBA props), vig removed, vs 10 US books at the same line. Paper only. ${v.running?'Running':'<span class="err">Not running</span>'} · last poll ${slT(st.last_poll)}${st.credits_left!=null?' · '+st.credits_left.toLocaleString()+' credits left':''}${st.error?` · <span class="err">failed: ${st.error}</span>`:''}</div>
+ <h2>Live now (${b.length})</h2>${b.length?b.map(card).join(''):'<div class="empty">No stale lines right now.</div>'}
+ <h2>Do the flags beat the close?</h2><div class="list">${li('All flags on started games',s)}${(v.by_agree||[]).map(r=>li(r.group,r)).join('')}${(v.by_market||[]).map(r=>li(r.sport+' '+r.market,r)).join('')}</div>
+ <div class="note">Right side: average CLV against the sharp close. Badge green = a second sharp source agrees, red = it disagrees.</div>`;
+}
+go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()},60000);
 </script></body></html>

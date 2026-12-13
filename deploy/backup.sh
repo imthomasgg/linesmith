@@ -6,5 +6,5 @@ set -euo pipefail
 R=/srv/linesmith; D=/var/backups/linesmith
 mkdir -p "$D"
 tar -C "$R" -czf "$D/tracking-$(date +%F).tgz" --ignore-failed-read \
-  nfl-props-tracker/tracking nfl-props-tracker/props_v2_bets.csv Model/tennis-longshots/tracking
+  nfl-props-tracker/tracking nfl-props-tracker/props_v2_bets.csv Model/tennis-longshots/tracking stale-lines/tracking
 find "$D" -name 'tracking-*.tgz' -mtime +30 -delete

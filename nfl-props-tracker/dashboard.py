@@ -162,14 +162,14 @@ input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6
 .empty{color:var(--mute);padding:36px;text-align:center;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
 </style></head><body>
 <header><h1>Linesmith Betting Model</h1><div class="status" id="status"></div></header>
-<nav><button id="t1" class="on" onclick="show(1)">NFL</button><button id="t2" onclick="show(2)">NBA</button><button id="t5" onclick="show(5)">Tennis</button><button id="t7" onclick="show(7)">Kalshi</button></nav>
+<nav><button id="t1" class="on" onclick="show(1)">NFL</button><button id="t2" onclick="show(2)">NBA</button><button id="t5" onclick="show(5)">Tennis</button><button id="t7" onclick="show(7)">Kalshi</button><button id="t9" onclick="show(9)">Stale lines</button></nav>
 <main><div id="nf"><div class="seg"><button id="s-plays" class="on" onclick="nsub('plays')">Plays</button><button id="s-nres" onclick="nsub('res')">Results</button></div><div id="p1"></div><div id="r" hidden><div id="p3"></div><h3 class="sec">Graded plays</h3><div id="p2"></div></div></div><div id="p8" hidden></div>
-<div id="tn" hidden><div class="seg"><button id="s-open" class="on" onclick="tsub('open')">Open longshots</button><button id="s-res" onclick="tsub('res')">Results</button></div><div id="p5"></div><div id="p6" hidden></div></div><div id="p7" hidden></div></main>
+<div id="tn" hidden><div class="seg"><button id="s-open" class="on" onclick="tsub('open')">Open longshots</button><button id="s-res" onclick="tsub('res')">Results</button></div><div id="p5"></div><div id="p6" hidden></div></div><div id="p7" hidden></div><div id="p9" hidden></div></main>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
 const odds=o=>o==null||o===""?"–":(o>0?"+":"")+Math.round(o);
 const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}</span>`;
-function show(n){const P={1:'nf',2:'p8',5:'tn',7:'p7'};if(n===2)nba();if(n===5)tsub(TSUB);if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
+function show(n){const P={1:'nf',2:'p8',5:'tn',7:'p7',9:'p9'};if(n===2)nba();if(n===9)stale();if(n===5)tsub(TSUB);if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
 let TSUB='open';
 function nsub(x){document.getElementById('p1').hidden=x!=='plays';document.getElementById('r').hidden=x!=='res';document.getElementById('s-plays').classList.toggle('on',x==='plays');document.getElementById('s-nres').classList.toggle('on',x==='res')}
 async function nba(){const el=document.getElementById('p8');let n;try{n=await (await fetch('/api/nba')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=props3(n.props3)+nbaLive(n)}
@@ -311,9 +311,33 @@ setInterval(()=>{if(!document.getElementById('p8').hidden)nba()},60000);
 setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementById('p6').hidden)tresults()},120000);
 setInterval(()=>{if(!document.getElementById('tn').hidden&&!document.getElementById('p5').hidden)tennis()},60000);
 load();setInterval(load,60000);
+const SLM={h2h:"Moneyline",spreads:"Spread",totals:"Total",player_threes:"3s made",player_assists:"Assists",player_points:"Points",player_rebounds:"Rebounds"};
+const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals')return `${r.pick} ${pt}`;return r.pick};
+const slT=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
+const slAgree=(c,N)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'<span class="pos">✓</span>':'<span class="neg">✗</span>'} <span class="tag">${c[b]>0?'+':''}${c[b]}%</span>`).join(' · '):'<span class="tag">–</span>'};
+async function stale(){
+ const el=document.getElementById('p9');let v;
+ try{v=await (await fetch('/api/stale')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the stale-line scanner.</div>';return}
+ if(v.error&&!v.status){el.innerHTML=`<div class="err">${v.error}</div>`;return}
+ const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[];
+ const pc=x=>x==null?'–':(x>0?'+':'')+x.toFixed(1)+'%';
+ const grp=(first,rows,f)=>rows.length?`<table style="margin-bottom:12px"><tr><th>${first}</th><th class="n">Flags</th><th class="n">Avg EV at flag</th><th class="n">Avg CLV</th><th class="n">Beat close</th><th class="n">Median life (min)</th></tr>${rows.map(r=>`<tr><td>${f(r)}</td><td class="n">${r.n}</td><td class="n">${pc(r.avg_ev)}</td><td class="n">${r.avg_clv!=null?sgn(r.avg_clv,2)+'%':'–'}</td><td class="n">${r.beat_close!=null?r.beat_close+'%':'–'}</td><td class="n">${r.median_life??'–'}</td></tr>`).join('')}</table>`:'';
+ el.innerHTML=`<div class="status">Pinnacle (game lines: NBA, NFL, NHL, NCAAB) and FanDuel (NBA 3s, assists, points, rebounds) with the vig taken out, against 10 US books at the same line. Flags a price at least ${v.min_ev.game}% (game lines) or ${v.min_ev.prop}% (props) better than fair. Paper only.
+ Scanner ${v.running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · last poll ${slT(st.last_poll)} (every 5 min; props from 3 h before tip)${st.credits_used_poll!=null?` · ${st.credits_used_poll} credits that poll`:''}${st.credits_left!=null?` · ${st.credits_left.toLocaleString()} credits left`:''}${st.error?` · <span class="err">failed: ${st.error}</span>`:''}</div>
+ <h3 class="sec">Live now (${b.length})</h3>
+ ${b.length?`<table><tr><th>Start</th><th>Game</th><th>Market</th><th>Pick</th><th>Book</th><th class="n">Price</th><th class="n">Fair</th><th class="n">EV %</th><th>Second sharp source</th><th class="n">Book / sharp updated</th><th>Flagged since</th></tr>${b.map(r=>`<tr><td>${slT(r.commence)}</td><td><span class="tag">${r.sport}</span> ${r.game}</td><td>${SLM[r.market]||r.market}</td><td><b>${slPick(r)}</b></td><td>${N[r.book]||r.book}</td><td class="n"><b>${odds(r.price)}</b></td><td class="n">${odds(r.fair_odds)} <span class="tag">${r.fair}%</span></td><td class="n">${sgn(r.ev)}</td><td>${slAgree(r.confirm,N)}</td><td class="n tag">${r.book_age} / ${r.sharp_age} min ago</td><td class="tag">${slT(r.first_seen)}</td></tr>`).join('')}</table>`:'<div class="empty">No stale lines right now.</div>'}
+ <h3 class="sec">Do the flags beat the close?</h3>
+ <div class="tiles">${tile(s.n||0,'flags on started games')}${tile(pc(s.avg_ev),'avg EV when flagged')}${tile(s.avg_clv!=null?(s.avg_clv>0?'+':'')+s.avg_clv.toFixed(2)+'%':'–','avg CLV vs sharp close')}${tile(s.beat_close!=null?s.beat_close+'%':'–','beat the close')}${tile(s.median_life??'–','median minutes a flag lasted')}${tile(v.open||0,'flags on games not started')}</div>
+ ${grp('Second sharp source',v.by_agree||[],r=>r.group)}${grp('Market',v.by_market||[],r=>r.sport+' '+r.market)}${grp('Book',v.by_book||[],r=>r.book)}
+ <div class="tag" style="margin-bottom:8px">CLV = the sharp book's last fair price before the start, times the price first flagged, minus 1. Positive means the flag was a real edge, whatever the result.</div>
+ <h3 class="sec">Recent flags</h3>
+ ${(v.recent||[]).length?`<table><tr><th>Start</th><th>Game</th><th>Market</th><th>Pick</th><th>Book</th><th class="n">Price</th><th class="n">EV at flag</th><th class="n">Best EV</th><th class="n">Polls seen</th><th>Second source</th><th class="n">Close fair</th><th class="n">CLV</th></tr>${v.recent.map(r=>`<tr><td>${slT(r.commence)}</td><td><span class="tag">${r.sport}</span> ${r.game}</td><td>${SLM[r.market]||r.market}</td><td>${slPick(r)}</td><td>${N[r.book]||r.book}</td><td class="n">${odds(+r.price)}</td><td class="n">${sgn(+r.ev)}</td><td class="n">${sgn(+r.best_ev)}</td><td class="n">${r.polls}</td><td>${slAgree(r.confirm,N)}</td><td class="n">${r.close_fair?(100*r.close_fair).toFixed(1)+'%':'–'}</td><td class="n">${r.clv!==''&&r.clv!=null?sgn(+r.clv,2)+'%':'–'}</td></tr>`).join('')}</table>`:'<div class="empty">Nothing flagged yet.</div>'}`;
+}
+setInterval(()=>{if(!document.getElementById('p9').hidden)stale()},60000);
 </script></body></html>"""
 
 NBA_PROPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nba-props")
+STALE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "stale-lines")
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -340,6 +364,15 @@ class H(BaseHTTPRequestHandler):
                 v["props3"] = paper_view.view()
             except Exception as e:
                 v["props3"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
+            body, ctype = json.dumps(v).encode(), "application/json"
+        elif self.path.startswith("/api/stale"):
+            try:
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import stale_lines
+                v = stale_lines.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/kalshi"):
             try:
@@ -418,6 +451,12 @@ if __name__ == "__main__":
             import paper_view; paper_view.start()
         except Exception as e:
             print(f"nba 3s paper test not started: {e}")
+        try:  # stale-line scanner (Thomas, 2026-12-13): Pinnacle / FanDuel devigged vs US books every 5 min
+            if STALE not in sys.path:
+                sys.path.insert(0, STALE)
+            import stale_lines; stale_lines.start()
+        except Exception as e:
+            print(f"stale_lines not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
