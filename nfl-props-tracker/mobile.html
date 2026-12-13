@@ -202,7 +202,7 @@ function props3M(p){
   <div class="row" style="margin-top:6px"><div class="who">${r.name||''} ${r.side} ${r.point} 3PM</div><div class="big">${dec(r.best_dec)}</div></div>
   <div class="chips"><span class="chip">Model+mkt ${pr(r.p_model)}</span><span class="chip">Market ${pr(r.p_fair)}</span>${r.y!=null?`<span class="chip">Made ${r.y}</span>`:''}${r.pnl_best!=null?`<span class="chip">P/L ${sg(r.pnl_best,2)}u</span>`:''}${r.clv!=null?`<span class="chip">CLV ${sg(r.clv*100,1,'%')}</span>`:''}</div></div>`;
  const seg=`<div class="seg">${V.map(v=>`<button class="${v.key===cur.key?'on':''}" onclick="p3m('${v.key}')">${v.label}</button>`).join('')}</div>`;
- return `<h2>3-pointers main lines (paper)</h2><div class="note">Paper only, 1u flat. Two versions frozen Dec 12, same games and prices, scored each morning 5:30 ET. ${p.running?'Running now':(st.finished?'Last run '+new Date(st.finished).toLocaleString():'Not run yet')}${fails?` · <span class="err">${fails}</span>`:''} · ${p.credits_used.toLocaleString()}/${p.credits_cap.toLocaleString()} credits.</div>
+ return `<h2>3-pointers main lines (paper)</h2><div class="note">Paper only, 1u flat. Two versions frozen Dec 12, same games and prices, scored each morning 9:30 ET. ${p.running?'Running now':(st.finished?'Last run '+new Date(st.finished).toLocaleString():'Not run yet')}${fails?` · <span class="err">${fails}</span>`:''} · ${p.credits_used.toLocaleString()}/${p.credits_cap.toLocaleString()} credits.</div>
  <div class="list">${V.map(li).join('')}</div>${seg}`+(cur.rows.length?cur.rows.slice(0,50).map(card).join(''):'<div class="empty">No bets for this version yet.</div>')+'<h2>Live favourites</h2>';
 }
 function nbaLiveM(n){

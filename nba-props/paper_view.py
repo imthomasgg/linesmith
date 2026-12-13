@@ -3,7 +3,7 @@ import os, sys, json, csv, subprocess, threading, time, datetime as dt
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("NBA_DATA", os.path.join(HERE, "data"))
 PAPER = os.path.join(DATA, "paper")
-RUN_AT = (5, 30)            # Eastern, after the night's games and before the box scores are needed
+RUN_AT = (9, 30)            # Eastern: hoopR publishes the night's box scores around 7:30 ET, so run after that
 _lock = threading.Lock()
 _state = {"running": False, "thread": False}
 

@@ -1,4 +1,4 @@
-"""Nightly server run of the paper test (experiment log row 9). Started by the dashboard each morning (05:30 ET)
+"""Nightly server run of the paper test (experiment log row 9). Started by the dashboard each morning (09:30 ET)
 as its own process, so its memory is freed when it ends. Steps, each logged to <data>/paper/status.json:
 
   1. box scores: hoopR 2016-17 .. 2025-26 once, 2026-27 every run
