@@ -4,7 +4,7 @@ Idea: a sharp book's price, with the vig taken out, is the fair price. A US book
 that fair price has a stale line. Same line only (a spread or total at the same number, a prop at the same number).
 - Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
   Confirmation: Betfair Exchange and Novig, devigged the same way, where they quote the same line.
-- NBA props (3s, assists, points, rebounds; main lines): fair = FanDuel, devigged. Confirmation: Pinnacle and Novig.
+- NBA props (3s, assists, points, rebounds; main lines): fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
   vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
 - Flag when EV = fair % x decimal price - 1 is at least MIN_EV (2% game lines, 3% props) and at most MAX_EV
@@ -17,7 +17,7 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 
 Runs as one thread inside the dashboard (start()): game lines every 5 minutes all day, props every 5 minutes for
 events that start within PROPS_HOURS. Costs (bookmakers= list of 11-13 books bills as 2 regions):
-6 credits a sport a poll for game lines, 8 credits an event a poll for props. About 200K credits a month at most.
+3 credits a sport a poll for game lines, 4 credits an event a poll for props (6 books or fewer = 1 region).
 view() feeds /api/stale."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -32,8 +32,7 @@ API = "https://api.the-odds-api.com/v4/sports"
 SPORTS = {"basketball_nba": "NBA", "americanfootball_nfl": "NFL", "icehockey_nhl": "NHL", "basketball_ncaab": "NCAAB"}
 GAME_MARKETS = ["h2h", "spreads", "totals"]
 PROP_MARKETS = ["player_threes", "player_assists", "player_points", "player_rebounds"]
-TARGETS = ["fanduel", "draftkings", "betmgm", "williamhill_us", "espnbet", "fanatics", "hardrockbet", "betrivers",
-           "ballybet", "betparx"]
+TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig"]
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 MIN_EV = {"game": 0.02, "prop": 0.03}
@@ -210,7 +209,7 @@ def load_log():
     if not os.path.exists(LOG_CSV):
         return {}
     with open(LOG_CSV, newline="", encoding="utf-8") as f:
-        return dedupe({r["id"]: r for r in csv.DictReader(f)})
+        return dedupe({r["id"]: r for r in csv.DictReader(f) if r["book"] in TARGETS})
 
 
 def save_log(rows):

@@ -144,4 +144,10 @@ assert v["summary"]["graded"] == 3 and v["summary"]["record"] == "2-1" and v["su
 old = {"x1": dict(rows[next(iter(rows))], id="x1", first_seen="2026-12-13T17:00:00Z", book="betmgm")}
 merged = S.dedupe({**rows, **old})
 assert len(merged) == 3 and "x1" in merged, merged.keys()
+# books other than FanDuel, DraftKings and Fanatics are never flagged, and are dropped from an old log
+r0 = rows[next(iter(rows))]
+S.save_log({**rows, "y": dict(r0, id="y", book="betmgm", event_id="other")})
+assert len(S.load_log()) == 3
+game["bookmakers"].append(bk("betrivers", [ml(-150, 160)]))
+assert not any(f["book"] == "betrivers" for f in S.scan_event(game, "game", NOW)[0])
 print("ok")
