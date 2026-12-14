@@ -162,51 +162,14 @@ input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6
 .empty{color:var(--mute);padding:36px;text-align:center;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
 </style></head><body>
 <header><h1>Linesmith Betting Model</h1><div class="status" id="status"></div></header>
-<nav><button id="t1" class="on" onclick="show(1)">NFL</button><button id="t2" onclick="show(2)">NBA</button><button id="t7" onclick="show(7)">Kalshi</button><button id="t9" onclick="show(9)">Stale lines</button></nav>
-<main><div id="nf"><div class="seg"><button id="s-plays" class="on" onclick="nsub('plays')">Plays</button><button id="s-nres" onclick="nsub('res')">Results</button></div><div id="p1"></div><div id="r" hidden><div id="p3"></div><h3 class="sec">Graded plays</h3><div id="p2"></div></div></div><div id="p8" hidden></div>
-<div id="p7" hidden></div><div id="p9" hidden></div></main>
+<nav><button id="t2" class="on" onclick="show(2)">NBA</button><button id="t9" onclick="show(9)">Stale lines</button></nav>
+<main><div id="p8"></div><div id="p9" hidden></div></main>
 <script>
-const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
 const odds=o=>o==null||o===""?"–":(o>0?"+":"")+Math.round(o);
 const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}</span>`;
-function show(n){const P={1:'nf',2:'p8',7:'p7',9:'p9'};if(n===2)nba();if(n===9)stale();if(n===7)kalshi();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
-function nsub(x){document.getElementById('p1').hidden=x!=='plays';document.getElementById('r').hidden=x!=='res';document.getElementById('s-plays').classList.toggle('on',x==='plays');document.getElementById('s-nres').classList.toggle('on',x==='res')}
-async function nba(){const el=document.getElementById('p8');let n;try{n=await (await fetch('/api/nba')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=props3(n.props3)+nbaLive(n)}
-function side(r){return r.market==="anytime_td"?(r.side==="over"?"Yes":"No"):(r.side==="over"?"Over":"Under")+" "+r.line}
+function show(n){const P={2:'p8',9:'p9'};if(n===2)nba();if(n===9)stale();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
+async function nba(){const el=document.getElementById('p8');const [n,k]=await Promise.all([fetch('/api/nba').then(r=>r.json()).catch(()=>null),fetch('/api/kalshi').then(r=>r.json()).catch(()=>null)]);if(!n){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=props3(n.props3)+nbaLive(n)+(k&&k.nba?'<h3 style="font-size:15px;margin:4px 0 8px">Kalshi spread fade (paper test)</h3>'+nbaFade(k.nba):'')}
 function tile(v,l){return `<div class="tile"><b>${v}</b><span>${l}</span></div>`}
-async function load(){
- const d=await (await fetch('/api')).json(), s=d.state;
- document.getElementById('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');
- const a=d.active;
- document.getElementById('p1').innerHTML=a.length?`<div class="tiles">${tile(a.length,'open plays')}${tile((a.reduce((x,r)=>x+r.ev_pct,0)/a.length).toFixed(1)+'%','avg EV')}</div>
- <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Logged price</th><th class="n">Playable to</th><th class="n">Fair odds</th><th class="n">EV %</th><th class="n">Model %</th><th class="n">Latest FD</th><th>Logged</th></tr>
- ${a.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player} <span class="tag">${r.team||''}${r.questionable?' · Q':''}</span></td><td>${PROP[r.market]||r.market}${r.backtested_market?'':' <span class="tag">untested</span>'}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.playable_to!=null?odds(r.playable_to):'–'}</td><td class="n">${odds(r.fair_odds)}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.model_pct!=null?r.model_pct.toFixed(1):'–'}</td><td class="n">${odds(r.last_price)}${r.last_line!=r.line?' @ '+r.last_line:''}</td><td class="tag">${r.logged_at}</td></tr>`).join('')}</table>`
- :'<div class="empty">No open plays right now.</div>';
- const g=d.graded,m=d.summary;
- const sm=v=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':v<0?'-':''}$${Math.abs(v).toFixed(2)}</span>`;
- document.getElementById('p2').innerHTML=g.length?` ${d.by_tier.map(b=>`<div class="status" style="margin-bottom:6px">${b.market}: ${b.record}, ${sgn(b.units,2)}u, ROI ${sgn(b.roi)}%, beat FD close ${b.beat_close??'–'}%${b.mkt_clv!=null?`, market CLV ${sgn(b.mkt_clv,2)} pts, beat market close ${b.beat_mkt_close}%`:''}</div>`).join('')}
- <table><tr><th>Kickoff</th><th>Player</th><th>Prop</th><th>Pick</th><th class="n">Price</th><th class="n">FD close</th><th class="n">Mkt close (CLV)</th><th class="n">EV %</th><th class="n">Actual</th><th>Result</th><th class="n">Units</th><th class="n">Flat $</th><th class="n">¼ Kelly $ (stake)</th></tr>
- ${g.map(r=>`<tr><td>${r.kickoff_local}</td><td>${r.player}</td><td>${PROP[r.market]||r.market}</td><td>${side(r)} <span class="tag">${r.tier==='play'?'PLAY':'paper'}</span></td><td class="n">${odds(r.price)}</td><td class="n">${r.last_price!=null?odds(r.last_price)+(r.last_line!=r.line?' @ '+r.last_line:''):'–'}${r.beat_close===true?' ✓':r.beat_close===false?' ✗':''}</td><td class="n">${r.mkt_clv_pts!=null?r.close_fair_pct.toFixed(1)+'% ('+sgn(r.mkt_clv_pts)+')'+(r.mkt_clv_pts>0?' ✓':' ✗'):r.close_checked_at?(r.close_line!=null&&r.close_line!=r.line?'@ '+r.close_line:'–'):'…'}</td><td class="n">${sgn(r.ev_pct)}</td><td class="n">${r.actual??'–'}</td><td>${r.result}</td><td class="n">${sgn(r.profit,2)}</td><td class="n">${sm(r.flat_pl)}</td><td class="n">${sm(r.kelly_pl)} <span class="tag">$${(r.kelly_stake||0).toFixed(2)}</span></td></tr>`).join('')}</table>`
- :'<div class="empty">No graded plays yet. Plays are graded a few hours after each game once stats post.</div>';
- const w=d.weekly;
- const opt=(v,f)=>v==null?'–':f(v);
- const row=(label,r,run)=>`<tr><td>${label}</td><td class="n">${r.plays}</td><td class="n">${r.open}</td><td>${r.graded?r.record:'–'}</td><td class="n">${r.graded?sgn(r.units,2):'–'}</td><td class="n">${opt(r.roi,v=>sgn(v))}</td><td class="n">${opt(r.avg_ev,v=>v.toFixed(1))}</td><td class="n">${opt(r.avg_clv,v=>sgn(v,2))}</td><td class="n">${opt(r.beat_close,v=>v.toFixed(0)+'%')}</td><td class="n">${r.graded?sm(r.flat_pl):'–'}</td><td class="n">${r.graded?sm(r.kelly_pl):'–'}</td>${run?`<td class="n">${sm(r.flat_to_date)}</td><td class="n">${sm(r.kelly_to_date)}</td>`:''}</tr>`;
- const head=(first,run)=>`<tr><th>${first}</th><th class="n">Plays</th><th class="n">Open</th><th>Record</th><th class="n">Units</th><th class="n">ROI %</th><th class="n">Avg EV %</th><th class="n">Avg CLV (pts)</th><th class="n">Beat close</th><th class="n">Flat P/L</th><th class="n">¼ Kelly P/L</th>${run?'<th class="n">Flat to date</th><th class="n">¼ Kelly to date</th>':''}</tr>`;
- const t=w&&w.total;
- document.getElementById('p3').innerHTML=t&&t.plays?`<div class="tiles">${tile(t.graded?t.record:'0-0','record')}${tile(t.graded?(t.units>0?'+':'')+t.units:'–','units')}${tile(opt(t.roi,v=>(v>0?'+':'')+v+'%'),'ROI')}${tile(opt(m.avg_ev,v=>v+'%'),'avg EV at bet')}${tile(opt(t.avg_clv,v=>(v>0?'+':'')+v.toFixed(2)),'avg CLV (pts)')}${tile(opt(t.beat_close,v=>v.toFixed(0)+'%'),'plays beating the close')}${tile(t.graded?sm(t.flat_pl):'–','flat P/L ($50 a play)')}${tile(t.graded?sm(t.kelly_pl):'–','¼ Kelly P/L ($5k bank, $100 cap)')}</div>
- <table style="margin-bottom:14px">${head('Week',1)}${w.weeks.map(r=>row(r.week,r,1)).join('')}</table>
- <table style="margin-bottom:8px">${head('Prop')}${w.props.map(r=>row(PROP[r.market]||r.market,r)).join('')}</table>
- <div class="tag">CLV compares the price you logged with FanDuel's last price before kickoff, in implied-probability points; positive means you beat the close. If the line moved, a play beats the close when it moved your way. Weeks run Tuesday to Monday. Flat = $50 a play. ¼ Kelly = a quarter of the Kelly stake on a fixed $5,000 bankroll, capped at $100 a play.</div>`
- :'<div class="empty">No plays logged yet.</div>';
- LAST=d;
-}
-let LAST=null;
-let KD=null;
-async function kalshi(){
- const el=document.getElementById('p7');
- try{KD=await (await fetch('/api/kalshi')).json()}catch(e){el.innerHTML='<div class="empty">Could not load the Kalshi tracker.</div>';return}
- kalshiRender();
-}
 function nbaFade(n){
  if(!n)return '';if(n.error)return `<div class="err">NBA spread fade: ${n.error}</div>`;
  const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', am=v=>v===''||v==null?'–':(v>0?'+':'')+Math.round(v), ln=v=>v===''||v==null?'–':(v>0?'+':'')+v, K=n.kalshi, F=n.fanduel;
@@ -237,25 +200,8 @@ function nbaLive(n){
  <tr><td class="n">${n.bets}</td><td class="n">${n.settled}</td><td class="n">${n.settled?n.w+'-'+(n.settled-n.w):'–'}</td><td class="n">${n.settled?sgn(n.units,2):'–'}</td><td class="n">${n.roi!=null?sgn(n.roi)+'%':'–'}</td><td class="n">${n.avg_edge!=null?sgn(n.avg_edge)+'%':'–'}</td><td class="n">${n.avg_edge_5m!=null?sgn(n.avg_edge_5m)+'%':'–'}</td><td class="n">${n.still_offered_pct!=null?n.still_offered_pct+'%':'–'}</td><td>FD ${n.by_book.fanduel} · DK ${n.by_book.draftkings} · Fanatics ${n.by_book.fanatics}</td></tr></table>
  ${n.rows.length?`<table style="margin-bottom:18px"><tr><th>Logged</th><th>Game</th><th>Bet</th><th>Book</th><th class="n">Price</th><th class="n">Kalshi</th><th class="n">Edge</th><th class="n">Next poll</th><th class="n">Edge 5m</th><th>Result</th><th class="n">P/L</th></tr>${n.rows.map(r=>`<tr><td>${new Date(r.logged_at).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} <span class="tag">(${r.min_in}m in)</span></td><td>${r.event.slice(17,20)} @ ${r.event.slice(20,23)}</td><td>${r.team}</td><td>${bk[r.book]||r.book}</td><td class="n">${am(r.american)}</td><td class="n">${c(r.kalshi_fair)}</td><td class="n">${pc(r.edge)}</td><td class="n">${r.next_american!==''?am(r.next_american)+(r.still_offered==='1'?' ✓':' ✗'):'–'}</td><td class="n">${pc(r.edge_5m)}</td><td>${r.result||'open'}</td><td class="n">${r.pl!==''?sgn(+r.pl,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No live favourite bets yet.</div>'}`;
 }
-let KSUB=localStorage.ksub||'tennis';
-function ksub(x){KSUB=x;localStorage.ksub=x;kalshiRender()}
-function kalshiRender(){
- const el=document.getElementById('p7'), k=KD; if(!k)return;
- const big=(document.getElementById('kbig')||{}).checked;
- const c=v=>v==null?'–':Math.round(v*100)+'¢', pc=v=>v==null?'–':v.toFixed(1)+'%';
- const sumT=ph=>`<table style="margin-bottom:14px"><tr><th>${ph} rule</th><th>Side copied</th><th class="n">Orders</th><th class="n">Copy bets</th><th class="n">Settled</th><th class="n">Won vs implied</th><th class="n">P/L at next price (u)</th><th class="n">ROI next</th><th class="n">P/L at order price (u)</th><th class="n">ROI order</th></tr>${k.summary.filter(s=>s.phase===ph).map(s=>`<tr><td>${s.rule}</td><td>${s.side}</td><td class="n">${s.orders}</td><td class="n">${s.copy_bets}</td><td class="n">${s.settled}</td><td class="n">${s.settled?s.wins+' / '+s.settled+' vs '+pc(s.implied):'–'}</td><td class="n">${s.pl_next!=null?sgn(s.pl_next,2):'–'}</td><td class="n">${s.roi_next!=null?sgn(s.roi_next)+'%':'–'}</td><td class="n">${s.pl_own!=null?sgn(s.pl_own,2):'–'}</td><td class="n">${s.roi_own!=null?sgn(s.roi_own)+'%':'–'}</td></tr>`).join('')}</table>`;
- const rows=k.recent.filter(r=>!big||r.usd>=2500).slice(0,200);
- const seg=`<div class="seg"><button class="${KSUB!=='nba'?'on':''}" onclick="ksub('tennis')">Tennis</button><button class="${KSUB==='nba'?'on':''}" onclick="ksub('nba')">NBA</button></div>`;
- if(KSUB==='nba'){el.innerHTML=seg+nbaFade(k.nba);return}
- el.innerHTML=seg+`${k.error?`<div class="err">${k.error}</div>`:''}<div class="status">Paper tracking only, not picks, no alerts. Unusually large single Kalshi orders on Challenger / ITF matches (Kalshi trades are anonymous, so this is order size, not accounts). Tracker ${k.tracker_running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · ${k.total} orders logged since ${k.since?new Date(k.since).toLocaleString():'–'} · ${k.today} today.${k.unverified?` ${k.unverified} orders had no OddsPapi fixture to confirm the real start, so they are left out.`:''} In-play orders only: pre-match orders are no longer tracked (the Dec 10 backtest of 3,210 matches found no edge). In-play uses OddsPapi's start time (Kalshi's listed time is usually hours late).</div>
- <div class="tag" style="margin:8px 0">Copy bet = the first order per match that meets the rule, copied at the next same-side Kalshi price (incl. fee).</div>
- ${sumT('in-play')}
- <h3 style="font-size:15px;margin:18px 0 8px">Recent large in-play orders <label class="tag" style="margin-left:8px"><input type="checkbox" id="kbig" ${big?'checked':''} onchange="kalshiRender()"> $2,500+ only</label></h3>
- ${rows.length?`<table><tr><th>Time</th><th>Tier</th><th>Backed</th><th>vs</th><th>Side</th><th class="n">Size</th><th class="n">Price</th><th class="n">Pre-match</th><th>Phase</th><th>Rule</th><th class="n">Next price</th><th>Result</th><th class="n">P/L next (u)</th></tr>${rows.map(r=>`<tr><td>${new Date(r.trade_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})}</td><td>${r.tier}</td><td>${r.player}</td><td class="tag">${r.opponent}</td><td>${r.side||'–'}</td><td class="n">$${Math.round(r.usd).toLocaleString()}</td><td class="n">${c(r.price)}</td><td class="n">${c(r.pre_price)}</td><td>${r.in_play_est==='1'?'in-play':'pre-match'}</td><td class="tag">${r.rule}</td><td class="n">${c(r.next_price)}</td><td>${r.result||'open'}</td><td class="n">${r.pl_next!=null?sgn(r.pl_next,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty">No large orders match the filter yet.</div>'}`;
-}
-setInterval(()=>{if(!document.getElementById('p7').hidden)kalshi()},60000);
 setInterval(()=>{if(!document.getElementById('p8').hidden)nba()},60000);
-load();setInterval(load,60000);
+nba();
 const SLM={h2h:"Moneyline",spreads:"Spread",totals:"Total",player_threes:"3s made",player_assists:"Assists",player_points:"Points",player_rebounds:"Rebounds"};
 const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals')return `${r.pick} ${pt}`;return r.pick};
 const slT=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
