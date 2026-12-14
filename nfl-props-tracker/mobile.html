@@ -270,6 +270,13 @@ const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)
 const slT=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
 const slAg=(c,N)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'✓':'✗'}`).join(' · '):'no second source'};
 let SLSUB=localStorage.msl||'live';
+function slSigM(g){
+ if(!g)return '';
+ const V={waiting:'Waiting for graded flags',not_yet:'Not yet: band includes 0',positive_early:'Above 0, too few flags yet',positive:'Real edge: lower bound above 0',negative:'Losing: upper bound below 0'};
+ const f=x=>x==null?'–':(x>0?'+':'')+x.toFixed(2)+'%';
+ const li=(label,x,vd,tgt)=>`<div class="li"><div>${label}<div class="sub">${x?x.n:0}${tgt?' / '+g.target:''} flags · band ${x?f(x.lo)+' to '+f(x.hi):'–'}</div><div class="sub ${vd==='positive'?'pos':vd==='negative'?'neg':''}"${vd==='positive_early'?' style="color:#b7791f"':''}>${x&&x.lo>0?'✓ ':x&&x.hi<0?'✗ ':''}${V[vd]||''}</div></div><div class="r"><b>${x?f(x.mean):'–'}</b></div></div>`;
+ return `<h2>Is it a real edge yet?</h2><div class="list">${li('CLV vs sharp close',g.clv,g.clv_verdict,1)}${li('P/L per flag (ROI)',g.pl,g.pl_verdict,0)}</div><div class="note">95% band. Reliable once CLV's lower bound is above 0 with ${g.target}+ flags. P/L needs far more (1,000+).</div>`;
+}
 function slsub(x){SLSUB=x;localStorage.msl=x;loadStale()}
 async function loadStale(){
  const el=$('s-stale');let v;
@@ -289,6 +296,7 @@ async function loadStale(){
   <div class="sub">${r.game} · flagged ${slT(r.first_seen)} · ${slAg(r.confirm,N)}</div></div>`;
  if(SLSUB==='log'){el.innerHTML=seg+'<div class="note">Every stale line logged once per play, the first time it hit, newest first. Price = when first flagged.</div>'+((v.recent||[]).length?v.recent.slice(0,300).map(lcard).join(''):'<div class="empty">Nothing flagged yet.</div>');return}
  el.innerHTML=seg+`<div class="note">Pinnacle (game lines) and FanDuel (NBA props), vig removed, vs FanDuel, DraftKings and Fanatics at the same line. Paper only. ${v.running?'Running':'<span class="err">Not running</span>'} · last poll ${slT(st.last_poll)}${st.credits_left!=null?' · '+st.credits_left.toLocaleString()+' credits left':''}${st.error?` · <span class="err">failed: ${st.error}</span>`:''}</div>
+ ${slSigM(v.signal)}
  <h2>Live now (${b.length})</h2>${b.length?b.map(card).join(''):'<div class="empty">No stale lines right now.</div>'}
  <h2>CLV and P/L</h2><div class="list">${li('All flags on started games',s)}${(v.by_agree||[]).map(r=>li(r.group,r)).join('')}${(v.by_market||[]).map(r=>li(r.sport+' '+r.market,r)).join('')}</div>
  <div class="note">Right side: average CLV against the sharp close. P/L = 1 unit a flag at the price first flagged. Badge green = a second sharp source agrees, red = it disagrees.</div>`;

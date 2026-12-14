@@ -157,7 +157,7 @@ th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);white
 tr:last-child td{border-bottom:0}tr:hover td{background:color-mix(in srgb,var(--acc) 5%,transparent)}
 th{font-size:11px;color:var(--acc);font-weight:700;text-transform:uppercase;letter-spacing:.05em;background:color-mix(in srgb,var(--acc) 7%,transparent)}th.n,td.n{text-align:center;font-variant-numeric:tabular-nums}
 th+th,td+td{border-left:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
-.pos{color:var(--pos)}.neg{color:var(--neg)}.tag{font-size:11px;color:var(--mute)}
+.pos{color:var(--pos)}.neg{color:var(--neg)}.warn{color:var(--warn)}.tag{font-size:11px;color:var(--mute)}
 input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);text-align:center}
 .empty{color:var(--mute);padding:36px;text-align:center;background:var(--card);border-radius:14px;box-shadow:var(--shadow)}
 </style></head><body>
@@ -316,6 +316,17 @@ const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)
 const slT=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
 const slAgree=(c,N)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'<span class="pos">✓</span>':'<span class="neg">✗</span>'} <span class="tag">${c[b]>0?'+':''}${c[b]}%</span>`).join(' · '):'<span class="tag">–</span>'};
 let SLSUB='live';
+const SLV={waiting:['Waiting for graded flags',''],not_yet:['Not yet: the band still includes 0',''],positive_early:['Lower bound above 0, but too few flags to trust yet','warn'],positive:['Real edge: lower bound above 0','pos'],negative:['Losing: upper bound below 0','neg']};
+function slSignal(g){
+ if(!g)return '';
+ const f=(x,d=2)=>x==null?'–':(x>0?'+':'')+x.toFixed(d)+'%';
+ const row=(label,x,vd,unit,note)=>{const [t,c]=SLV[vd]||['',''], n=x?x.n:0, pct=Math.min(100,100*n/g.target);
+  return `<tr><td><b>${label}</b><div class="tag">${note}</div></td><td class="n">${n}${unit?'':' / '+g.target}<div style="height:6px;border-radius:3px;background:var(--line);margin-top:4px;width:110px"><div style="height:6px;border-radius:3px;width:${pct}%;background:${n>=g.target?'var(--pos)':'var(--acc)'}"></div></div></td><td class="n"><b>${x?f(x.mean):'–'}</b></td><td class="n">${x?f(x.lo)+' to '+f(x.hi):'–'}</td><td><span class="${c}" style="font-weight:600">${x&&x.lo>0?'✓ ':x&&x.hi<0?'✗ ':'… '}${t}</span></td></tr>`};
+ return `<h3 class="sec">Is it a real edge yet?</h3><table style="margin-bottom:6px"><tr><th>Measure</th><th class="n">Flags</th><th class="n">Mean</th><th class="n">95% band</th><th>Verdict</th></tr>
+ ${row('CLV vs sharp close',g.clv,g.clv_verdict,0,'The main test. Needs about '+g.target+' flags with a close.')}
+ ${row('P/L per flag (ROI)',g.pl,g.pl_verdict,1,'Much noisier than CLV: expect 1,000+ graded flags before this band clears 0.')}</table>
+ <div class="tag">The band is the mean plus or minus 1.96 standard errors. The scanner is a reliable signal once the CLV band's lower bound is above 0 with ${g.target}+ flags.</div>`;
+}
 function slsub(x){SLSUB=x;stale()}
 async function stale(){
  const el=document.getElementById('p9');let v;
@@ -329,6 +340,7 @@ async function stale(){
  if(SLSUB==='log'){el.innerHTML=seg+`<div class="status" style="margin-bottom:10px">Every stale line the scanner has logged, once per play (the first time it hit; later hits at other books or numbers are not logged), newest first. Price = the price when first flagged; CLV against the sharp close; units at 1u a flag.</div>`+logT;return}
  el.innerHTML=seg+`<div class="status">Pinnacle (game lines: NBA, NFL, NHL, NCAAB) and FanDuel (NBA 3s, assists, points, rebounds) with the vig taken out, against FanDuel, DraftKings and Fanatics at the same line. Flags a price at least ${v.min_ev.game}% (game lines) or ${v.min_ev.prop}% (props) better than fair. Paper only.
  Scanner ${v.running?'<span class="pos">running</span>':'<span class="neg">not running</span>'} · last poll ${slT(st.last_poll)} (every 5 min; props from 3 h before tip)${st.credits_used_poll!=null?` · ${st.credits_used_poll} credits that poll`:''}${st.credits_left!=null?` · ${st.credits_left.toLocaleString()} credits left`:''}${st.error?` · <span class="err">failed: ${st.error}</span>`:''}</div>
+ ${slSignal(v.signal)}
  <h3 class="sec">Live now (${b.length})</h3>
  ${b.length?`<table><tr><th>Start</th><th>Game</th><th>Market</th><th>Pick</th><th>Book</th><th class="n">Price</th><th class="n">Fair</th><th class="n">EV %</th><th>Second sharp source</th><th class="n">Book / sharp updated</th><th>Flagged since</th></tr>${b.map(r=>`<tr><td>${slT(r.commence)}</td><td><span class="tag">${r.sport}</span> ${r.game}</td><td>${SLM[r.market]||r.market}</td><td><b>${slPick(r)}</b></td><td>${N[r.book]||r.book}${r.repeat?' <span class="tag">already logged</span>':''}</td><td class="n"><b>${odds(r.price)}</b></td><td class="n">${odds(r.fair_odds)} <span class="tag">${r.fair}%</span></td><td class="n">${sgn(r.ev)}</td><td>${slAgree(r.confirm,N)}</td><td class="n tag">${r.book_age} / ${r.sharp_age} min ago</td><td class="tag">${slT(r.first_seen)}</td></tr>`).join('')}</table>`:'<div class="empty">No stale lines right now.</div>'}
  <h3 class="sec">CLV and P/L</h3>

@@ -476,6 +476,37 @@ def agree(c):
     return "yes" if any(v > 0 for v in c.values()) else "no"
 
 
+SIGNAL_N = 250  # flags with a sharp close before CLV is judged (about 200-300 for significance)
+
+
+def ci95(xs):
+    """Mean and 95% confidence band (normal approximation, mean +/- 1.96 standard errors). None below 2 values."""
+    n = len(xs)
+    if n < 2:
+        return None
+    m = sum(xs) / n
+    sd = (sum((x - m) ** 2 for x in xs) / (n - 1)) ** 0.5
+    h = 1.96 * sd / n ** 0.5
+    return {"n": n, "mean": round(m, 3), "lo": round(m - h, 3), "hi": round(m + h, 3)}
+
+
+def signal(rs):
+    """Running CLV and P/L tracker for the dashboard: is the edge real yet?"""
+    clv = [c for c in (_f(r.get("clv")) for r in rs) if c is not None]
+    pl = [100 * _f(r["profit"]) for r in rs if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None]
+    c, p = ci95(clv), ci95(pl)
+    def verdict(x, need):
+        if x is None:
+            return "waiting"
+        if x["lo"] > 0:
+            return "positive" if x["n"] >= need else "positive_early"
+        if x["hi"] < 0:
+            return "negative"
+        return "not_yet"
+    return {"target": SIGNAL_N, "clv": c, "pl": p, "clv_verdict": verdict(c, SIGNAL_N),
+            "pl_verdict": verdict(p, SIGNAL_N), "logged": len(rs)}
+
+
 def summarise(rs):
     clv = [_f(r.get("clv")) for r in rs]
     clv = [c for c in clv if c is not None]
@@ -520,7 +551,7 @@ def view(now=None):
     by_agree = [dict(group=lab[k], **summarise([r for r in done if r["agree"] == k])) for k in ("yes", "no", "")]
     return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
             "min_ev": {k: 100 * v for k, v in MIN_EV.items()},
-            "summary": summarise(done), "open": len(rows) - len(done),
+            "summary": summarise(done), "signal": signal(done), "open": len(rows) - len(done),
             "by_market": sorted([dict(sport=s, market=m, **summarise(g)) for (s, m), g in groups.items()],
                                 key=lambda x: -x["n"]),
             "by_agree": [x for x in by_agree if x["n"]],
