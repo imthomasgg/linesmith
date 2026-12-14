@@ -52,7 +52,8 @@ MKT = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_three
        "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
 COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
-        "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at"]
+        "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
+NEW = []  # plays logged for the first time this poll: each gets a phone alert
 STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
 
 
@@ -108,9 +109,11 @@ def amer(p):
 
 def quotes(ev, kind):
     """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point)."""
-    out = {}
+    out, links, pages = {}, {}, {}
     for b in ev.get("bookmakers", []):
         q = out.setdefault(b["key"], {})
+        if b.get("link"):
+            pages[b["key"]] = b["link"]
         for m in b.get("markets", []):
             up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
             for o in m.get("outcomes", []):
@@ -119,6 +122,9 @@ def quotes(ev, kind):
                 player = o.get("description", "") if kind == "prop" else ""
                 if o.get("price") is not None:
                     q[(m["key"], player, o["name"], pt)] = (float(o["price"]), up)
+                    if o.get("link"):
+                        links[(b["key"], (m["key"], player, o["name"], pt))] = o["link"]
+    out["_links"], out["_pages"] = links, pages  # bet slip link per outcome; the game's page per book (fallback)
     return out
 
 
@@ -186,7 +192,8 @@ def scan_event(ev, kind, now):
             mkt, player, name, pt = key
             flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
                           "book_age": now - up, "sharp_age": now - q[sharp][key][1],
-                          "market": mkt, "player": player, "pick": name, "point": pt})
+                          "market": mkt, "player": player, "pick": name, "point": pt,
+                          "link": q["_links"].get((book, key)) or q["_pages"].get(book) or ""})
     return flags, q
 
 
@@ -251,8 +258,9 @@ def record(rows, ev, sport, kind, flags, q, now):
                            "pick": fl["pick"], "point": "" if fl["point"] is None else fl["point"], "book": fl["book"],
                            "price": int(fl["price"]), "fair": round(fl["fair"], 4), "ev": round(100 * fl["ev"], 2),
                            "confirm": json.dumps(fl["confirm"]), "first_seen": iso(now), "polls": 0,
-                           "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2)}
+                           "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2), "link": fl["link"]}
             logged[play(r)] = r
+            NEW.append(dict(r, fair_odds=amer(fl["fair"]), confirm=fl["confirm"]))
         r["last_seen"], r["polls"] = iso(now), int(r.get("polls") or 0) + 1
         if 100 * fl["ev"] > float(r["best_ev"]):
             r["best_price"], r["best_ev"] = int(fl["price"]), round(100 * fl["ev"], 2)
@@ -393,6 +401,50 @@ def grade(rows, now=None, sport_scores=None):
     return n
 
 
+# ---------------------------------------------------------------- alerts
+def pick_text(r):
+    pt = None if r.get("point") in ("", None) else float(r["point"])
+    if r.get("player"):
+        return f"{r['player']} {r['pick']} {pt:g} {MKT.get(r['market'], r['market'])}"
+    if r["market"] == "spreads":
+        return f"{r['pick']} {pt:+g}"
+    if r["market"] == "totals":
+        return f"{r['pick']} {pt:g}"
+    return f"{r['pick']} ML"
+
+
+def alert_text(r):
+    a = lambda x: f"{int(float(x)):+d}"
+    from zoneinfo import ZoneInfo
+    start = datetime.fromtimestamp(ts(r["commence"]), ZoneInfo("America/New_York")).strftime("%a %-I:%M %p ET")
+    conf = " · ".join(f"{NAMES.get(b, b)} {'✓' if v > 0 else '✗'}" for b, v in (r.get("confirm") or {}).items())
+    line = (f"🔔 **{pick_text(r)} {a(r['price'])}** at {NAMES.get(r['book'], r['book'])} · EV +{float(r['ev']):.1f}% "
+            f"(fair {a(r['fair_odds'])})\n{r['sport']} · {r['game']} · {start}" + (f" · {conf}" if conf else ""))
+    return line + (f"\n[Open bet slip](<{r['link']}>)" if r.get("link") else "")
+
+
+def alert(new):
+    """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
+    Uses STALE_WEBHOOK if set (a channel just for these), else the server's DISCORD_WEBHOOK."""
+    url = os.environ.get("STALE_WEBHOOK") or os.environ.get("DISCORD_WEBHOOK")
+    if not url or not new:
+        return
+    msgs, cur = [], ""
+    for r in sorted(new, key=lambda r: -float(r["ev"])):
+        t = alert_text(r)
+        if len(cur) + len(t) > 1900:
+            msgs.append(cur); cur = ""
+        cur += ("\n\n" if cur else "") + t
+    msgs.append(cur)
+    for m in msgs:
+        try:
+            req = urllib.request.Request(url, data=json.dumps({"content": m}).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
+            urllib.request.urlopen(req, timeout=15).close()
+        except Exception as e:
+            log(f"alert failed: {type(e).__name__}: {e}")
+
+
 # ---------------------------------------------------------------- polling
 def poll(rows=None, now=None):
     now = now or time.time()
@@ -400,7 +452,8 @@ def poll(rows=None, now=None):
     STATUS["credits_used_poll"], board, errors = 0, [], []
     books = ",".join(TARGETS + [GAME_SHARP] + GAME_CONFIRM)
     for sk, sport in SPORTS.items():
-        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american")
+        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american",
+                  includeLinks="true")
         if evs is None:
             errors.append(f"{sport} game lines"); continue
         for ev in evs:
@@ -417,12 +470,14 @@ def poll(rows=None, now=None):
         if not (now < start <= now + PROPS_HOURS * 3600):
             continue
         ev = get(f"basketball_nba/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(PROP_MARKETS),
-                 oddsFormat="american")
+                 oddsFormat="american", includeLinks="true")
         if ev is None:
             errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
         flags, q = scan_event(ev, "prop", now)
         board += record(rows, ev, "NBA", "prop", flags, q, now)
     save_log(rows)
+    alert(NEW[:])
+    NEW.clear()
     board.sort(key=lambda b: -b["ev"])
     STATUS.update(last_poll=iso(now), error="; ".join(errors) or None)
     os.makedirs(TRACK, exist_ok=True)
