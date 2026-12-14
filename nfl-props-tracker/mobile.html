@@ -76,14 +76,12 @@ a{color:var(--acc)}</style></head><body>
 <main>
 <section id="s-nfl"><div class="seg"><button id="ns-plays" class="on" onclick="nsub('plays')">Plays</button><button id="ns-res" onclick="nsub('res')">Results</button></div><div id="s-plays"></div><div id="s-results" hidden><div id="s-week"></div><div id="s-res2"></div></div></section>
 <section id="s-nba" hidden></section>
-<section id="s-tennis" hidden><div class="seg"><button id="ts-open" class="on" onclick="tsub('open')">Open longshots</button><button id="ts-res" onclick="tsub('res')">Results</button></div><div id="s-topen"></div><div id="s-tres" hidden></div></section>
 <section id="s-kalshi" hidden></section>
 <section id="s-stale" hidden></section>
 </main>
 <nav>
 <button id="n-nfl" class="on" onclick="go('nfl')"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>NFL</button>
 <button id="n-nba" onclick="go('nba')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3v18"/></svg>NBA</button>
-<button id="n-tennis" onclick="go('tennis')"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6c3.5 3.5 3.5 9.3 0 12.8M18.4 5.6c-3.5 3.5-3.5 9.3 0 12.8"/></svg>Tennis</button>
 <button id="n-kalshi" onclick="go('kalshi')"><svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-8M15 8h5v5"/></svg>Kalshi</button>
 <button id="n-stale" onclick="go('stale')"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg>Stale</button>
 </nav>
@@ -97,7 +95,7 @@ a{color:var(--acc)}</style></head><body>
 </div></div>
 <script>
 const PROP={pass_yds:"Pass yds",pass_att:"Pass att",pass_cmp:"Completions",pass_tds:"Pass TDs",rush_yds:"Rush yds",rush_att:"Rush att",rec:"Receptions",rec_yds:"Rec yds",rush_rec_yds:"Rush+rec yds",anytime_td:"Anytime TD"};
-const TITLES={nfl:"NFL",nba:"NBA live favourites",tennis:"Tennis",kalshi:"Kalshi paper logs",stale:"Stale lines"};
+const TITLES={nfl:"NFL",nba:"NBA live favourites",kalshi:"Kalshi paper logs",stale:"Stale lines"};
 const $=id=>document.getElementById(id);
 const odds=o=>o==null||o===""||isNaN(o)?"–":(o>0?"+":"")+Math.round(o);
 const sg=(v,d=1,suf='')=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}${suf}</span>`;
@@ -108,12 +106,11 @@ function pick(r){return r.market==="anytime_td"?(r.side==="over"?"Scores a TD":"
 const S={bank:+(localStorage.bank||1000),flat:+(localStorage.flat||1),sizing:localStorage.sizing||'q'};
 function stakeFrac(r){const k=r.kelly||0;return S.sizing==='f'?S.flat/100:Math.min(.02,k*(S.sizing==='h'?.5:.25))}
 const SZ={q:'¼ Kelly',h:'½ Kelly',f:'Flat'};
-let D=null,T=null,tab=localStorage.mtab||'nfl',rsub='all',TS=localStorage.mts||'open',NS=localStorage.mns||'plays';
-if(tab==='week'||tab==='results'){tab='nfl';NS='res'}if(tab==='plays')tab='nfl';if(tab==='tres'){tab='tennis';TS='res'}
-function go(t){tab=t;localStorage.mtab=t;['nfl','nba','tennis','kalshi','stale'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='nfl')nsub(NS);if(t==='nba')loadNba();if(t==='tennis')tsub(TS);if(t==='kalshi')loadKalshi();if(t==='stale')loadStale()}
+let D=null,tab=localStorage.mtab||'nfl',NS=localStorage.mns||'plays';
+if(tab==='week'||tab==='results'){tab='nfl';NS='res'}if(tab==='plays')tab='nfl';if(tab==='tennis'||tab==='tres')tab='nfl'
+function go(t){tab=t;localStorage.mtab=t;['nfl','nba','kalshi','stale'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='nfl')nsub(NS);if(t==='nba')loadNba();if(t==='kalshi')loadKalshi();if(t==='stale')loadStale()}
 function nsub(x){NS=x;localStorage.mns=x;$('s-plays').hidden=x!=='plays';$('s-results').hidden=x!=='res';$('ns-plays').classList.toggle('on',x==='plays');$('ns-res').classList.toggle('on',x==='res')}
 async function loadNba(){let n;try{n=await (await fetch('/api/nba')).json()}catch(e){$('s-nba').innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}$('s-nba').innerHTML=props3M(n.props3)+nbaLiveM(n)}
-function tsub(x){TS=x;localStorage.mts=x;$('s-topen').hidden=x!=='open';$('s-tres').hidden=x!=='res';$('ts-open').classList.toggle('on',x==='open');$('ts-res').classList.toggle('on',x==='res');x==='open'?loadTennis():loadTres()}
 function tiles(a){return `<div class="tiles">${a.map(([v,l])=>`<div class="tile"><b>${v}</b><span>${l}</span></div>`).join('')}</div>`}
 function plays(){
  const a=D.active;
@@ -153,28 +150,6 @@ function week(){
  `<h2>By week</h2><div class="list">${w.weeks.map(r=>li(r.week,r)).join('')}</div><h2>By prop</h2><div class="list">${w.props.map(r=>li(prop(r.market),r)).join('')}</div>
  <div class="note">CLV = FanDuel's last pregame price vs the price logged, in implied-probability points. Weeks run Tuesday to Monday. Flat = $50 a play; ¼ Kelly on a fixed $5,000 bankroll, max $100 a play.</div>`;
 }
-async function loadTennis(){try{T=await (await fetch('/api/tennis')).json()}catch(e){return}tennis()}
-function tennis(){
- if(!T){$('s-topen').innerHTML='<div class="empty">Loading…</div>';return}
- if(!T.available){$('s-topen').innerHTML='<div class="empty">Tennis tracker not found.</div>';return}
- const src=rsub==='tour'?'tour':'lowtier', x=T[src]||T.lowtier, s=x.summary, L=T.last||{};
- const res=r=>r.result==='dog_won'?'<span class="badge win">DOG WON</span>':r.result==='fav_won'?'<span class="badge other">FAV WON</span>':r.result?`<span class="badge other">${r.result.toUpperCase()}</span>`:'<span class="badge open">OPEN</span>';
- const when=c=>c?new Date(c).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'';
- const elo=r=>r.fav_elo!=null||r.dog_elo!=null?`<span class="chip">Elo ${r.fav_elo??'–'} / ${r.dog_elo??'–'}${r.elo_dog_pct!=null?' · dog '+r.elo_dog_pct+'%':''}${(r.fav_elo_n&&r.fav_elo_n<20)||(r.dog_elo_n&&r.dog_elo_n<20)?' · thin':''}</span>`:'';
- const card=r=>`<div class="card ${r.result==='dog_won'?'win':r.result==='fav_won'?'loss':r.result?'other':''}">
-  <div class="row"><div class="sub">${r.tier?r.tier+' · ':''}${(r.tournament||'').replace(/ Men Singles| Women Singles/,'')}</div>${res(r)}</div>
-  <div class="row" style="margin-top:6px"><div class="who">${r.dog}</div><div class="big">${odds(r.dog_price)}</div></div>
-  <div class="sub">vs ${r.favorite} ${odds(r.fav_price)} · ${when(r.commence)}</div>
-  <div class="chips">${(r.flags||[]).filter(f=>f!=='utr_close').map(f=>`<span class="chip flag">${f.replace(/_/g,' ')}</span>`).join('')}${elo(r)}${r.last_dog_price&&r.last_dog_price!=r.dog_price?`<span class="chip">Now ${odds(r.last_dog_price)}</span>`:''}${r.profit!==''&&r.profit!=null?`<span class="chip">${sg(+r.profit,2)}u</span>`:''}</div>
- </div>`;
- $('s-topen').innerHTML=`<div class="seg"><button class="${rsub!=='tour'?'on':''}" onclick="rsub='low';tennis()">Challenger / ITF</button><button class="${rsub==='tour'?'on':''}" onclick="rsub='tour';tennis()">ATP / WTA</button></div>`+
- tiles([[s.logged,'flagged'],[s.graded?s.dog_wins+'/'+s.graded:'–','dogs won'],[s.graded?sg(s.units,2):'–','paper units']])+
- `<div class="note">Paper tracker, not picks: FanDuel underdogs at +500 or longer, soonest start first; warning signs on the favourite show as chips. Elo fav / dog is the internal rating, for information only (not a sign); "thin" = under 20 rated matches.${x.hidden?` ${x.hidden} without a sign are hidden but still tracked.`:''}${T.quota?` OddsPapi ${T.quota[0]}/${T.quota[1]} this month.`:''}${T.error?` <span class="err">${T.error}</span>`:''}</div>`+
- (x.rows.length?(()=>{const op=x.rows.filter(r=>!r.result),gd=x.rows.filter(r=>r.result);return '<h2>Open ('+op.length+')</h2>'+(op.length?op.map(card).join(''):'<div class="empty">No open longshots.</div>')+(gd.length?'<div class="note">'+gd.length+' graded: see the Tennis W/L tab.</div>':'')})():`<div class="empty">No longshots yet.<br>Last scan ${rsub==='tour'?(L.tour_scan||'pending'):(L.lowtier_scan||'pending')}.</div>`)+
- (x.unflagged_open&&x.unflagged_open.length?`<h2 onclick="SHOWALL=!SHOWALL;tennis()" style="cursor:pointer">${SHOWALL?'▾':'▸'} ${x.unflagged_open.length} open with no sign yet</h2>${SHOWALL?x.unflagged_open.map(card).join(''):''}`:'');
-}
-let SHOWALL=false;
-const TROPEN=new Set();
 let KD=null,KF={pre:false,big:false};
 async function loadKalshi(){try{KD=await (await fetch('/api/kalshi')).json()}catch(e){$('s-kalshi').innerHTML='<div class="empty">Could not load the Kalshi tracker.</div>';return}kalshiM()}
 function kTog(k){KF[k]=!KF[k];kalshiM()}
@@ -234,34 +209,9 @@ function kalshiM(){
  el.innerHTML=seg+(k.error?`<div class="note err">${k.error}</div>`:'')+`<div class="note">Paper tracking only, no alerts. Large single Kalshi orders on Challenger / ITF (anonymous, so size not accounts). Tracker ${k.tracker_running?'running':'<span class="err">not running</span>'} · ${k.total} logged · ${k.today} today.${k.unverified?` ${k.unverified} with no OddsPapi start (left out).`:''} In-play orders only (pre-match dropped: no edge in the Dec 10 backtest). Copy bet = first order per match meeting the rule, at the next same-side price incl. fee.</div>`+sumL('in-play')+
  `<h2>Recent large in-play orders</h2><div class="seg"><button class="${KF.big?'on':''}" onclick="kTog('big')">$2,500+ only</button></div>`+(rows.length?rows.map(card).join(''):'<div class="empty">No large orders match the filter yet.</div>');
 }
-async function loadTres(){
- const el=$('s-tres');let t;
- try{t=await (await fetch('/api/tennis_results')).json()}catch(e){el.innerHTML='<div class="empty">Could not load tennis results.</div>';return}
- if(!t.available){el.innerHTML='<div class="empty">Tennis tracker not found.</div>';return}
- const g=t.graded||[],lv=t.live||{},now=Date.now(),by={};
- g.forEach(r=>by[r.source+'|'+r.match_id]=r);
- const g24=g.filter(r=>r.commence&&now-new Date(r.commence)<=864e5);
- const pc=v=>v==null?'–':v.toFixed(1)+'%';
- const card=r=>`<div class="card ${r.result==='dog_won'?'win':r.result==='fav_won'?'loss':'other'}">
-  <div class="row"><div class="sub">${r.tier||(r.source==='tour'?'ATP/WTA':'')} · ${(r.tournament||'').replace(/ Men Singles| Women Singles/,'')}</div><span class="badge ${r.result==='dog_won'?'win':'other'}">${r.result==='dog_won'?'DOG WON':r.result==='fav_won'?'FAV WON':String(r.result).toUpperCase()}</span></div>
-  <div class="row" style="margin-top:6px"><div class="who">${r.dog}</div><div class="big">${r.profit!==''&&r.profit!=null?sg(+r.profit,2)+'u':''}</div></div>
-  <div class="sub">vs ${r.favorite} ${odds(r.fav_price)} · ${r.commence?new Date(r.commence).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):''}</div>
-  <div class="chips"><span class="chip">Logged <b>${odds(r.dog_price)}</b></span><span class="chip">Close ${odds(r.close)}</span>${r.clv_pts!==''&&r.clv_pts!=null?`<span class="chip">CLV ${sg(+r.clv_pts,1)}</span>`:''}${(r.flags||[]).map(f=>`<span class="chip flag">${f.replace(/_/g,' ')}</span>`).join('')}</div></div>`;
- const li=l=>`<div>${l.group.replace(/_/g,' ')}<div class="sub">n ${l.n} · win ${pc(l.dog_win_pct)} vs close ${pc(l.close_pct)}</div></div><div class="r"><b>${sg(l.roi,1,'%')}</b><div class="sub">${sg(l.units,2)}u${l.clv!=null?' · CLV '+(l.clv>0?'+':'')+l.clv.toFixed(2):''}</div></div>`;
- const grp=(src,l)=>{const ps=src&&l.ids?l.ids.map(i=>by[src+'|'+i]).filter(Boolean).sort((a,b)=>(b.commence||'').localeCompare(a.commence||'')):null;
-  if(!ps)return `<div class="li">${li(l)}</div>`;const k=src+'|'+l.group;
-  return `<details class="grp" data-k="${k}"${TROPEN.has(k)?' open':''} ontoggle="this.open?TROPEN.add(this.dataset.k):TROPEN.delete(this.dataset.k)"><summary class="li">${li(l)}</summary><div class="grp-body">${ps.map(card).join('')}</div></details>`};
- const rep=(title,x,src)=>!x?'':x.error?`<h2>${title}</h2><div class="note err">${x.error}</div>`:`<h2>${title}</h2><div class="note">${x.logged} logged · ${x.graded} graded${src?' · tap a group to see its plays':''}</div>`+(x.lines.length?`<div class="list">${x.lines.map(l=>grp(src,l)).join('')}</div>`:'');
- el.innerHTML=(t.error?`<div class="note err">${t.error}</div>`:'')+`<div class="note">Paper results, not picks. Graded longshots that started in the last 24 hours, newest first, then the lowtier.py report summary.</div><h2>Last 24 hours (${g24.length} of ${g.length})</h2>`+(g24.length?g24.map(card).join(''):'<div class="empty">No plays graded from the last 24 hours.<br>Open a group below for older ones.</div>')+rep('Live: Challenger / ITF',lv.lowtier,'lowtier')+rep('Live: ATP / WTA',lv.tour,'tour')+rep('Backtests combined',t.backtest)+'<div class="note">"close" = FanDuel implied dog win % at the start. A sign only matters if win % clearly beats close over a few hundred matches.</div>';
-}
-async function saveUtr(inp){
- const ins=inp.parentElement.querySelectorAll('input.utr');
- await fetch('/api/utr',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({source:inp.dataset.src,match_id:inp.dataset.id,fav_utr:ins[0].value,dog_utr:ins[1].value})});
- if(ins[0].value&&ins[1].value)loadTennis();
-}
-function render(){if(!D)return;const s=D.state;$('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');plays();results();week();if(tab==='tennis')tennis()}
+function render(){if(!D)return;const s=D.state;$('status').innerHTML=(s.scanning?'Scanning… ':'')+(s.last_scan?`Last scan ${s.last_scan}`:'')+(s.next_scan?` · next ${s.next_scan}`:'')+(s.last_error?` · <span class="err">${s.last_error}</span>`:'');plays();results();week()}
 async function load(){try{D=await (await fetch('/api')).json();render()}catch(e){$('status').innerHTML='<span class="err">Can\'t reach the dashboard. Is the PC on and Tailscale connected?</span>'}}
-function refresh(){load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()}
+function refresh(){load();if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()}
 function openSheet(){$('bank').value=S.bank;$('flat').value=S.flat;$('sizing').value=S.sizing;$('sheet').hidden=false}
 function closeSheet(){S.bank=+$('bank').value||0;S.flat=+$('flat').value||0;S.sizing=$('sizing').value;localStorage.bank=S.bank;localStorage.flat=S.flat;localStorage.sizing=S.sizing;$('sheet').hidden=true;render()}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
@@ -301,5 +251,5 @@ async function loadStale(){
  <h2>CLV and P/L</h2><div class="list">${li('All flags on started games',s)}${(v.by_agree||[]).map(r=>li(r.group,r)).join('')}${(v.by_market||[]).map(r=>li(r.sport+' '+r.market,r)).join('')}</div>
  <div class="note">Right side: average CLV against the sharp close. P/L = 1 unit a flag at the price first flagged. Badge green = a second sharp source agrees, red = it disagrees.</div>`;
 }
-go(tab);load();setInterval(()=>{load();if(tab==='tennis')(TS==='open'?loadTennis():loadTres());if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()},60000);
+go(tab);load();setInterval(()=>{load();if(tab==='kalshi')loadKalshi();if(tab==='nba')loadNba();if(tab==='stale')loadStale()},60000);
 </script></body></html>
