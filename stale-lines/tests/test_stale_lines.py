@@ -69,7 +69,17 @@ def fake_get(path, **p):
 
 
 S.get = fake_get
+sent = []
+S.alert = lambda new: sent.append(new)
+game["bookmakers"][2]["markets"][0]["outcomes"][1]["link"] = "https://dk.example/slip?a=1"  # DK Away ML bet slip
+game["bookmakers"][2]["link"] = "https://dk.example/event/1"
 board = S.poll(now=NOW)
+assert sorted(len(x) for x in sent) == [0, 3] or [len(x) for x in sent] == [3], sent  # one alert batch, 3 new plays
+links = {r["market"]: r["link"] for r in sent[0]}
+assert links == {"h2h": "https://dk.example/slip?a=1", "spreads": "https://dk.example/event/1", "player_threes": ""}, links
+txt = S.alert_text(next(r for r in sent[0] if r["market"] == "h2h"))
+assert "Away ML +150" in txt and "DraftKings" in txt and "[Open bet slip](<https://dk.example/slip?a=1>)" in txt, txt
+sent.clear()
 assert "basketball_nba/events/e2/odds" not in calls, calls
 got = {(b["book"], b["market"], b["pick"], b["point"]) for b in board}
 assert got == {("draftkings", "h2h", "Away", None), ("draftkings", "spreads", "Home", -3.5),
@@ -87,6 +97,7 @@ board = S.poll(now=NOW + 300)
 rows = S.load_log()
 assert len(rows) == 3, rows.keys()  # Away ML at FanDuel is the same play as DraftKings': shown live, not logged
 assert any(b["book"] == "fanduel" and b.get("repeat") for b in board), board
+assert sent == [[]], sent  # second poll: nothing new, no alert (repeats never alert)
 spr = next(r for r in rows.values() if r["market"] == "spreads")
 assert spr["price"] == "110" and spr["polls"] == "2" and float(spr["clv"]) > float(spr["ev"]) > 0, spr
 assert float(spr["best_ev"]) == float(spr["clv"]), spr

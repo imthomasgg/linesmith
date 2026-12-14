@@ -141,6 +141,7 @@ function closeSheet(){$('sheet').hidden=true}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 const SLM={h2h:"Moneyline",spreads:"Spread",totals:"Total",player_threes:"3s made",player_assists:"Assists",player_points:"Points",player_rebounds:"Rebounds"};
 const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals')return `${r.pick} ${pt}`;return r.pick};
+const slA=r=>r.link?`<a href="${r.link}" target="_blank" rel="noopener" style="color:inherit">${slPick(r)} ↗</a>`:slPick(r);
 const slT=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
 const slAg=(c,N)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'✓':'✗'}`).join(' · '):'no second source'};
 let SLSUB=localStorage.msl||'live';
@@ -158,14 +159,14 @@ async function loadStale(){
  if(v.error&&!v.status){el.innerHTML=`<div class="note err">${v.error}</div>`;return}
  const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[];
  const card=r=>`<div class="card"><div class="row"><div class="sub">${r.sport} · ${slT(r.commence)} · ${SLM[r.market]||r.market}</div><span class="badge ${r.agree==='yes'?'win':r.agree==='no'?'loss':'other'}">+${r.ev.toFixed(1)}%</span></div>
-  <div class="row" style="margin-top:6px"><div class="who">${slPick(r)}</div><div class="big">${odds(r.price)}</div></div>
+  <div class="row" style="margin-top:6px"><div class="who">${slA(r)}</div><div class="big">${odds(r.price)}</div></div>
   <div class="sub">${N[r.book]||r.book}${r.repeat?' (already logged)':''} · fair ${odds(r.fair_odds)} (${r.fair}%) · ${slAg(r.confirm,N)}</div>
   <div class="sub">${r.game} · book updated ${r.book_age} min ago · flagged ${slT(r.first_seen)}</div></div>`;
  const li=(l,r)=>`<div class="li"><div>${l}<div class="sub">${r.n} flags · EV ${r.avg_ev!=null?sg(r.avg_ev,1,'%'):'–'} · lasted ${r.median_life??'–'} min</div><div class="sub">${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${r.avg_clv!=null?sg(r.avg_clv,2,'%'):'–'}</b><div class="sub">${r.beat_close!=null?r.beat_close+'% beat close':''}</div></div></div>`;
  const seg=`<div class="seg"><button class="${SLSUB==='live'?'on':''}" onclick="slsub('live')">Live</button><button class="${SLSUB==='log'?'on':''}" onclick="slsub('log')">Logged (${v.logged||0})</button></div>`;
  const res=r=>r.result==='win'?'win':r.result==='loss'?'loss':r.result?'other':'open';
  const lcard=r=>`<div class="card ${r.result==='win'?'win':r.result==='loss'?'loss':r.result?'other':''}"><div class="row"><div class="sub">${r.sport} · ${slT(r.commence)} · ${SLM[r.market]||r.market}</div><span class="badge ${res(r)}">${r.result?r.result.toUpperCase():'OPEN'}</span></div>
-  <div class="row" style="margin-top:6px"><div class="who">${slPick(r)}</div><div class="big">${odds(+r.price)}</div></div>
+  <div class="row" style="margin-top:6px"><div class="who">${slA(r)}</div><div class="big">${odds(+r.price)}</div></div>
   <div class="sub">${N[r.book]||r.book} · EV ${sg(+r.ev,1,'%')} at flag · CLV ${r.clv!==''&&r.clv!=null?sg(+r.clv,2,'%'):'–'}${r.profit!==''&&r.profit!=null?' · '+sg(+r.profit,2,'u'):''}${r.actual!==''&&r.actual!=null?' · actual '+(+r.actual):''}</div>
   <div class="sub">${r.game} · flagged ${slT(r.first_seen)} · ${slAg(r.confirm,N)}</div></div>`;
  if(SLSUB==='log'){el.innerHTML=seg+'<div class="note">Every stale line logged once per play, the first time it hit, newest first. Price = when first flagged.</div>'+((v.recent||[]).length?v.recent.slice(0,300).map(lcard).join(''):'<div class="empty">Nothing flagged yet.</div>');return}
