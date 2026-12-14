@@ -107,6 +107,13 @@ def amer(p):
     return round(-100 * p / (1 - p)) if p > 0.5 else round(100 * (1 - p) / p)
 
 
+def playable(fair, kind):
+    """Worst American price that still clears the flag bar (MIN_EV) for a fair probability; worse than this, skip it."""
+    import math
+    d = (1 + MIN_EV[kind]) / fair
+    return math.ceil(100 * (d - 1) - 1e-9) if d >= 2 else math.ceil(-100 / (d - 1) - 1e-9)
+
+
 def quotes(ev, kind):
     """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point)."""
     out, links, pages = {}, {}, {}
@@ -248,7 +255,7 @@ def record(rows, ev, sport, kind, flags, q, now):
         if r is None and first is not None:  # play already logged (other book or number): show it live, don't log it
             board.append({**{k: v for k, v in fl.items() if k != "key"}, "sport": sport, "kind": kind, "game": game,
                           "commence": ev["commence_time"], "first_seen": first["first_seen"], "polls": 0,
-                          "repeat": True, "fair_odds": amer(fl["fair"]), "ev": round(100 * fl["ev"], 2),
+                          "repeat": True, "fair_odds": amer(fl["fair"]), "playable_to": playable(fl["fair"], kind), "ev": round(100 * fl["ev"], 2),
                           "fair": round(100 * fl["fair"], 1), "book_age": round(fl["book_age"] / 60),
                           "sharp_age": round(fl["sharp_age"] / 60)})
             continue
@@ -260,13 +267,14 @@ def record(rows, ev, sport, kind, flags, q, now):
                            "confirm": json.dumps(fl["confirm"]), "first_seen": iso(now), "polls": 0,
                            "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2), "link": fl["link"]}
             logged[play(r)] = r
-            NEW.append(dict(r, fair_odds=amer(fl["fair"]), confirm=fl["confirm"]))
+            NEW.append(dict(r, fair_odds=amer(fl["fair"]), playable_to=playable(fl["fair"], kind), confirm=fl["confirm"]))
         r["last_seen"], r["polls"] = iso(now), int(r.get("polls") or 0) + 1
         if 100 * fl["ev"] > float(r["best_ev"]):
             r["best_price"], r["best_ev"] = int(fl["price"]), round(100 * fl["ev"], 2)
         board.append({**{k: v for k, v in fl.items() if k != "key"}, "sport": sport, "kind": kind, "game": game,
                       "commence": ev["commence_time"], "first_seen": r["first_seen"], "polls": r["polls"],
-                      "fair_odds": amer(fl["fair"]), "ev": round(100 * fl["ev"], 2), "fair": round(100 * fl["fair"], 1),
+                      "fair_odds": amer(fl["fair"]), "playable_to": playable(fl["fair"], kind),
+                      "ev": round(100 * fl["ev"], 2), "fair": round(100 * fl["fair"], 1),
                       "book_age": round(fl["book_age"] / 60), "sharp_age": round(fl["sharp_age"] / 60)})
     if ts(ev["commence_time"]) > now:  # pre-game: the latest sharp fair stands as the close until the start
         for r in rows.values():
@@ -419,7 +427,8 @@ def alert_text(r):
     start = datetime.fromtimestamp(ts(r["commence"]), ZoneInfo("America/New_York")).strftime("%a %-I:%M %p ET")
     conf = " · ".join(f"{NAMES.get(b, b)} {'✓' if v > 0 else '✗'}" for b, v in (r.get("confirm") or {}).items())
     line = (f"🔔 **{pick_text(r)} {a(r['price'])}** at {NAMES.get(r['book'], r['book'])} · EV +{float(r['ev']):.1f}% "
-            f"(fair {a(r['fair_odds'])})\n{r['sport']} · {r['game']} · {start}" + (f" · {conf}" if conf else ""))
+            f"(fair {a(r['fair_odds'])})" + (f" · playable to {a(r['playable_to'])}" if r.get("playable_to") is not None else "")
+            + f"\n{r['sport']} · {r['game']} · {start}" + (f" · {conf}" if conf else ""))
     return line + (f"\n[Open bet slip](<{r['link']}>)" if r.get("link") else "")
 
 
@@ -605,6 +614,7 @@ def view(now=None):
     for r in rows:
         r["confirm"] = json.loads(r["confirm"] or "{}") if isinstance(r.get("confirm"), str) else r.get("confirm")
         r["agree"] = agree(r["confirm"])
+        r["playable_to"] = playable(float(r["fair"]), r["kind"]) if _f(r.get("fair")) else None
     for x in board:
         x["agree"] = agree(x["confirm"])
     done = [r for r in rows if ts(r["commence"]) <= now]  # started: close is final
