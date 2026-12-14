@@ -150,4 +150,13 @@ S.save_log({**rows, "y": dict(r0, id="y", book="betmgm", event_id="other")})
 assert len(S.load_log()) == 3
 game["bookmakers"].append(bk("betrivers", [ml(-150, 160)]))
 assert not any(f["book"] == "betrivers" for f in S.scan_event(game, "game", NOW)[0])
+
+c = S.ci95([1.0, 3.0] * 50)
+assert c["n"] == 100 and c["mean"] == 2.0 and 1.79 < c["lo"] < 1.81 and 2.19 < c["hi"] < 2.21, c
+assert S.ci95([1.0]) is None
+fake = [{"clv": "2", "result": "win", "profit": "1"}, {"clv": "4", "result": "loss", "profit": "-1"}] * 150
+sig = S.signal(fake)
+assert sig["clv_verdict"] == "positive" and sig["clv"]["lo"] > 0 and sig["pl_verdict"] == "not_yet", sig
+assert S.signal(fake[:20])["clv_verdict"] == "positive_early"
+assert S.signal([])["clv_verdict"] == "waiting"
 print("ok")
