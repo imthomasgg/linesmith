@@ -170,4 +170,9 @@ sig = S.signal(fake)
 assert sig["clv_verdict"] == "positive" and sig["clv"]["lo"] > 0 and sig["pl_verdict"] == "not_yet", sig
 assert S.signal(fake[:20])["clv_verdict"] == "positive_early"
 assert S.signal([])["clv_verdict"] == "waiting"
+
+S.WEBHOOK_FILE = os.path.join(tmp, "hook")
+assert S.webhook_file() is None
+open(S.WEBHOOK_FILE, "w").write("https://hook.example/x\n")
+assert S.webhook_file() == "https://hook.example/x"
 print("ok")

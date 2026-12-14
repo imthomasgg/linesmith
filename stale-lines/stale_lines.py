@@ -423,10 +423,22 @@ def alert_text(r):
     return line + (f"\n[Open bet slip](<{r['link']}>)" if r.get("link") else "")
 
 
+WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/stale_webhook")  # never in git
+
+
+def webhook_file():
+    try:
+        with open(WEBHOOK_FILE, encoding="utf-8") as f:
+            return f.read().strip() or None
+    except OSError:
+        return None
+
+
 def alert(new):
     """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
-    Uses STALE_WEBHOOK if set (a channel just for these), else the server's DISCORD_WEBHOOK."""
-    url = os.environ.get("STALE_WEBHOOK") or os.environ.get("DISCORD_WEBHOOK")
+    Webhook: STALE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be
+    set without root or a restart), else the server's DISCORD_WEBHOOK."""
+    url = os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
     if not url or not new:
         return
     msgs, cur = [], ""
