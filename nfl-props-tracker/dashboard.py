@@ -168,7 +168,9 @@ input.utr{width:58px;font:inherit;font-size:13px;padding:3px 5px;border-radius:6
 const odds=o=>o==null||o===""?"–":(o>0?"+":"")+Math.round(o);
 const sgn=(v,d=1)=>`<span class="${v>0?'pos':v<0?'neg':''}">${v>0?'+':''}${Number(v).toFixed(d)}</span>`;
 function show(n){const P={2:'p8',9:'p9'};if(n===2)nba();if(n===9)stale();Object.entries(P).forEach(([i,id])=>{document.getElementById(id).hidden=+i!==n;document.getElementById('t'+i).classList.toggle('on',+i===n)})}
-async function nba(){const el=document.getElementById('p8');const [n,k]=await Promise.all([fetch('/api/nba').then(r=>r.json()).catch(()=>null),fetch('/api/kalshi').then(r=>r.json()).catch(()=>null)]);if(!n){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=props3(n.props3)+nbaLive(n)+(k&&k.nba?'<h3 style="font-size:15px;margin:4px 0 8px">Kalshi spread fade (paper test)</h3>'+nbaFade(k.nba):'')}
+let NBA_LAST=null;
+async function nba(){const [n,k]=await Promise.all([fetch('/api/nba').then(r=>r.json()).catch(()=>null),fetch('/api/kalshi').then(r=>r.json()).catch(()=>null)]);NBA_LAST=[n,k];nbaDraw()}
+function nbaDraw(){const el=document.getElementById('p8');if(!NBA_LAST)return;const [n,k]=NBA_LAST;if(!n){el.innerHTML='<div class="empty">Could not load the NBA tracker.</div>';return}el.innerHTML=props3(n.props3)+nbaLive(n)+(k&&k.nba?'<h3 style="font-size:15px;margin:4px 0 8px">Kalshi spread fade (paper test)</h3>'+nbaFade(k.nba):'')}
 function tile(v,l){return `<div class="tile"><b>${v}</b><span>${l}</span></div>`}
 function nbaFade(n){
  if(!n)return '';if(n.error)return `<div class="err">NBA spread fade: ${n.error}</div>`;
@@ -180,7 +182,7 @@ function nbaFade(n){
  ${n.rows.length?`<table style="margin-bottom:18px"><tr><th>Order</th><th>Game</th><th>Big order backed</th><th class="n">Size</th><th class="n">Kalshi</th><th class="n">FD no-vig</th><th>Fade</th><th class="n">Kalshi fade</th><th class="n">FD fade</th><th>Final</th><th class="n">P/L Kalshi</th><th class="n">P/L FD</th></tr>${n.rows.map(r=>`<tr><td>${new Date(r.order_time).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'})} <span class="tag">(${r.min_to_tip}m)</span></td><td>${r.game.slice(19,22)} @ ${r.game.slice(22,25)}</td><td>${r.backed} ${ln(r.order_side==='yes'?-r.strike:+r.strike)}</td><td class="n">$${(+r.usd).toLocaleString()}</td><td class="n">${c(r.k_after)}</td><td class="n">${c(r.fd_novig)}</td><td>${r.faded} ${ln(r.order_side==='yes'?+r.strike:-r.strike)}</td><td class="n">${c(r.fade_price)}</td><td class="n">${r.fd_fade_line!==''?ln(+r.fd_fade_line)+' '+am(+r.fd_fade_price):'–'}</td><td>${r.final||'open'}</td><td class="n">${r.pl_kalshi!==''?sgn(+r.pl_kalshi,2):'–'}</td><td class="n">${r.pl_fd!==''?sgn(+r.pl_fd,2):'–'}</td></tr>`).join('')}</table>`:'<div class="empty" style="margin-bottom:18px">No NBA fade bets yet. Games are checked 45+ minutes after tip.</div>'}`;
 }
 let P3V=localStorage.p3v||'blend25';
-function p3v(k){P3V=k;localStorage.p3v=k;nba()}
+function p3v(k){P3V=k;localStorage.p3v=k;NBA_LAST?nbaDraw():nba()}
 function props3(p){
  if(!p)return '';if(p.error)return `<div class="err">NBA 3s paper test: ${p.error}</div>`;
  const st=p.status||{}, pc=v=>v==null?'–':sgn(v*100)+'%', pr=v=>v==null?'–':Math.round(v*100)+'%', dec=v=>v==null?'–':(v>=2?'+'+Math.round((v-1)*100):'-'+Math.round(100/(v-1)));
