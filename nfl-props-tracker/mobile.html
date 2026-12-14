@@ -93,7 +93,9 @@ const sg=(v,d=1,suf='')=>v==null?'–':`<span class="${v>0?'pos':v<0?'neg':''}">
 let tab=localStorage.mtab||'nba';
 if(tab!=='nba'&&tab!=='stale')tab='nba';
 function go(t){tab=t;localStorage.mtab=t;['nba','stale'].forEach(x=>{$('s-'+x).hidden=x!==t;$('n-'+x).classList.toggle('on',x===t)});$('title').textContent=TITLES[t]||'';scrollTo(0,0);if(t==='nba')loadNba();if(t==='stale')loadStale()}
-async function loadNba(){const [n,k]=await Promise.all([fetch('/api/nba').then(r=>r.json()).catch(()=>null),fetch('/api/kalshi').then(r=>r.json()).catch(()=>null)]);if(!n){$('s-nba').innerHTML='<div class="empty">Could not load the NBA tracker. Is the server reachable over Tailscale?</div>';return}$('s-nba').innerHTML=props3M(n.props3)+nbaLiveM(n)+(k&&k.nba?'<h2>Kalshi spread fade (paper)</h2>'+nbaM(k.nba):'')}
+let NBA_LAST=null;
+async function loadNba(){const [n,k]=await Promise.all([fetch('/api/nba').then(r=>r.json()).catch(()=>null),fetch('/api/kalshi').then(r=>r.json()).catch(()=>null)]);NBA_LAST=[n,k];drawNba()}
+function drawNba(){if(!NBA_LAST)return;const [n,k]=NBA_LAST;if(!n){$('s-nba').innerHTML='<div class="empty">Could not load the NBA tracker. Is the server reachable over Tailscale?</div>';return}$('s-nba').innerHTML=props3M(n.props3)+nbaLiveM(n)+(k&&k.nba?'<h2>Kalshi spread fade (paper)</h2>'+nbaM(k.nba):'')}
 function nbaM(n){
  if(!n)return '';if(n.error)return `<div class="note err">NBA spread fade: ${n.error}</div>`;
  const c=v=>v===''||v==null?'–':Math.round(v*100)+'¢', ln=v=>(v>0?'+':'')+v, K=n.kalshi, F=n.fanduel;
@@ -107,7 +109,7 @@ function nbaM(n){
  <div class="li"><div>FanDuel fade<div class="sub">${F.n?F.w+'-'+(F.n-F.w-F.p)+(F.p?'-'+F.p:''):'none settled'}</div></div><div class="r"><b>${F.roi!=null?sg(F.roi,1,'%'):'–'}</b><div class="sub">${F.n?sg(F.units,2)+'u':''}</div></div></div></div>`+(n.rows.length?n.rows.slice(0,50).map(card).join(''):'<div class="empty">No NBA fade bets yet.</div>');
 }
 let P3M=localStorage.p3m||'blend25';
-function p3m(k){P3M=k;localStorage.p3m=k;loadNba()}
+function p3m(k){P3M=k;localStorage.p3m=k;NBA_LAST?drawNba():loadNba()}
 function props3M(p){
  if(!p)return '';if(p.error)return `<div class="note err">NBA 3s paper test: ${p.error}</div>`;
  const st=p.status||{}, pr=v=>v==null?'–':Math.round(v*100)+'%', dec=v=>v==null?'–':(v>=2?'+'+Math.round((v-1)*100):'-'+Math.round(100/(v-1)));
