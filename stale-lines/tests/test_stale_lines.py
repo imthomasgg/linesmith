@@ -77,7 +77,9 @@ board = S.poll(now=NOW)
 assert sorted(len(x) for x in sent) == [0, 3] or [len(x) for x in sent] == [3], sent  # one alert batch, 3 new plays
 links = {r["market"]: r["link"] for r in sent[0]}
 assert links == {"h2h": "https://dk.example/slip?a=1", "spreads": "https://dk.example/event/1", "player_threes": ""}, links
-txt = S.alert_text(next(r for r in sent[0] if r["market"] == "h2h"))
+sent_first = next(r for r in sent[0] if r["market"] == "h2h")
+assert sent_first["playable_to"] == S.playable(float(sent_first["fair"]), "game"), sent_first
+txt = S.alert_text(sent_first)
 assert "Away ML +150" in txt and "DraftKings" in txt and "[Open bet slip](<https://dk.example/slip?a=1>)" in txt, txt
 sent.clear()
 assert "basketball_nba/events/e2/odds" not in calls, calls
@@ -175,4 +177,11 @@ S.WEBHOOK_FILE = os.path.join(tmp, "hook")
 assert S.webhook_file() is None
 open(S.WEBHOOK_FILE, "w").write("https://hook.example/x\n")
 assert S.webhook_file() == "https://hook.example/x"
+
+# playable to: worst price still clearing the bar. fair 50% game (2%): decimal 2.04 -> +104; prop fair 60% (3%): -139.5 -> -139
+assert S.playable(0.5, "game") == 104 and S.playable(0.6, "prop") == -139
+for f, k in ((0.3, "game"), (0.55, "prop"), (0.7, "game")):
+    p = S.playable(f, k)
+    assert f * S.dec(p) - 1 >= S.MIN_EV[k] - 1e-9 and f * S.dec(p - 1 if p > 0 else p - 1) - 1 < S.MIN_EV[k] + 1e-9, (f, k, p)
+assert "playable to +104" in S.alert_text(dict(sent_first, playable_to=104))
 print("ok")
