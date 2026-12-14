@@ -51,7 +51,7 @@ prop_ev = {"id": "e1", "commence_time": "2026-12-13T19:30:00Z", "home_team": "Ho
                                                                {"name": "Under", "description": "A Player", "point": 2.5, "price": -140}])]),
                           bk("novig", [("player_threes", [{"name": "Over", "description": "A Player", "point": 2.5, "price": -105},
                                                           {"name": "Under", "description": "A Player", "point": 2.5, "price": -105}])])]}
-late = {"id": "e2", "commence_time": "2026-12-14T00:00:00Z", "home_team": "X", "away_team": "Y"}  # 6h out: no props pull
+late = {"id": "e2", "commence_time": "2026-12-14T02:30:00Z", "home_team": "X", "away_team": "Y"}  # 8.5h out: no props pull
 calls = []
 
 
