@@ -4,7 +4,7 @@ NFL props tracker, tennis longshot trackers and the Kalshi paper tracker, plus t
 GitHub `main` is the source of truth. The server runs whatever is on `main`, once it passes the tests.
 
 ## Layout
-- `nfl-props-tracker/`: `dashboard.py` (web page on 127.0.0.1:8050, NFL scan every 15 min, grader every 5 min, tennis jobs via `tennis.py`), models, backtests.
+- `nfl-props-tracker/`: `dashboard.py` (serves `app.html`, the one responsive page for desktop and phone, on 127.0.0.1:8050; NFL scan every 15 min, grader every 5 min, tennis jobs via `tennis.py`), models, backtests.
 - `Model/tennis-longshots/`: `lowtier.py`, `longshots.py`, `kalshi_tracker.py`, `fd_kalshi_paper.py`, research in `analysis/`, tests in `tests/`.
   `tennis.py` finds it at `../Model/tennis-longshots`, so keep the two folders side by side.
 - `stale-lines/`: `stale_lines.py`, the stale-line scanner (Pinnacle devigged for NBA/NFL/NHL/NCAAB game lines, FanDuel devigged for NBA props, vs FanDuel, DraftKings and Fanatics, every 5 min). Runs inside the dashboard; "Stale lines" tab.
@@ -15,7 +15,7 @@ Data (`tracking/`, `data/`, `analysis/out`, `analysis/data`, `analysis/ext`, `pr
 ## How changes go live
 1. Push to `main` (bug fixes directly after their tests pass; features through a pull request).
 2. Every 2 minutes the server (`deploy/update.sh`) fetches `main`. A new commit is tested in a scratch copy (`deploy/test.sh`).
-3. Pass: the live copy moves to it, and only what changed restarts (the dashboard waits for a running scan to finish; a `mobile.html`-only change needs no restart). Fail: the old version keeps running and Discord gets one message.
+3. Pass: the live copy moves to it, and only what changed restarts (the dashboard waits for a running scan to finish; a change to the page alone (`app.html`) needs no restart). Fail: the old version keeps running and Discord gets one message.
 
 ## Server
 - Hetzner CX33, Ubuntu 24.04, time zone America/New_York, reachable only over Tailscale (`https://linesmith.<tailnet>.ts.net`).
