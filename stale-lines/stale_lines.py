@@ -472,15 +472,42 @@ def pick_text(r):
     return f"{r['pick']} ML"
 
 
-def alert_text(r):
-    a = lambda x: f"{int(float(x)):+d}"
+# Discord cards styled like the dashboard (app.html): amber for a live play, green / red for results.
+AMBER, GREEN, RED, GREY = 0xFFB224, 0x3DDC8C, 0xFF5B6B, 0x5B5F68
+FOOTER = {"text": "linesmith · stale lines · paper"}
+
+
+def odds_txt(x):
+    return f"{int(round(float(x))):+d}"
+
+
+def alert_embed(r):
+    """One Discord embed per play, laid out like the dashboard's live-board card: sport, market and start on top,
+    the pick and price as the title (linked to the bet slip), book and game under it, then the numbers as chips."""
     from zoneinfo import ZoneInfo
     start = datetime.fromtimestamp(ts(r["commence"]), ZoneInfo("America/New_York")).strftime("%a %-I:%M %p ET")
-    conf = " · ".join(f"{NAMES.get(b, b)} {'✓' if v > 0 else '✗'}" for b, v in (r.get("confirm") or {}).items())
-    line = (f"🔔 **{pick_text(r)} {a(r['price'])}** at {NAMES.get(r['book'], r['book'])} · EV +{float(r['ev']):.1f}% "
-            f"(fair {a(r['fair_odds'])})" + (f" · playable to {a(r['playable_to'])}" if r.get("playable_to") is not None else "")
-            + f"\n{r['sport']} · {r['game']} · {start}" + (f" · {conf}" if conf else ""))
-    return line + (f"\n[Open bet slip](<{r['link']}>)" if r.get("link") else "")
+    conf = " · ".join(f"{NAMES.get(b, b)} {'✓' if v > 0 else '✗'} {v:+g}%" for b, v in (r.get("confirm") or {}).items())
+    fair = float(r["fair"])
+    fields = [{"name": "EV", "value": f"`+{float(r['ev']):.1f}%`", "inline": True}]
+    if r.get("playable_to") is not None:
+        fields.append({"name": "Playable to", "value": f"`{odds_txt(r['playable_to'])}`", "inline": True})
+    fields.append({"name": "Fair", "value": f"`{odds_txt(r['fair_odds'])}` ({100 * fair if fair <= 1 else fair:.1f}%)", "inline": True})
+    fields.append({"name": "Second sharp source", "value": conf or "none", "inline": False})
+    e = {"color": AMBER, "author": {"name": f"{r['sport']} · {MKT.get(r['market'], r['market'])} · {start}"},
+         "title": f"{pick_text(r)}   {odds_txt(r['price'])}",
+         "description": f"**{NAMES.get(r['book'], r['book'])}** · {r['game']}"
+                        + (f"\n[Open bet slip ↗]({r['link']})" if r.get("link") else ""),
+         "fields": fields, "footer": FOOTER}
+    if r.get("link"):
+        e["url"] = r["link"]
+    if r.get("first_seen"):
+        e["timestamp"] = r["first_seen"]
+    return e
+
+
+def alert_text(r):
+    """Short plain line for the push notification (embeds alone show no text there)."""
+    return f"{pick_text(r)} {odds_txt(r['price'])} at {NAMES.get(r['book'], r['book'])} · EV +{float(r['ev']):.1f}%"
 
 
 WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/stale_webhook")  # never in git
@@ -501,20 +528,12 @@ def alert(new):
     url = os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
     if not url or not new:
         return
-    msgs, cur = [], ""
-    for r in sorted(new, key=lambda r: -float(r["ev"])):
-        t = alert_text(r)
-        if len(cur) + len(t) > 1900:
-            msgs.append(cur); cur = ""
-        cur += ("\n\n" if cur else "") + t
-    msgs.append(cur)
-    for m in msgs:
-        try:
-            req = urllib.request.Request(url, data=json.dumps({"content": m}).encode(),
-                                         headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
-            urllib.request.urlopen(req, timeout=15).close()
-        except Exception as e:
-            log(f"alert failed: {type(e).__name__}: {e}")
+    new = sorted(new, key=lambda r: -float(r["ev"]))
+    for i in range(0, len(new), 10):  # Discord takes up to 10 embeds a message
+        part = new[i:i + 10]
+        head = (f"New stale line: {alert_text(part[0])}" if len(new) == 1
+                else f"{len(new)} new stale lines: " + " | ".join(alert_text(r) for r in part))
+        post(url, {"content": head[:1900], "embeds": [alert_embed(r) for r in part]}, "alert failed")
 
 
 # ---------------------------------------------------------------- polling
@@ -606,34 +625,56 @@ def et(t):
     return datetime.fromtimestamp(t, ZoneInfo("America/New_York"))
 
 
-def daily_text(rows, day):
-    """Results of the plays whose games started on `day` (an Eastern date), plus all-time totals."""
-    a = lambda x: f"{int(float(x)):+d}"
+def band_bar(x, width=25):
+    """Text version of the dashboard's confidence-band meter: ┃ is 0, ━ the 95% band, ● the mean."""
+    m = max(abs(x["lo"]), abs(x["hi"]), 0.5) * 1.15
+    pos = lambda v: max(0, min(width - 1, round((v / m + 1) / 2 * (width - 1))))
+    bar = ["─"] * width
+    for i in range(pos(x["lo"]), pos(x["hi"]) + 1):
+        bar[i] = "━"
+    bar[pos(0)] = "┃"
+    bar[pos(x["mean"])] = "●"
+    return "".join(bar)
+
+
+def daily_payload(rows, day):
+    """Results of the plays whose games started on `day` (an Eastern date), plus all-time totals, as two Discord cards."""
     rs = sorted([r for r in rows.values() if et(ts(r["commence"])).date() == day], key=lambda r: r["commence"])
     g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
     s, tot = summarise(g), summarise([r for r in rows.values() if r.get("result") in ("win", "loss", "push")])
     sig = signal([r for r in rows.values() if ts(r["commence"]) <= time.time()])
     u = lambda x: f"{x:+.2f}u"
-    lines = [f"📊 **Stale lines, {day:%a %b %-d}**"]
+    rec = s["record"] if g else "0-0"
+    head = f"Stale lines, {day:%a %b %-d}: {rec}, {u(s['units']) if g else '+0.00u'}" if rs else f"Stale lines, {day:%a %b %-d}: no plays"
+    day_e = {"color": (GREEN if s["units"] > 0 else RED if s["units"] < 0 else AMBER) if g else GREY,
+             "title": f"Daily results · {day:%a %b %-d}", "footer": FOOTER}
     if not rs:
-        lines.append("No plays logged for yesterday's games.")
+        day_e["description"] = "No plays logged for yesterday's games."
     else:
-        lines.append(f"**{s['record'] if g else '0-0'}**, {u(s['units']) if g else '+0.00u'}"
-                     + (f", ROI {s['roi']:+.1f}%" if s["roi"] is not None else "")
-                     + (f" · avg CLV {s['avg_clv']:+.2f}%, {s['beat_close']:.0f}% beat the close" if s["avg_clv"] is not None else "")
-                     + (f" · {len(rs) - len(g)} not graded" if len(rs) > len(g) else ""))
         icon = {"win": "✅", "loss": "❌", "push": "➖", "void": "⚪", "no result": "⚪"}
-        for r in rs[:20]:
-            lines.append(f"{icon.get(r.get('result'), '⏳')} {pick_text(r)} {a(r['price'])} {NAMES.get(r['book'], r['book'])}"
-                         + (f" · {float(r['profit']):+.2f}u" if r.get("profit") not in ("", None) else "")
-                         + (f" · CLV {float(r['clv']):+.1f}%" if r.get("clv") not in ("", None) else ""))
-        if len(rs) > 20:
-            lines.append(f"…and {len(rs) - 20} more on the dashboard.")
+        lines = [f"{icon.get(r.get('result'), '⏳')} **{pick_text(r)}** `{odds_txt(r['price'])}` {NAMES.get(r['book'], r['book'])}"
+                 + (f" · `{float(r['profit']):+.2f}u`" if r.get("profit") not in ("", None) else "")
+                 + (f" · CLV {float(r['clv']):+.1f}%" if r.get("clv") not in ("", None) else "") for r in rs[:25]]
+        if len(rs) > 25:
+            lines.append(f"…and {len(rs) - 25} more on the dashboard.")
+        day_e["description"] = "\n".join(lines)[:4000]
+        day_e["fields"] = [{"name": "Record", "value": f"`{rec}`", "inline": True},
+                           {"name": "Units", "value": f"`{u(s['units']) if g else '+0.00u'}`", "inline": True},
+                           {"name": "ROI", "value": f"`{s['roi']:+.1f}%`" if s["roi"] is not None else "–", "inline": True}]
+        if s["avg_clv"] is not None:
+            day_e["fields"] += [{"name": "Avg CLV", "value": f"`{s['avg_clv']:+.2f}%`", "inline": True},
+                                {"name": "Beat the close", "value": f"`{s['beat_close']:.0f}%`", "inline": True}]
+        if len(rs) > len(g):
+            day_e["fields"].append({"name": "Not graded", "value": f"`{len(rs) - len(g)}`", "inline": True})
     c = sig.get("clv")
-    lines.append(f"**All time:** {tot['record'] if tot['graded'] else '0-0'}, {u(tot['units'])}"
-                 + (f", ROI {tot['roi']:+.1f}%" if tot["roi"] is not None else "")
-                 + (f" · avg CLV {c['mean']:+.2f}% (95% band {c['lo']:+.2f}% to {c['hi']:+.2f}%, {c['n']}/{sig['target']} flags)" if c else ""))
-    return "\n".join(lines)
+    all_e = {"color": AMBER, "title": "All time", "footer": FOOTER,
+             "fields": [{"name": "Record", "value": f"`{tot['record'] if tot['graded'] else '0-0'}`", "inline": True},
+                        {"name": "Units", "value": f"`{u(tot['units'])}`", "inline": True},
+                        {"name": "ROI", "value": f"`{tot['roi']:+.1f}%`" if tot["roi"] is not None else "–", "inline": True}]}
+    if c:
+        all_e["fields"].append({"name": f"Is it a real edge yet? CLV {c['mean']:+.2f}% · {c['n']}/{sig['target']} flags",
+                                "value": f"```{band_bar(c)}\n{c['lo']:+.2f}% to {c['hi']:+.2f}% (95% band)```", "inline": False})
+    return {"content": head, "embeds": [day_e, all_e]}
 
 
 def daily(rows, now=None):
@@ -655,15 +696,7 @@ def daily(rows, now=None):
         return False
     if grade(rows, now):
         save_log(rows)
-    text = daily_text(rows, d.date() - timedelta(days=1))
-    chunks, cur = [], ""
-    for line in text.split("\n"):
-        if len(cur) + len(line) > 1900:
-            chunks.append(cur); cur = ""
-        cur += ("\n" if cur else "") + line
-    chunks.append(cur)
-    for m in chunks:
-        post(url, m)
+    post(url, daily_payload(rows, d.date() - timedelta(days=1)))
     os.makedirs(TRACK, exist_ok=True)
     with open(DAILY_STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": d.date().isoformat()}, f)
@@ -671,13 +704,16 @@ def daily(rows, now=None):
     return True
 
 
-def post(url, content):
+def post(url, payload, what="discord post failed"):
+    """Send a Discord webhook message: a dict payload (content + embeds) or plain text."""
+    if isinstance(payload, str):
+        payload = {"content": payload}
     try:
-        req = urllib.request.Request(url, data=json.dumps({"content": content}).encode(),
+        req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
         urllib.request.urlopen(req, timeout=15).close()
     except Exception as e:
-        log(f"discord post failed: {type(e).__name__}: {e}")
+        log(f"{what}: {type(e).__name__}: {e}")
 
 
 def start():
