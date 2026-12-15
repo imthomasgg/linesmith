@@ -5,7 +5,7 @@ import stale_lines as S
 
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
-S.LOG_CSV, S.BOARD, S.LOG = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json"))
 NOW = S.ts("2026-12-13T18:00:00Z")
 UP = "2026-12-13T17:58:00Z"
 
@@ -185,4 +185,9 @@ for f, k in ((0.3, "game"), (0.55, "prop"), (0.7, "game")):
     p = S.playable(f, k)
     assert f * S.dec(p) - 1 >= S.MIN_EV[k] - 1e-9 and f * S.dec(p - 1 if p > 0 else p - 1) - 1 < S.MIN_EV[k] + 1e-9, (f, k, p)
 assert "playable to +104" in S.alert_text(dict(sent_first, playable_to=104))
+
+ks = S.kelly_summary(S.load_log())
+assert ks["graded"] == 3 and ks["sizing"]["flat_1u"]["pl"] == 1.6, ks
+assert ks["sizing"]["half_kelly"]["staked"] * 2 == ks["sizing"]["full_kelly"]["staked"], ks
+S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
 print("ok")
