@@ -160,6 +160,10 @@ assert S.grade(rows, now=S.ts("2026-12-14T03:00:00Z")) == 0  # graded once only
 v = S.view(now=S.ts("2026-12-14T03:00:00Z"))
 assert v["summary"]["graded"] == 3 and v["summary"]["record"] == "2-1" and v["summary"]["units"] == 1.6, v["summary"]
 assert v["logged_summary"]["record"] == "2-1" and v["logged_summary"]["avg_clv"] is not None, v["logged_summary"]
+# the log tile splits ungraded plays into open (not settled) and void (player sat / no result)
+t = S.summarise([{"result": x, "profit": p, "ev": "1", "clv": ""} for x, p in
+                 [("win", "1"), ("loss", "-1"), ("push", "0"), ("", ""), ("", ""), ("void", "0"), ("no result", "")]])
+assert (t["graded"], t["open"], t["void"]) == (3, 2, 2), t
 # the sparkline covers the current Eastern month only; the tile stays all time
 assert v["month"]["label"] == "December" and v["month"]["graded"] == 3 and v["month"]["units"] == 1.6, v["month"]
 assert len(v["month"]["profits"]) == 3, v["month"]

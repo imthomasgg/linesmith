@@ -777,7 +777,9 @@ def summarise(rs):
     g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
     w, l, p = (sum(r["result"] == k for r in g) for k in ("win", "loss", "push"))
     units = sum(_f(r["profit"]) or 0 for r in g)
-    return {"graded": len(g), "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(units, 2),
+    void = sum(r.get("result") in ("void", "no result") for r in rs)  # player sat, or no final score found: stake back
+    return {"graded": len(g), "open": sum(not r.get("result") for r in rs), "void": void,
+            "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(units, 2),
             "roi": round(100 * units / len(g), 1) if g else None, "n": len(rs), "avg_ev": round(sum(_f(r["ev"]) for r in rs) / len(rs), 2) if rs else None,
             "with_close": len(clv), "avg_clv": round(sum(clv) / len(clv), 2) if clv else None,
             "beat_close": round(100 * sum(c > 0 for c in clv) / len(clv), 1) if clv else None,
