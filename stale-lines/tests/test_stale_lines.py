@@ -62,7 +62,7 @@ def fake_get(path, **p):
         return [game, live, old_pin]
     if path.endswith("/odds") and "events" not in path:
         return []
-    if path == "icehockey_nhl/events":
+    if path in ("icehockey_nhl/events", "americanfootball_nfl/events"):
         return []
     if path == "basketball_nba/events":
         return [{k: prop_ev[k] for k in ("id", "commence_time", "home_team", "away_team")}, late]
@@ -230,4 +230,28 @@ nrows = {"a": dict(base, id="a", market="player_shots_on_goal", player="Morgan S
 S.grade = GRADE
 assert S.grade(nrows, now=S.ts("2026-12-14T06:00:00Z")) == 3
 assert [nrows[k]["result"] for k in "abc"] == ["win", "win", "loss"], nrows
+
+# NFL props: ESPN keys per group; a player missing from a group had 0 of it
+NFLSUM = {"boxscore": {"players": [{"statistics": [
+    {"name": "passing", "labels": ["C/ATT", "YDS", "TD"], "keys": ["completions/passingAttempts", "passingYards", "passingTouchdowns"],
+     "athletes": [{"athlete": {"displayName": "Joe Passer"}, "stats": ["23/38", "281", "2"]}]},
+    {"name": "rushing", "labels": ["CAR", "YDS"], "keys": ["rushingAttempts", "rushingYards"],
+     "athletes": [{"athlete": {"displayName": "Joe Passer"}, "stats": ["3", "12"]},
+                  {"athlete": {"displayName": "Rb Runner"}, "stats": ["18", "77"]}]},
+    {"name": "receiving", "labels": ["REC", "YDS"], "keys": ["receptions", "receivingYards"],
+     "athletes": [{"athlete": {"displayName": "Rb Runner"}, "stats": ["3", "21"]}]}]}]}}
+NFLSB = {"events": [{"id": "88", "status": {"type": {"completed": True}},
+                     "competitions": [{"competitors": [{"homeAway": "home", "team": {"displayName": "Los Angeles Chargers"}},
+                                                       {"homeAway": "away", "team": {"displayName": "Denver Broncos"}}]}]}]}
+S.espn = lambda path, league="basketball/nba": (NFLSB if path.startswith("/scoreboard") else NFLSUM) if league == "football/nfl" else None
+b = S.box("Denver Broncos", "Los Angeles Chargers", "2026-12-18T01:15:00Z", "football/nfl")
+assert b["joe passer"]["passing.passingYards"] == 281 and b["joe passer"]["passing.passingAttempts"] == 38, b
+assert b["rb runner"]["RUSHREC"] == 98 and b["joe passer"]["RUSHREC"] == 12, b
+base = dict(base, sport="NFL", event_id="f1", game="Denver Broncos @ Los Angeles Chargers", commence="2026-12-18T01:15:00Z")
+frows = {"a": dict(base, id="a", market="player_pass_yds", player="Joe Passer", pick="Over", point="265.5"),
+         "b": dict(base, id="b", market="player_receptions", player="Joe Passer", pick="Under", point="0.5"),
+         "c": dict(base, id="c", market="player_rush_reception_yds", player="Rb Runner", pick="Over", point="99.5"),
+         "d": dict(base, id="d", market="player_rush_yds", player="Not Playing", pick="Over", point="9.5")}
+assert S.grade(frows, now=S.ts("2026-12-18T07:00:00Z")) == 4
+assert [frows[k]["result"] for k in "abcd"] == ["win", "win", "loss", "void"], frows
 print("ok")
