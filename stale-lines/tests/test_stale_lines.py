@@ -152,6 +152,7 @@ assert g["player_threes"]["result"] == "win" and g["player_threes"]["actual"] ==
 assert S.grade(rows, now=S.ts("2026-12-14T03:00:00Z")) == 0  # graded once only
 v = S.view(now=S.ts("2026-12-14T03:00:00Z"))
 assert v["summary"]["graded"] == 3 and v["summary"]["record"] == "2-1" and v["summary"]["units"] == 1.6, v["summary"]
+assert v["logged_summary"]["record"] == "2-1" and v["logged_summary"]["avg_clv"] is not None, v["logged_summary"]
 
 # an old log with repeats keeps only the first hit of each play
 old = {"x1": dict(rows[next(iter(rows))], id="x1", first_seen="2026-12-13T17:00:00Z", book="betmgm")}

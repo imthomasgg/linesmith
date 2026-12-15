@@ -628,7 +628,7 @@ def view(now=None):
     by_agree = [dict(group=lab[k], **summarise([r for r in done if r["agree"] == k])) for k in ("yes", "no", "")]
     return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
             "min_ev": {k: 100 * v for k, v in MIN_EV.items()},
-            "summary": summarise(done), "signal": signal(done), "open": len(rows) - len(done),
+            "summary": summarise(done), "logged_summary": summarise(rows), "signal": signal(done), "open": len(rows) - len(done),
             "by_market": sorted([dict(sport=s, market=m, **summarise(g)) for (s, m), g in groups.items()],
                                 key=lambda x: -x["n"]),
             "by_agree": [x for x in by_agree if x["n"]],
