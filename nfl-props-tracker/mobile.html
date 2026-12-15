@@ -163,7 +163,8 @@ async function loadStale(){
   <div class="sub">${N[r.book]||r.book}${r.repeat?' (already logged)':''} · playable to ${odds(r.playable_to)} · fair ${odds(r.fair_odds)} (${r.fair}%) · ${slAg(r.confirm,N)}</div>
   <div class="sub">${r.game} · book updated ${r.book_age} min ago · flagged ${slT(r.first_seen)}</div></div>`;
  const li=(l,r)=>`<div class="li"><div>${l}<div class="sub">${r.n} flags · EV ${r.avg_ev!=null?sg(r.avg_ev,1,'%'):'–'} · lasted ${r.median_life??'–'} min</div><div class="sub">${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${r.avg_clv!=null?sg(r.avg_clv,2,'%'):'–'}</b><div class="sub">${r.beat_close!=null?r.beat_close+'% beat close':''}</div></div></div>`;
- const seg=`<div class="seg"><button class="${SLSUB==='live'?'on':''}" onclick="slsub('live')">Live</button><button class="${SLSUB==='log'?'on':''}" onclick="slsub('log')">Logged (${v.logged||0})</button></div>`;
+ const seg=`<div class="seg"><button class="${SLSUB==='live'?'on':''}" onclick="slsub('live')">Live</button><button class="${SLSUB==='log'?'on':''}" onclick="slsub('log')">Logged (${v.logged||0})</button><button class="${SLSUB==='kalshi'?'on':''}" onclick="slsub('kalshi')">Kalshi bot</button></div>`;
+ if(SLSUB==='kalshi'){kbotM(el,seg);return}
  const res=r=>r.result==='win'?'win':r.result==='loss'?'loss':r.result?'other':'open';
  const lcard=r=>`<div class="card ${r.result==='win'?'win':r.result==='loss'?'loss':r.result?'other':''}"><div class="row"><div class="sub">${r.sport} · ${slT(r.commence)} · ${SLM[r.market]||r.market}</div><span class="badge ${res(r)}">${r.result?r.result.toUpperCase():'OPEN'}</span></div>
   <div class="row" style="margin-top:6px"><div class="who">${slA(r)}</div><div class="big">${odds(+r.price)}</div></div>
@@ -177,6 +178,28 @@ async function loadStale(){
  <h2>Live now (${b.length})</h2>${b.length?b.map(card).join(''):'<div class="empty">No stale lines right now.</div>'}
  <h2>CLV and P/L</h2><div class="list">${li('All flags on started games',s)}${(v.by_agree||[]).map(r=>li(r.group,r)).join('')}${(v.by_market||[]).map(r=>li(r.sport+' '+r.market,r)).join('')}</div>
  <div class="note">Right side: average CLV against the sharp close. P/L = 1 unit a flag at the price first flagged. Badge green = a second sharp source agrees, red = it disagrees.</div>`;
+}
+const kc=x=>x===''||x==null?'–':Math.round(100*x)+'¢';
+const kd=x=>x===''||x==null?'–':`<span class="${+x>0?'pos':+x<0?'neg':''}">${+x<0?'-':+x>0?'+':''}$${Math.abs(+x).toFixed(2)}</span>`;
+async function kkill(on){try{await fetch('/api/stale_kalshi/kill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})})}catch(e){}loadStale()}
+async function kbotM(el,seg){
+ let v;try{v=await (await fetch('/api/stale_kalshi')).json()}catch(e){el.innerHTML=seg+'<div class="empty">Could not load the Kalshi paper bot.</div>';return}
+ if(v.error){el.innerHTML=seg+`<div class="note err">${v.error}</div>`;return}
+ const k=v.risk||{},s=v.summary||{},R=v.rules||{},st=v.state||{},o=v.orders||[];
+ const res=r=>r.result==='win'?'win':r.result==='loss'?'loss':r.result?'other':'open';
+ const card=r=>`<div class="card ${r.result==='win'?'win':r.result==='loss'?'loss':r.result?'other':''}"><div class="row"><div class="sub">${r.sport} · ${slT(r.commence)} · ${SLM[r.market]||r.market}</div><span class="badge ${res(r)}">${r.result?r.result.toUpperCase():r.status==='blocked'?'BLOCKED':r.status.toUpperCase()}</span></div>
+  <div class="row" style="margin-top:6px"><div class="who">${slPick(r)}${r.market==='h2h'?' ML':''}</div><div class="big">${kc(r.avg_cost||r.limit)}</div></div>
+  <div class="sub">${r.side.toUpperCase()} on "${r.kalshi_title}" · fair ${(100*r.fair).toFixed(1)}% · ask ${kc(r.ask)} (${sg(+r.ask_ev,1,'%')}) · limit ${kc(r.limit)}</div>
+  <div class="sub">${r.status==='blocked'?'Blocked: '+r.note:`${r.filled} of ${r.qty} filled${+r.maker_qty?' ('+r.maker_qty+' resting)':''} · cost $${(+r.cost).toFixed(2)}${r.note?' · '+r.note:''}`}${r.clv!==''&&r.clv!=null?' · CLV '+sg(+r.clv,2,'%'):''}${r.profit!==''&&r.profit!=null?' · '+kd(+r.profit):''}</div>
+  <div class="sub">${r.game} · placed ${slT(r.placed_at)}</div></div>`;
+ el.innerHTML=seg+`<div class="note"><b>Paper only: no real orders, no Kalshi credentials.</b> Kalshi contracts ${R.min_ev}%+ better than fair after fees get a limit order at the playable-to price, quarter Kelly, cancelled at the start. Last ran ${slT(st.last_run)} · ${st.matched_events??'–'} games matched.</div>
+ <div class="list"><div class="li"><div>Paper bankroll<div class="sub">started at $${(+k.start).toLocaleString()} · open exposure $${(+k.open_exposure).toFixed(2)}</div></div><div class="r"><b>$${(+k.bankroll).toFixed(2)}</b></div></div>
+ <div class="li"><div>P/L<div class="sub">${s.record} · ${s.graded} graded · ROI ${s.roi!=null?sg(s.roi,1,'%'):'–'}</div></div><div class="r"><b>${kd(s.pl)}</b></div></div>
+ <div class="li"><div>Average CLV<div class="sub">${s.with_close} filled orders on started games${s.beat_close!=null?' · '+s.beat_close+'% beat it':''}</div></div><div class="r"><b>${s.avg_clv!=null?sg(s.avg_clv,2,'%'):'–'}</b></div></div>
+ <div class="li"><div>Orders<div class="sub">${s.fill_rate!=null?s.fill_rate+'% filled':'none yet'}${s.blocked?' · '+s.blocked+' blocked':''} · ${s.resting} resting now</div></div><div class="r"><b>${s.orders}</b></div></div>
+ <div class="li"><div>Last 24 h settled<div class="sub">stops new orders at -$${k.daily_limit}</div></div><div class="r"><b>${kd(k.pl_24h)}</b></div></div></div>
+ <div class="note">${k.killed?'<span class="err"><b>Kill switch ON</b>: no new orders.</span> <button onclick="kkill(false)">Turn off</button>':'Kill switch off. <button onclick="kkill(true)">Stop all orders</button>'}${k.daily_stop?' <span class="err">Daily loss limit hit.</span>':''}</div>
+ ${o.length?o.slice(0,300).map(card).join(''):'<div class="empty">No paper orders yet.</div>'}`;
 }
 go(tab);setInterval(()=>{if(tab==='nba')loadNba();if(tab==='stale')loadStale()},60000);
 </script></body></html>

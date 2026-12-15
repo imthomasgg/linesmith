@@ -54,6 +54,7 @@ MKT = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_three
 COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
         "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
+KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see kalshi_bot.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
 STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
 
@@ -471,7 +472,7 @@ def alert(new):
 def poll(rows=None, now=None):
     now = now or time.time()
     rows = load_log() if rows is None else rows
-    STATUS["credits_used_poll"], board, errors = 0, [], []
+    STATUS["credits_used_poll"], board, errors, scanned = 0, [], [], []
     books = ",".join(TARGETS + [GAME_SHARP] + GAME_CONFIRM)
     for sk, sport in SPORTS.items():
         evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american",
@@ -483,6 +484,7 @@ def poll(rows=None, now=None):
                 continue  # in-play: not this scanner's job
             flags, q = scan_event(ev, "game", now)
             board += record(rows, ev, sport, "game", flags, q, now)
+            scanned.append((ev, sport, "game", q))
     events = get("basketball_nba/events")
     if events is None:
         errors.append("NBA events")
@@ -497,7 +499,14 @@ def poll(rows=None, now=None):
             errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
         flags, q = scan_event(ev, "prop", now)
         board += record(rows, ev, "NBA", "prop", flags, q, now)
+        scanned.append((ev, "NBA", "prop", q))
     save_log(rows)
+    if KALSHI_BOT:
+        try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)
+            import kalshi_bot
+            kalshi_bot.run(scanned, now)
+        except Exception:
+            log("kalshi bot crashed: " + traceback.format_exc().replace("\n", " | "))
     alert(NEW[:])
     NEW.clear()
     board.sort(key=lambda b: -b["ev"])
