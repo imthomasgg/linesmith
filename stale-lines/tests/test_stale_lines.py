@@ -73,6 +73,7 @@ def fake_get(path, **p):
 
 S.get = fake_get
 sent = []
+ALERT = S.alert
 S.alert = lambda new: sent.append(new)
 game["bookmakers"][2]["markets"][0]["outcomes"][1]["link"] = "https://dk.example/slip?a=1"  # DK Away ML bet slip
 game["bookmakers"][2]["link"] = "https://dk.example/event/1"
@@ -82,8 +83,11 @@ links = {r["market"]: r["link"] for r in sent[0]}
 assert links == {"h2h": "https://dk.example/slip?a=1", "spreads": "https://dk.example/event/1", "player_threes": ""}, links
 sent_first = next(r for r in sent[0] if r["market"] == "h2h")
 assert sent_first["playable_to"] == S.playable(float(sent_first["fair"]), "game"), sent_first
-txt = S.alert_text(sent_first)
-assert "Away ML +150" in txt and "DraftKings" in txt and "[Open bet slip](<https://dk.example/slip?a=1>)" in txt, txt
+txt, emb = S.alert_text(sent_first), S.alert_embed(sent_first)
+assert "Away ML +150" in txt and "DraftKings" in txt, txt
+assert emb["title"].startswith("Away ML") and emb["title"].endswith("+150") and emb["url"] == "https://dk.example/slip?a=1", emb
+assert "DraftKings" in emb["description"] and "[Open bet slip ↗](https://dk.example/slip?a=1)" in emb["description"], emb
+assert emb["color"] == S.AMBER and {f["name"] for f in emb["fields"]} >= {"EV", "Playable to", "Fair", "Second sharp source"}, emb
 sent.clear()
 assert "basketball_nba/events/e2/odds" not in calls, calls
 got = {(b["book"], b["market"], b["pick"], b["point"]) for b in board}
@@ -187,7 +191,14 @@ assert S.playable(0.5, "game") == 104 and S.playable(0.6, "prop") == -139
 for f, k in ((0.3, "game"), (0.55, "prop"), (0.7, "game")):
     p = S.playable(f, k)
     assert f * S.dec(p) - 1 >= S.MIN_EV[k] - 1e-9 and f * S.dec(p - 1 if p > 0 else p - 1) - 1 < S.MIN_EV[k] + 1e-9, (f, k, p)
-assert "playable to +104" in S.alert_text(dict(sent_first, playable_to=104))
+assert any(f["value"] == "`+104`" for f in S.alert_embed(dict(sent_first, playable_to=104))["fields"])
+hook = []
+S.post, POST = (lambda url, m, what="": hook.append(m)), S.post
+os.environ["STALE_WEBHOOK"] = "https://hook.example/alert"
+ALERT([dict(sent_first, ev=e) for e in range(3, 15)])  # 12 plays: two messages, best EV first
+assert [len(m["embeds"]) for m in hook] == [10, 2] and hook[0]["content"].startswith("12 new stale lines") and "EV +14.0%" in hook[0]["content"], hook
+del os.environ["STALE_WEBHOOK"]; S.post = POST
+assert S.band_bar({"lo": 0.3, "hi": 1.9, "mean": 1.1}).index("┃") < S.band_bar({"lo": 0.3, "hi": 1.9, "mean": 1.1}).index("●")
 
 ks = S.kelly_summary(S.load_log())
 assert ks["graded"] == 3 and ks["sizing"]["flat_1u"]["pl"] == 1.6, ks
@@ -197,7 +208,7 @@ S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
 # daily results message: once a day after 9 AM Eastern, only with a daily webhook set
 S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp, "daily_hook")
 posted = []
-S.post = lambda url, m: posted.append((url, m))
+S.post = lambda url, m, what="": posted.append((url, m))
 GRADE = S.grade
 S.grade = lambda rows, now=None: 0
 rows = S.load_log()
@@ -208,7 +219,10 @@ assert S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))      # 10 AM ET Dec 14: r
 assert not S.daily(rows, now=S.ts("2026-12-14T20:00:00Z"))  # once a day
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/daily", posted
 m = posted[0][1]
-assert "Sun Dec 13" in m and "**2-1**, +1.60u" in m and "Away ML +150 DraftKings" in m and "All time:" in m, m
+day_e, all_e = m["embeds"]
+assert "Sun Dec 13" in m["content"] and "2-1, +1.60u" in m["content"] and day_e["color"] == S.GREEN, m
+assert "**Away ML** `+150` DraftKings" in day_e["description"] and {"name": "Units", "value": "`+1.60u`", "inline": True} in day_e["fields"], day_e
+assert all_e["title"] == "All time" and all_e["fields"][0]["value"] == "`2-1`", all_e
 
 # NHL props: graded from ESPN's hockey box score ("S" = shots on goal, points = G + A, goalie saves = SV)
 NHLSUM = {"boxscore": {"players": [{"statistics": [
