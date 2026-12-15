@@ -27,6 +27,7 @@ TRACK = os.path.join(HERE, "tracking")
 LOG_CSV = os.path.join(TRACK, "stale_flags.csv")
 BOARD = os.path.join(TRACK, "stale_board.json")
 LOG = os.path.join(TRACK, "stale_lines.log")
+KELLY = os.path.join(TRACK, "stale_kelly.json")
 API = "https://api.the-odds-api.com/v4/sports"
 
 SPORTS = {"basketball_nba": "NBA", "americanfootball_nfl": "NFL", "icehockey_nhl": "NHL", "basketball_ncaab": "NCAAB"}
@@ -525,6 +526,7 @@ def loop():
                 g = grade(rows)
                 if g:
                     save_log(rows); log(f"graded {g}")
+                save_kelly(rows)
             except Exception:
                 log("grade crashed: " + traceback.format_exc().replace("\n", " | "))
         time.sleep(max(30, EVERY - (time.time() - t0)))
@@ -596,6 +598,50 @@ def summarise(rs):
             "with_close": len(clv), "avg_clv": round(sum(clv) / len(clv), 2) if clv else None,
             "beat_close": round(100 * sum(c > 0 for c in clv) / len(clv), 1) if clv else None,
             "median_life": round(life[len(life) // 2]) if life else None}
+
+
+# ---------------------------------------------------------------- Kelly tracking (background only, not on the page)
+def kelly_frac(r):
+    """Full-Kelly fraction of bankroll at the flagged price, with the devigged fair price as the win probability."""
+    p, b = float(r["fair"]), dec(float(r["price"])) - 1
+    return max(0.0, (p * b - (1 - p)) / b)
+
+
+def kelly_summary(rows):
+    """Flat 1u vs full / half / quarter Kelly on every graded play (Thomas, 2026-12-15: track, don't show yet).
+    Fixed: stakes from a fixed 100u bankroll. Compounding: from 100u, in the order plays were flagged."""
+    g = sorted([r for r in rows.values() if r.get("result") in ("win", "loss", "push")], key=lambda r: r["first_seen"])
+    out = {"updated": iso(time.time()), "graded": len(g),
+           "record": f"{sum(r['result'] == 'win' for r in g)}-{sum(r['result'] == 'loss' for r in g)}"
+                     + (f"-{sum(r['result'] == 'push' for r in g)}" if any(r["result"] == "push" for r in g) else ""),
+           "avg_full_kelly": round(sum(kelly_frac(r) for r in g) / len(g), 4) if g else None,
+           "max_full_kelly": round(max(kelly_frac(r) for r in g), 4) if g else None, "sizing": {}, "by_market": {}}
+    for name, mult in (("flat_1u", None), ("full_kelly", 1.0), ("half_kelly", 0.5), ("quarter_kelly", 0.25)):
+        st = [1.0 if mult is None else mult * kelly_frac(r) * 100 for r in g]
+        pl = sum(x * float(r["profit"]) for x, r in zip(st, g))
+        bank = peak = 100.0; dd = 0.0
+        for r in g:
+            bank += (1.0 if mult is None else mult * kelly_frac(r) * bank) * float(r["profit"])
+            peak = max(peak, bank); dd = max(dd, (peak - bank) / peak)
+        out["sizing"][name] = {"staked": round(sum(st), 2), "pl": round(pl, 2),
+                               "roi": round(100 * pl / sum(st), 2) if sum(st) else None,
+                               "compound_end": round(bank, 2), "max_drawdown": round(100 * dd, 1)}
+    for r in g:
+        k = f"{r['sport']} {'props' if r['kind'] == 'prop' else 'games'}"
+        m = out["by_market"].setdefault(k, {"n": 0, "flat_pl": 0.0, "quarter_staked": 0.0, "quarter_pl": 0.0})
+        q = 0.25 * kelly_frac(r) * 100
+        m["n"] += 1; m["flat_pl"] += float(r["profit"]); m["quarter_staked"] += q; m["quarter_pl"] += q * float(r["profit"])
+    for m in out["by_market"].values():
+        for k in ("flat_pl", "quarter_staked", "quarter_pl"):
+            m[k] = round(m[k], 2)
+    return out
+
+
+def save_kelly(rows):
+    os.makedirs(TRACK, exist_ok=True)
+    with open(KELLY + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(kelly_summary(rows), f, indent=1)
+    os.replace(KELLY + ".tmp", KELLY)
 
 
 def view(now=None):
