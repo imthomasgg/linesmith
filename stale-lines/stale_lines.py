@@ -4,7 +4,8 @@ Idea: a sharp book's price, with the vig taken out, is the fair price. A US book
 that fair price has a stale line. Same line only (a spread or total at the same number, a prop at the same number).
 - Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
   Confirmation: Betfair Exchange and Novig, devigged the same way, where they quote the same line.
-- NBA props (3s, assists, points, rebounds; main lines): fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
+- NBA props (3s, assists, points, rebounds) and NHL props (shots on goal, points, assists, saves, blocked shots), main
+  lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
   vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
 - Flag when EV = fair % x decimal price - 1 is at least MIN_EV (2% game lines, 3% props) and at most MAX_EV
@@ -32,7 +33,19 @@ API = "https://api.the-odds-api.com/v4/sports"
 
 SPORTS = {"basketball_nba": "NBA", "americanfootball_nfl": "NFL", "icehockey_nhl": "NHL", "basketball_ncaab": "NCAAB"}
 GAME_MARKETS = ["h2h", "spreads", "totals"]
-PROP_MARKETS = ["player_threes", "player_assists", "player_points", "player_rebounds"]
+PROP_MARKETS = ["player_threes", "player_assists", "player_points", "player_rebounds"]  # NBA
+# Props by sport: Odds API markets (two-way Over/Under only), ESPN league path, and the ESPN box-score label for each
+# market. NHL (Thomas, 2026-12-15): ESPN's "S" is shots on goal ("SOG" there is shootout goals); points = G + A.
+PROPS = {
+    "basketball_nba": {"sport": "NBA", "markets": PROP_MARKETS, "espn": "basketball/nba",
+                       "stat": {"player_threes": "3PT", "player_assists": "AST", "player_points": "PTS",
+                                "player_rebounds": "REB"}},
+    "icehockey_nhl": {"sport": "NHL", "espn": "hockey/nhl",
+                      "markets": ["player_shots_on_goal", "player_points", "player_assists", "player_total_saves",
+                                  "player_blocked_shots"],
+                      "stat": {"player_shots_on_goal": "S", "player_points": "PTS", "player_assists": "A",
+                               "player_total_saves": "SV", "player_blocked_shots": "BS"}},
+}
 TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig"]
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
@@ -43,13 +56,12 @@ SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
 EVERY, PROPS_HOURS = 300, 8.0  # props: from 8 h before tip (Thomas, 2026-12-14)
 GRADE_EVERY, GRADE_AFTER, GIVE_UP = 1800, 2.5 * 3600, 4 * 86400  # grade checks; wait after start; stop trying after
 ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
-ESPN_PATH = "/apis/site/v2/sports/basketball/nba"
-STAT = {"player_threes": "3PT", "player_assists": "AST", "player_points": "PTS", "player_rebounds": "REB"}
 NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "fanduel": "FanDuel",
          "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
          "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
          "betparx": "betPARX"}
-MKT = {"h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_threes": "3s made",
+MKT = {"player_shots_on_goal": "Shots on goal", "player_total_saves": "Saves", "player_blocked_shots": "Blocked shots",
+       "h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_threes": "3s made",
        "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
 COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
@@ -291,10 +303,10 @@ def record(rows, ev, sport, kind, flags, q, now):
 
 
 # ---------------------------------------------------------------- grading
-def espn(path):
+def espn(path, league="basketball/nba"):
     for h in list(ESPN_HOSTS):
         try:
-            req = urllib.request.Request(h + ESPN_PATH + path, headers={"User-Agent": "Mozilla/5.0 (linesmith)"})
+            req = urllib.request.Request(h + f"/apis/site/v2/sports/{league}" + path, headers={"User-Agent": "Mozilla/5.0 (linesmith)"})
             with urllib.request.urlopen(req, timeout=30) as r:
                 d = json.load(r)
             if h != ESPN_HOSTS[0]:
@@ -316,18 +328,18 @@ def nick(team):
     return team.split()[-1].lower()
 
 
-def box(away, home, commence):
+def box(away, home, commence, league="basketball/nba"):
     """{normalized player: {stat label: value}} from ESPN once the game is final; None if not final or not found.
     A player listed as not playing gets {} (void)."""
     day = datetime.fromtimestamp(ts(commence) - 8 * 3600, timezone.utc).strftime("%Y%m%d")  # US date of the game
-    sb = espn(f"/scoreboard?dates={day}")
+    sb = espn(f"/scoreboard?dates={day}", league)
     for e in (sb or {}).get("events", []):
         t = {c["homeAway"]: nick(c["team"]["displayName"]) for c in e["competitions"][0]["competitors"]}
         if t.get("home") != nick(home) or t.get("away") != nick(away):
             continue
         if not e["status"]["type"].get("completed"):
             return None
-        s = espn(f"/summary?event={e['id']}")
+        s = espn(f"/summary?event={e['id']}", league)
         if not s:
             return None
         out = {}
@@ -345,8 +357,14 @@ def box(away, home, commence):
                             d[k] = float(str(x).split("-")[0])  # 3PT is "made-attempted"
                         except ValueError:
                             pass
+                    if "PTS" not in d and "G" in d and "A" in d:  # NHL: points = goals + assists
+                        d["PTS"] = d["G"] + d["A"]
         return out
     return None
+
+
+def prop_cfg(sport):
+    return next(c for c in PROPS.values() if c["sport"] == sport)
 
 
 def settle(r, actual):
@@ -388,14 +406,15 @@ def grade(rows, now=None, sport_scores=None):
         else:
             home, away = r["game"].split(" @ ")[1], r["game"].split(" @ ")[0]
             if r["event_id"] not in boxes:
-                boxes[r["event_id"]] = box(away, home, r["commence"])
+                boxes[r["event_id"]] = box(away, home, r["commence"], prop_cfg(r["sport"])["espn"])
             b = boxes[r["event_id"]]
+            stat = prop_cfg(r["sport"])["stat"][r["market"]]
             if b is not None:
                 p = b.get(norm(r["player"]))
-                if not p or STAT[r["market"]] not in p:
+                if not p or stat not in p:
                     res = "void"
                 else:
-                    actual = p[STAT[r["market"]]]
+                    actual = p[stat]
                     res = settle(r, actual)
         if res is None:
             if now - ts(r["commence"]) > GIVE_UP:
@@ -485,26 +504,27 @@ def poll(rows=None, now=None):
             flags, q = scan_event(ev, "game", now)
             board += record(rows, ev, sport, "game", flags, q, now)
             scanned.append((ev, sport, "game", q))
-    events = get("basketball_nba/events")
-    if events is None:
-        errors.append("NBA events")
     pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
-    for e in events or []:
-        start = ts(e["commence_time"])
-        if not (now < start <= now + PROPS_HOURS * 3600):
-            continue
-        ev = get(f"basketball_nba/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(PROP_MARKETS),
-                 oddsFormat="american", includeLinks="true")
-        if ev is None:
-            errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
-        flags, q = scan_event(ev, "prop", now)
-        board += record(rows, ev, "NBA", "prop", flags, q, now)
-        scanned.append((ev, "NBA", "prop", q))
+    for sk, cfg in PROPS.items():
+        events = get(f"{sk}/events")  # free
+        if events is None:
+            errors.append(f"{cfg['sport']} events"); continue
+        for e in events:
+            start = ts(e["commence_time"])
+            if not (now < start <= now + PROPS_HOURS * 3600):
+                continue
+            ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(cfg["markets"]),
+                     oddsFormat="american", includeLinks="true")
+            if ev is None:
+                errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
+            flags, q = scan_event(ev, "prop", now)
+            board += record(rows, ev, cfg["sport"], "prop", flags, q, now)
+            scanned.append((ev, cfg["sport"], "prop", q))
     save_log(rows)
     if KALSHI_BOT:
         try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)
             import kalshi_bot
-            kalshi_bot.run(scanned, now)
+            kalshi_bot.run([x for x in scanned if x[2] == "game" or x[1] == "NBA"], now)  # its prop series are NBA only
         except Exception:
             log("kalshi bot crashed: " + traceback.format_exc().replace("\n", " | "))
     alert(NEW[:])
