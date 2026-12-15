@@ -62,6 +62,8 @@ def fake_get(path, **p):
         return [game, live, old_pin]
     if path.endswith("/odds") and "events" not in path:
         return []
+    if path == "icehockey_nhl/events":
+        return []
     if path == "basketball_nba/events":
         return [{k: prop_ev[k] for k in ("id", "commence_time", "home_team", "away_team")}, late]
     if path == "basketball_nba/events/e1/odds":
@@ -135,7 +137,7 @@ SUM = {"boxscore": {"players": [{"statistics": [{"labels": ["MIN", "PTS", "REB",
 espn_calls = []
 
 
-def fake_espn(path):
+def fake_espn(path, league="basketball/nba"):
     espn_calls.append(path)
     return SB if path.startswith("/scoreboard?dates=20261213") else SUM if path == "/summary?event=401" else None
 
@@ -196,6 +198,7 @@ S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
 S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp, "daily_hook")
 posted = []
 S.post = lambda url, m: posted.append((url, m))
+GRADE = S.grade
 S.grade = lambda rows, now=None: 0
 rows = S.load_log()
 assert not S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))  # 10 AM ET but no webhook: nothing
@@ -206,4 +209,25 @@ assert not S.daily(rows, now=S.ts("2026-12-14T20:00:00Z"))  # once a day
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/daily", posted
 m = posted[0][1]
 assert "Sun Dec 13" in m and "**2-1**, +1.60u" in m and "Away ML +150 DraftKings" in m and "All time:" in m, m
+
+# NHL props: graded from ESPN's hockey box score ("S" = shots on goal, points = G + A, goalie saves = SV)
+NHLSUM = {"boxscore": {"players": [{"statistics": [
+    {"labels": ["BS", "HT", "+/-", "TOI", "G", "YTDG", "A", "S", "SM", "SOG"], "athletes": [
+        {"athlete": {"displayName": "Morgan Skater"}, "stats": ["2", "1", "-1", "17:43", "1", "11", "1", "4", "2", "0"]}]},
+    {"labels": ["GA", "SA", "SV", "SV%", "TOI"], "athletes": [
+        {"athlete": {"displayName": "Mike Goalie"}, "stats": ["4", "36", "32", ".889", "59:43"]}]}]}]}}
+NHLSB = {"events": [{"id": "77", "status": {"type": {"completed": True}},
+                     "competitions": [{"competitors": [{"homeAway": "home", "team": {"displayName": "Carolina Hurricanes"}},
+                                                       {"homeAway": "away", "team": {"displayName": "Boston Bruins"}}]}]}]}
+S.espn = lambda path, league="basketball/nba": (NHLSB if path.startswith("/scoreboard") else NHLSUM) if league == "hockey/nhl" else None
+b = S.box("Boston Bruins", "Carolina Hurricanes", "2026-12-14T00:10:00Z", "hockey/nhl")
+assert b["morgan skater"]["S"] == 4 and b["morgan skater"]["PTS"] == 2 and b["mike goalie"]["SV"] == 32, b
+base = dict(r0, sport="NHL", kind="prop", event_id="n1", game="Boston Bruins @ Carolina Hurricanes", result="", profit="",
+            commence="2026-12-14T00:10:00Z", price="-110")
+nrows = {"a": dict(base, id="a", market="player_shots_on_goal", player="Morgan Skater", pick="Over", point="3.5"),
+         "b": dict(base, id="b", market="player_total_saves", player="Mike Goalie", pick="Over", point="27.5"),
+         "c": dict(base, id="c", market="player_points", player="Morgan Skater", pick="Under", point="1.5")}
+S.grade = GRADE
+assert S.grade(nrows, now=S.ts("2026-12-14T06:00:00Z")) == 3
+assert [nrows[k]["result"] for k in "abc"] == ["win", "win", "loss"], nrows
 print("ok")
