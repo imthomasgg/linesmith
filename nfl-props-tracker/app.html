@@ -310,8 +310,8 @@ function slip(x){return `<div class="slip ${x.c||''}"><div class="hd"><div class
 const chip=(t,c)=>`<span class="chip ${c||''}">${t}</span>`;
 const chipv=(l,v)=>chip(`${l} ${v}`,+v>0?'g':+v<0?'r':'');
 /* cumulative P/L sparkline */
-function spark(vals){
- if(vals.length<2)return '<div class="s" style="margin-top:auto">Needs 2+ settled results</div>';
+function spark(vals,none){
+ if(vals.length<2)return `<div class="s" style="margin-top:auto">${none||'Needs 2+ settled results'}</div>`;
  let c=0;const pts=[0,...vals.map(v=>c+=v)],mn=Math.min(0,...pts),mx=Math.max(0,...pts),rg=mx-mn||1,W=300,H=46;
  const X=i=>(i/(pts.length-1)*W).toFixed(1),Y=v=>(H-3-(v-mn)/rg*(H-6)).toFixed(1);
  const d=pts.map((v,i)=>(i?'L':'M')+X(i)+' '+Y(v)).join(''),col=c>=0?'var(--pos)':'var(--neg)',id='g'+Math.random().toString(36).slice(2,7);
@@ -447,14 +447,14 @@ function log(){
  const N=v.names||{},L=v.logged_summary||{},all=v.recent||[];
  const sports=['All',...new Set(all.map(r=>r.sport))],q=LQ.toLowerCase();
  const rows=all.filter(r=>(LS==='All'||r.sport===LS)&&(!q||[r.game,r.player,r.pick,N[r.book]||r.book,SLM[r.market]||r.market,r.result].join(' ').toLowerCase().includes(q)));
- const settled=all.filter(r=>r.profit!==''&&r.profit!=null).slice().sort((a,b)=>a.first_seen<b.first_seen?-1:1).map(r=>+r.profit);
+ const M=v.month||{};
  const shown=rows.slice(0,LN);
  const res=r=>r.result?badge(r.result,resCls(r.result))+(r.actual!==''&&r.actual!=null?` <span class="mute num">(${+r.actual})</span>`:''):badge('Open','open');
  const list=wide()?table([['Flagged',r=>`<span class="num mute">${wd(r.first_seen)}</span>`],['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Game',r=>spt(r.sport)+r.game],['Market',r=>SLM[r.market]||r.market],['Pick',r=>`<b>${slA(r)}</b>`],['Book',r=>N[r.book]||r.book],['Price',r=>odds(+r.price),'n'],['Playable to',r=>odds(r.playable_to),'n'],['Fair',r=>r.fair?(100*r.fair).toFixed(1)+'%':'–','n'],['EV',r=>sg(+r.ev),'n'],['Best EV',r=>sg(+r.best_ev),'n'],['Polls',r=>r.polls,'n'],['Second source',r=>slAgree(r.confirm,N)],['Close fair',r=>r.close_fair?(100*r.close_fair).toFixed(1)+'%':'–','n'],['CLV',r=>E(r.clv)?'–':sg(+r.clv,2,'%'),'n'],['Result',res],['Units',r=>E(r.profit)?'–':sg(+r.profit,2),'n']],shown,{empty:all.length?'No logged lines match that filter.':'Nothing flagged yet.'})
   :shown.length?`<div class="slips">${shown.map(r=>slip({c:r.result?resCls(r.result):'open',meta:`${r.sport} · ${wd(r.commence)} · ${SLM[r.market]||r.market}`,badge:r.result?badge(r.result,resCls(r.result)):badge('Open','open'),who:slA(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book} · ${r.game}</div>`,px:odds(+r.price),
    chips:[chip('to '+odds(r.playable_to)),chip('EV '+(+r.ev).toFixed(1)+'%','g'),!E(r.clv)?chip('CLV '+(+r.clv>0?'+':'')+(+r.clv).toFixed(2)+'%',+r.clv>0?'g':'r'):'',!E(r.profit)?chipv('',(+r.profit>0?'+':'')+(+r.profit).toFixed(2)+'u'):'',r.actual!==''&&r.actual!=null?chip('actual '+(+r.actual)):'',chip(slAgree(r.confirm,N,1))]})).join('')}</div>`:empty(all.length?'No logged lines match that filter.':'Nothing flagged yet.');
  return lede(paper(),`<span>Each play logged once, the first time it hit; later hits at other books or numbers are not logged.</span>`)
-  +kpis([['Units (1u a play)',L.graded?sg(L.units,2,'u'):'–',`${L.graded?L.record:'–'} · ${L.graded||0} of ${v.logged||0} graded`],['ROI',E(L.roi)?'–':sg(L.roi,1,'%'),null],['Avg CLV',E(L.avg_clv)?'–':sg(L.avg_clv,2,'%'),`${L.with_close||0} with a close`],['Beat the close',L.beat_close!=null?L.beat_close+'%':'–',null],{spark:spark(settled),l:'Cumulative units'}])
+  +kpis([['Units, all time (1u a play)',L.graded?sg(L.units,2,'u'):'–',`${L.graded?L.record:'–'} · ${L.graded||0} of ${v.logged||0} graded`],['ROI',E(L.roi)?'–':sg(L.roi,1,'%'),null],['Avg CLV',E(L.avg_clv)?'–':sg(L.avg_clv,2,'%'),`${L.with_close||0} with a close`],['Beat the close',L.beat_close!=null?L.beat_close+'%':'–',null],{spark:spark(M.profits||[],'Needs 2+ graded plays this month'),l:`Units this month${M.label?' ('+M.label+')':''}`}])
   +`<div class="bar"><label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="lq" placeholder="Search team, player, book…" value="${LQ.replace(/"/g,'&quot;')}" oninput="logq(this.value)"></label><div class="chipset">${sports.map(s=>`<button class="${LS===s?'on':''}" onclick="logs('${s}')">${s}</button>`).join('')}</div><span class="mute num" style="font-size:12px;margin-left:auto">${rows.length} of ${all.length}</span></div>`
   +list+(rows.length>LN?`<button class="btn more" onclick="LN+=300;render()">Show more (${rows.length-LN} left)</button>`:'')}
 
