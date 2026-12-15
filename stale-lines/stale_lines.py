@@ -8,6 +8,8 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   props (pass / rush / rec yards, receptions, pass attempts, completions, pass TDs, rush+rec yards), main lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
   vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
+- A flag needs at least one confirmation source quoting the same line (Thomas, 2026-12-15); it is shown with a check
+  or a cross for whether that source also sees an edge.
 - Flag when EV = fair % x decimal price - 1 is at least MIN_EV (2% game lines, 3% props) and at most MAX_EV
   (bigger gaps are almost always a bad quote or a suspended market). Pre-game only.
 - Every poll the fair price of each logged flag is refreshed until the start, so the last one is the sharp close.
@@ -225,6 +227,8 @@ def scan_event(ev, kind, now):
                 cf = fair(q.get(cb), key)
                 if cf is not None:
                     c[cb] = round(100 * (cf * dec(price) - 1), 1)
+            if not c:  # Thomas, 2026-12-15: needs a second sharp source quoting the same line
+                continue
             mkt, player, name, pt = key
             flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
                           "book_age": now - up, "sharp_age": now - q[sharp][key][1],
@@ -252,7 +256,8 @@ def load_log():
     if not os.path.exists(LOG_CSV):
         return {}
     with open(LOG_CSV, newline="", encoding="utf-8") as f:
-        return dedupe({r["id"]: r for r in csv.DictReader(f) if r["book"] in TARGETS})
+        return dedupe({r["id"]: r for r in csv.DictReader(f)
+                       if r["book"] in TARGETS and json.loads(r.get("confirm") or "{}")})  # no second source: dropped
 
 
 def save_log(rows):
