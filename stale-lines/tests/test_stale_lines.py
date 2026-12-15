@@ -35,7 +35,7 @@ def tot(pt, o, u):
 
 game = {"id": "g1", "commence_time": "2026-12-13T21:00:00Z", "home_team": "Home", "away_team": "Away",
         "bookmakers": [bk("pinnacle", [ml(-150, 135), sp(-3.5, -105, -105), tot(220.5, -110, -100)]),
-                       bk("betfair_ex_eu", [ml(-145, 145)]),
+                       bk("betfair_ex_eu", [ml(-145, 145), sp(-3.5, -102, -108)]),
                        bk("draftkings", [ml(-160, 150),            # Away +150 vs fair ~+142: +3.5% -> flag
                                          sp(-3.5, 110, -130),      # Home -3.5 +110 vs fair +100: +5% -> flag
                                          tot(221.5, -105, -115)]),  # different total: never compared
@@ -113,7 +113,7 @@ v = S.view(now=NOW + 300)
 assert v["running"] and v["open"] == 3 and len(v["board"]) == 3, v["board"]
 v = S.view(now=S.ts("2026-12-13T22:00:00Z"))  # after both starts: all three graded on CLV
 assert not v["running"] and v["summary"]["n"] == 3 and v["summary"]["with_close"] == 3, v["summary"]
-assert {x["group"] for x in v["by_agree"]} == {"A second sharp source agrees", "No second source"}, v["by_agree"]
+assert {x["group"] for x in v["by_agree"]} == {"A second sharp source agrees"}, v["by_agree"]  # none without one
 
 # grading: game lines from the Odds API scores feed, props from the ESPN box score
 assert S.settle({"market": "spreads", "point": "-3.5", "pick": "Home"}, 4) == "win"
@@ -254,4 +254,13 @@ frows = {"a": dict(base, id="a", market="player_pass_yds", player="Joe Passer", 
          "d": dict(base, id="d", market="player_rush_yds", player="Not Playing", pick="Over", point="9.5")}
 assert S.grade(frows, now=S.ts("2026-12-18T07:00:00Z")) == 4
 assert [frows[k]["result"] for k in "abcd"] == ["win", "win", "loss", "void"], frows
+
+# a play with no second sharp source quoting the line is never flagged, and is dropped from an old log
+lone = {"id": "g9", "commence_time": "2026-12-13T21:00:00Z", "home_team": "Home", "away_team": "Away",
+        "bookmakers": [bk("pinnacle", [tot(220.5, -110, -100)]), bk("draftkings", [tot(220.5, 110, -130)])]}
+assert S.scan_event(lone, "game", NOW)[0] == []
+lone["bookmakers"].append(bk("novig", [tot(220.5, -104, -104)]))
+assert len(S.scan_event(lone, "game", NOW)[0]) == 1
+S.save_log({"k": dict(r0, id="k", confirm='{"novig": 1.0}'), "n": dict(r0, id="n", event_id="zz", confirm="{}")})
+assert list(S.load_log()) == ["k"]
 print("ok")
