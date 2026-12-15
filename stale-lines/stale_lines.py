@@ -437,9 +437,9 @@ def alert_text(r):
 WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/stale_webhook")  # never in git
 
 
-def webhook_file():
+def webhook_file(path=None):
     try:
-        with open(WEBHOOK_FILE, encoding="utf-8") as f:
+        with open(path or WEBHOOK_FILE, encoding="utf-8") as f:
             return f.read().strip() or None
     except OSError:
         return None
@@ -538,7 +538,96 @@ def loop():
                 save_kelly(rows)
             except Exception:
                 log("grade crashed: " + traceback.format_exc().replace("\n", " | "))
+        try:
+            daily(rows)
+        except Exception:
+            log("daily crashed: " + traceback.format_exc().replace("\n", " | "))
         time.sleep(max(30, EVERY - (time.time() - t0)))
+
+
+# ---------------------------------------------------------------- daily results message (Thomas, 2026-12-15)
+DAILY_HOUR = 9  # Eastern; last night's games are graded by then (grading waits 2.5 h after each start)
+DAILY_FILE = os.path.expanduser("~/.config/linesmith/stale_daily_webhook")  # never in git
+DAILY_STATE = os.path.join(TRACK, "stale_daily_state.json")
+
+
+def et(t):
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(t, ZoneInfo("America/New_York"))
+
+
+def daily_text(rows, day):
+    """Results of the plays whose games started on `day` (an Eastern date), plus all-time totals."""
+    a = lambda x: f"{int(float(x)):+d}"
+    rs = sorted([r for r in rows.values() if et(ts(r["commence"])).date() == day], key=lambda r: r["commence"])
+    g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
+    s, tot = summarise(g), summarise([r for r in rows.values() if r.get("result") in ("win", "loss", "push")])
+    sig = signal([r for r in rows.values() if ts(r["commence"]) <= time.time()])
+    u = lambda x: f"{x:+.2f}u"
+    lines = [f"📊 **Stale lines, {day:%a %b %-d}**"]
+    if not rs:
+        lines.append("No plays logged for yesterday's games.")
+    else:
+        lines.append(f"**{s['record'] if g else '0-0'}**, {u(s['units']) if g else '+0.00u'}"
+                     + (f", ROI {s['roi']:+.1f}%" if s["roi"] is not None else "")
+                     + (f" · avg CLV {s['avg_clv']:+.2f}%, {s['beat_close']:.0f}% beat the close" if s["avg_clv"] is not None else "")
+                     + (f" · {len(rs) - len(g)} not graded" if len(rs) > len(g) else ""))
+        icon = {"win": "✅", "loss": "❌", "push": "➖", "void": "⚪", "no result": "⚪"}
+        for r in rs[:20]:
+            lines.append(f"{icon.get(r.get('result'), '⏳')} {pick_text(r)} {a(r['price'])} {NAMES.get(r['book'], r['book'])}"
+                         + (f" · {float(r['profit']):+.2f}u" if r.get("profit") not in ("", None) else "")
+                         + (f" · CLV {float(r['clv']):+.1f}%" if r.get("clv") not in ("", None) else ""))
+        if len(rs) > 20:
+            lines.append(f"…and {len(rs) - 20} more on the dashboard.")
+    c = sig.get("clv")
+    lines.append(f"**All time:** {tot['record'] if tot['graded'] else '0-0'}, {u(tot['units'])}"
+                 + (f", ROI {tot['roi']:+.1f}%" if tot["roi"] is not None else "")
+                 + (f" · avg CLV {c['mean']:+.2f}% (95% band {c['lo']:+.2f}% to {c['hi']:+.2f}%, {c['n']}/{sig['target']} flags)" if c else ""))
+    return "\n".join(lines)
+
+
+def daily(rows, now=None):
+    """Once a day at DAILY_HOUR Eastern: grade, then post yesterday's results to the daily webhook (if one is set)."""
+    from datetime import timedelta
+    now = now or time.time()
+    d = et(now)
+    if d.hour < DAILY_HOUR:
+        return False
+    try:
+        with open(DAILY_STATE, encoding="utf-8") as f:
+            last = json.load(f).get("sent")
+    except (OSError, ValueError):
+        last = None
+    if last == d.date().isoformat():
+        return False
+    url = os.environ.get("STALE_DAILY_WEBHOOK") or webhook_file(DAILY_FILE)
+    if not url:
+        return False
+    if grade(rows, now):
+        save_log(rows)
+    text = daily_text(rows, d.date() - timedelta(days=1))
+    chunks, cur = [], ""
+    for line in text.split("\n"):
+        if len(cur) + len(line) > 1900:
+            chunks.append(cur); cur = ""
+        cur += ("\n" if cur else "") + line
+    chunks.append(cur)
+    for m in chunks:
+        post(url, m)
+    os.makedirs(TRACK, exist_ok=True)
+    with open(DAILY_STATE, "w", encoding="utf-8") as f:
+        json.dump({"sent": d.date().isoformat()}, f)
+    log(f"daily results sent for {d.date() - timedelta(days=1)}")
+    return True
+
+
+def post(url, content):
+    try:
+        req = urllib.request.Request(url, data=json.dumps({"content": content}).encode(),
+                                     headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
+        urllib.request.urlopen(req, timeout=15).close()
+    except Exception as e:
+        log(f"discord post failed: {type(e).__name__}: {e}")
 
 
 def start():

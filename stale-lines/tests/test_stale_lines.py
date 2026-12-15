@@ -191,4 +191,19 @@ ks = S.kelly_summary(S.load_log())
 assert ks["graded"] == 3 and ks["sizing"]["flat_1u"]["pl"] == 1.6, ks
 assert ks["sizing"]["half_kelly"]["staked"] * 2 == ks["sizing"]["full_kelly"]["staked"], ks
 S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
+
+# daily results message: once a day after 9 AM Eastern, only with a daily webhook set
+S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp, "daily_hook")
+posted = []
+S.post = lambda url, m: posted.append((url, m))
+S.grade = lambda rows, now=None: 0
+rows = S.load_log()
+assert not S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))  # 10 AM ET but no webhook: nothing
+open(S.DAILY_FILE, "w").write("https://hook.example/daily\n")
+assert not S.daily(rows, now=S.ts("2026-12-14T13:00:00Z"))  # 8 AM ET: too early
+assert S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))      # 10 AM ET Dec 14: reports Dec 13
+assert not S.daily(rows, now=S.ts("2026-12-14T20:00:00Z"))  # once a day
+assert len(posted) == 1 and posted[0][0] == "https://hook.example/daily", posted
+m = posted[0][1]
+assert "Sun Dec 13" in m and "**2-1**, +1.60u" in m and "Away ML +150 DraftKings" in m and "All time:" in m, m
 print("ok")
