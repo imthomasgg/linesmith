@@ -4,8 +4,8 @@ Idea: a sharp book's price, with the vig taken out, is the fair price. A US book
 that fair price has a stale line. Same line only (a spread or total at the same number, a prop at the same number).
 - Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
   Confirmation: Betfair Exchange and Novig, devigged the same way, where they quote the same line.
-- NBA props (3s, assists, points, rebounds) and NHL props (shots on goal, points, assists, saves, blocked shots), main
-  lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
+- NBA props (3s, assists, points, rebounds), NHL props (shots on goal, points, assists, saves, blocked shots) and NFL
+  props (pass / rush / rec yards, receptions, pass attempts, completions, pass TDs, rush+rec yards), main lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
   vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
 - Flag when EV = fair % x decimal price - 1 is at least MIN_EV (2% game lines, 3% props) and at most MAX_EV
@@ -45,6 +45,18 @@ PROPS = {
                                   "player_blocked_shots"],
                       "stat": {"player_shots_on_goal": "S", "player_points": "PTS", "player_assists": "A",
                                "player_total_saves": "SV", "player_blocked_shots": "BS"}},
+    # NFL (Thomas, 2026-12-15). A player in the box score but missing from a group (no catches, no carries) had 0.
+    "americanfootball_nfl": {"sport": "NFL", "espn": "football/nfl", "missing_zero": True,
+                             "markets": ["player_pass_yds", "player_rush_yds", "player_reception_yds", "player_receptions",
+                                         "player_pass_attempts", "player_pass_completions", "player_pass_tds",
+                                         "player_rush_reception_yds"],
+                             "stat": {"player_pass_yds": "passing.passingYards", "player_rush_yds": "rushing.rushingYards",
+                                      "player_reception_yds": "receiving.receivingYards",
+                                      "player_receptions": "receiving.receptions",
+                                      "player_pass_attempts": "passing.passingAttempts",
+                                      "player_pass_completions": "passing.completions",
+                                      "player_pass_tds": "passing.passingTouchdowns",
+                                      "player_rush_reception_yds": "RUSHREC"}},
 }
 TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig"]
@@ -60,7 +72,10 @@ NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "
          "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
          "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
          "betparx": "betPARX"}
-MKT = {"player_shots_on_goal": "Shots on goal", "player_total_saves": "Saves", "player_blocked_shots": "Blocked shots",
+MKT = {"player_pass_yds": "Pass yds", "player_rush_yds": "Rush yds", "player_reception_yds": "Rec yds",
+       "player_receptions": "Receptions", "player_pass_attempts": "Pass att", "player_pass_completions": "Completions",
+       "player_pass_tds": "Pass TDs", "player_rush_reception_yds": "Rush+rec yds",
+       "player_shots_on_goal": "Shots on goal", "player_total_saves": "Saves", "player_blocked_shots": "Blocked shots",
        "h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_threes": "3s made",
        "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
 COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
@@ -357,8 +372,16 @@ def box(away, home, commence, league="basketball/nba"):
                             d[k] = float(str(x).split("-")[0])  # 3PT is "made-attempted"
                         except ValueError:
                             pass
+                    for k, x in zip(st.get("keys") or [], v):  # also "group.key" (NFL: same label in several groups)
+                        for kk, xx in zip(k.split("/"), str(x).split("/")):  # "completions/passingAttempts" = "23/38"
+                            try:
+                                d[f"{st.get('name')}.{kk}"] = float(xx)
+                            except ValueError:
+                                pass
                     if "PTS" not in d and "G" in d and "A" in d:  # NHL: points = goals + assists
                         d["PTS"] = d["G"] + d["A"]
+                    if "rushing.rushingYards" in d or "receiving.receivingYards" in d:  # NFL rush + rec yards
+                        d["RUSHREC"] = d.get("rushing.rushingYards", 0.0) + d.get("receiving.receivingYards", 0.0)
         return out
     return None
 
@@ -411,6 +434,8 @@ def grade(rows, now=None, sport_scores=None):
             stat = prop_cfg(r["sport"])["stat"][r["market"]]
             if b is not None:
                 p = b.get(norm(r["player"]))
+                if p and stat not in p and prop_cfg(r["sport"]).get("missing_zero"):
+                    p = dict(p, **{stat: 0.0})
                 if not p or stat not in p:
                     res = "void"
                 else:
