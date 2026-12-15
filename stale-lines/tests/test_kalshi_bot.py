@@ -1,0 +1,175 @@
+"""Offline test for the Kalshi paper bot (fake Kalshi API and fake scanner quotes, temp files). Paper only."""
+import json, os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import stale_lines as S
+
+tmp = tempfile.mkdtemp()
+S.TRACK = tmp
+S.LOG = os.path.join(tmp, "l.log")
+import kalshi_bot as K
+K.ORDERS, K.ACTIONS, K.KILL = (os.path.join(tmp, f) for f in ("o.csv", "a.jsonl", "KILL"))
+K.BANKROLL = 10000.0
+
+# the bot never writes to Kalshi: no POST / DELETE, no auth headers, no credentials
+src = open(K.__file__.replace(".pyc", ".py")).read()
+for bad in ("method=", "POST", "DELETE", "KALSHI-ACCESS", "private_key", "Authorization"):
+    assert bad not in src, bad
+
+# fees and pricing
+assert K.fee(0.50, 1) == 0.02 and K.fee(0.50, 100) == 1.75 and K.fee(0.50, 100, K.MAKER) == 0.44
+assert K.fee(0.5, 0) == 0
+lim = K.limit_price(0.60)
+assert lim == 0.56 and K.ev(0.60, lim) >= 0.03 > K.ev(0.60, lim + 0.01), lim
+assert K.limit_price(0.01) is None
+assert abs(K.kelly(0.6, 0.5) - 0.2) < 1e-9 and K.kelly(0.4, 0.5) == 0
+
+# team names: Kalshi city names vs Odds API full names
+assert K.team_match("Los Angeles L", "Los Angeles Lakers") and not K.team_match("Los Angeles C", "Los Angeles Lakers")
+assert K.team_match("Portland", "Portland Trail Blazers") and K.team_match("UC Irvine", "UC Irvine Anteaters")
+assert K.team_match("St. John's", "St. John's Red Storm") and not K.team_match("Michigan State", "Michigan Wolverines")
+assert K.et_day("2026-12-16T03:00:00Z") == "26DEC15"  # 10 PM ET game keeps its ET date
+
+NOW = S.ts("2026-12-15T18:00:00Z")
+UP = "2026-12-15T17:58:00Z"
+TIP = "2026-12-16T03:00:00Z"
+ev = {"id": "o1", "commence_time": TIP, "home_team": "Portland Trail Blazers", "away_team": "Denver Nuggets"}
+
+
+def pin(h2h, spread, total):
+    q = {("h2h", "", "Denver Nuggets", None): (h2h[0], NOW - 60), ("h2h", "", "Portland Trail Blazers", None): (h2h[1], NOW - 60),
+         ("spreads", "", "Denver Nuggets", -spread[0]): (spread[1], NOW - 60),
+         ("spreads", "", "Portland Trail Blazers", spread[0]): (spread[2], NOW - 60),
+         ("totals", "", "Over", total[0]): (total[1], NOW - 60), ("totals", "", "Under", total[0]): (total[2], NOW - 60)}
+    return {"pinnacle": q, "_links": {}, "_pages": {}}
+
+
+def mk(series, suf, code, sub, ya, na, strike=None, size=500, bsize=500):
+    m = {"ticker": f"{series}-{suf}-{code}", "event_ticker": f"{series}-{suf}", "yes_sub_title": sub,
+         "yes_ask_dollars": f"{ya:.4f}", "no_ask_dollars": f"{na:.4f}", "yes_ask_size_fp": f"{size}",
+         "yes_bid_size_fp": f"{bsize}"}
+    if strike is not None:
+        m["floor_strike"] = strike
+    return m
+
+
+SUF = "26DEC15DENPOR"
+# Pinnacle: Denver -200 / Portland +180 (fair Denver ~65.5%); Denver -6.5 -105/-105 (50%); total 230.5 -110/-110
+q = pin((-200, 180), (6.5, -105, -105), (230.5, -110, -110))
+kalshi = {
+    "KXNBAGAME": [mk("KXNBAGAME", SUF, "DEN", "Denver", 0.60, 0.41), mk("KXNBAGAME", SUF, "POR", "Portland", 0.40, 0.61),
+                  mk("KXNBAGAME", "26DEC15SASCLE", "SAS", "San Antonio", 0.5, 0.5),
+                  mk("KXNBAGAME", "26DEC15SASCLE", "CLE", "Cleveland", 0.5, 0.5)],
+    # Denver wins by over 6.5 at 45c: fair 50% -> +7.4% after fee -> order. Under 230.5 (NO) at 48c -> +0.4%: nothing
+    "KXNBASPREAD": [mk("KXNBASPREAD", SUF, "DEN7", "Denver wins by over 6.5 points", 0.45, 0.56, 6.5, size=30),
+                    mk("KXNBASPREAD", SUF, "DEN5", "Denver wins by over 4.5 points", 0.30, 0.71, 4.5)],  # no sharp line
+    "KXNBATOTAL": [mk("KXNBATOTAL", SUF, "231", "Over 230.5 points", 0.53, 0.48, 230.5)],
+}
+calls = []
+BOOK = {"KXNBASPREAD-26DEC15DENPOR-DEN7": {"orderbook_fp": {"no_dollars": [["0.5000", "100"], ["0.5500", "30"]],
+                                                            "yes_dollars": [["0.4000", "100"]]}},
+        "KXNBAGAME-26DEC15DENPOR-DEN": {"orderbook_fp": {"no_dollars": [["0.4000", "1000"]], "yes_dollars": []}}}
+TRADES = {"KXNBASPREAD-26DEC15DENPOR-DEN7": []}
+MARKET = {}
+
+
+def fake_kget(path):
+    calls.append(path)
+    if path.endswith("/orderbook"):
+        return BOOK.get(path.split("/")[2])
+    if path.startswith("/markets/trades"):
+        t = path.split("ticker=")[1].split("&")[0]
+        return {"trades": TRADES.get(t, []), "cursor": ""}
+    if path.startswith("/markets/"):
+        return {"market": MARKET.get(path.split("/")[2], {})}
+    raise AssertionError(path)
+
+
+K.kget = fake_kget
+batch = [(ev, "NBA", "game", q)]
+c = K.candidates(batch, kalshi, NOW)
+got = {(x["m"]["ticker"], x["side"]): x for x in c}
+assert ("KXNBASPREAD-26DEC15DENPOR-DEN7", "yes") in got, got.keys()
+assert all(t[0] != "KXNBATOTAL-26DEC15DENPOR-231" for t in got), got.keys()
+x = got[("KXNBASPREAD-26DEC15DENPOR-DEN7", "yes")]
+assert x["key"] == ("spreads", "", "Denver Nuggets", -6.5) and abs(x["fair"] - 0.5) < 1e-9, x
+# the NO side of the spread maps to Portland +6.5 (fair 50%, NO ask 56c: no edge)
+assert K.keys(kalshi["KXNBASPREAD"][0], "spreads", {"DEN": "Denver Nuggets", "POR": "Portland Trail Blazers"}, {})["no"] \
+    == ("spreads", "", "Portland Trail Blazers", 6.5)
+# Denver ML at 60c vs fair ~65.5%: +7%; Portland NO at 61c is the same play (Denver ML) at a worse price
+assert ("KXNBAGAME-26DEC15DENPOR-DEN", "yes") in got
+
+placed = K.run(batch, NOW, kalshi)
+rows = K.load()
+assert len([r for r in placed if r["status"] != "blocked"]) == 2, placed
+sp = rows["KXNBASPREAD-26DEC15DENPOR-DEN7|yes"]
+lim = K.limit_price(0.5)
+assert float(sp["limit"]) == lim == 0.46, sp["limit"]
+# quarter Kelly at the limit cost of a 10,000 bankroll, then capped by the 5% per-game cap shared with the ML order
+k = 0.25 * K.kelly(0.5, K.cost1(lim))
+assert abs(float(sp["kelly"]) - round(k, 4)) < 1e-9
+# book: 30 at 45c (taken, taker fee), next 50c is above the 46c limit: the rest rests at 46c
+assert int(sp["taker_qty"]) == int(sp["filled"]) == 30 < int(sp["qty"]), sp
+assert sp["status"] == "resting" and float(sp["cost"]) == round(30 * 0.45 + K.fee(0.45, 30), 2), sp
+ml = rows["KXNBAGAME-26DEC15DENPOR-DEN|yes"]
+assert ml["status"] == "filled" and int(ml["taker_qty"]) == int(ml["qty"]) > 0, ml
+assert float(ml["cost"]) == round(0.60 * int(ml["qty"]) + K.fee(0.60, int(ml["qty"])), 2)
+expo = float(ml["cost"]) + int(sp["qty"]) * K.cost1(0.46)
+assert expo <= 0.05 * K.BANKROLL + 1e-6, expo
+assert "Portland" not in json.dumps([r["pick"] for r in rows.values()])  # Portland NO = Denver ML: one order a play
+
+# second poll, 5 min later: a taker sells 10 YES at 45c into our 46c bid -> resting fill at the limit, maker fee
+TRADES["KXNBASPREAD-26DEC15DENPOR-DEN7"] = [
+    {"created_time": "2026-12-15T18:02:00Z", "count_fp": "10.00", "yes_price_dollars": "0.4500", "no_price_dollars": "0.5500", "taker_side": "no"},
+    {"created_time": "2026-12-15T18:03:00Z", "count_fp": "50.00", "yes_price_dollars": "0.4600", "no_price_dollars": "0.5400", "taker_side": "yes"},
+    {"created_time": "2026-12-15T18:04:00Z", "count_fp": "50.00", "yes_price_dollars": "0.4800", "no_price_dollars": "0.5200", "taker_side": "no"}]
+K.run(batch, NOW + 300, kalshi)
+sp = K.load()["KXNBASPREAD-26DEC15DENPOR-DEN7|yes"]
+assert int(sp["maker_qty"]) == min(10, int(sp["qty"]) - 30) and int(sp["filled"]) == 30 + int(sp["maker_qty"]), sp
+n = int(sp["maker_qty"])
+assert abs(float(sp["cost"]) - round(round(30 * 0.45 + K.fee(0.45, 30), 2) + n * 0.46 + K.fee(0.46, n, K.MAKER), 2)) < 1e-9
+
+# third poll: Pinnacle moves to Denver -6.5 +105 / -115 (fair ~47.5%): the limit drops
+TRADES["KXNBASPREAD-26DEC15DENPOR-DEN7"] = []
+q2 = pin((-200, 180), (6.5, 105, -125), (230.5, -110, -110))
+K.run([(ev, "NBA", "game", q2)], NOW + 600, kalshi)
+sp = K.load()["KXNBASPREAD-26DEC15DENPOR-DEN7|yes"]
+f2 = S.fair(q2["pinnacle"], ("spreads", "", "Denver Nuggets", -6.5))
+assert float(sp["limit"]) == K.limit_price(f2) < 0.46 and abs(float(sp["close_fair"]) - round(f2, 4)) < 1e-9, sp
+
+# at the start: the rest is cancelled; CLV uses the last fair before the start
+K.run([], S.ts(TIP) + 60, kalshi)
+sp = K.load()["KXNBASPREAD-26DEC15DENPOR-DEN7|yes"]
+assert sp["status"] == "cancelled at start" and float(sp["clv"]) == round(100 * (float(sp["close_fair"]) / float(sp["avg_cost"]) - 1), 2)
+
+# graded from Kalshi's settlement 2 h+ after the start: Denver won by 3, so the ML wins and the -6.5 spread loses
+MARKET["KXNBASPREAD-26DEC15DENPOR-DEN7"] = {"status": "finalized", "result": "no"}
+MARKET["KXNBAGAME-26DEC15DENPOR-DEN"] = {"status": "finalized", "result": "yes"}
+K.run([], S.ts(TIP) + 3 * 3600, kalshi)
+rows = K.load()
+sp, ml = rows["KXNBASPREAD-26DEC15DENPOR-DEN7|yes"], rows["KXNBAGAME-26DEC15DENPOR-DEN|yes"]
+assert sp["result"] == "loss" and float(sp["profit"]) == -float(sp["cost"]), sp
+assert ml["result"] == "win" and abs(float(ml["profit"]) - (int(ml["filled"]) - float(ml["cost"]))) < 1e-9, ml
+
+# kill switch: no new orders (blocked and logged), resting orders cancelled
+ev2 = dict(ev, id="o2", commence_time="2026-12-16T00:30:00Z", home_team="Cleveland Cavaliers", away_team="San Antonio Spurs")
+k2 = {"KXNBAGAME": [mk("KXNBAGAME", "26DEC15SASCLE", "SAS", "San Antonio", 0.30, 0.71),
+                    mk("KXNBAGAME", "26DEC15SASCLE", "CLE", "Cleveland", 0.71, 0.30)]}
+q3 = {"pinnacle": {("h2h", "", "San Antonio Spurs", None): (170, NOW), ("h2h", "", "Cleveland Cavaliers", None): (-190, NOW)}}
+assert K.set_kill(True)
+p = K.run([(ev2, "NBA", "game", q3)], NOW, k2)
+assert len(p) == 1 and p[0]["status"] == "blocked" and p[0]["note"] == "kill switch", p
+assert not K.set_kill(False)
+acts = [json.loads(x) for x in open(K.ACTIONS)]
+assert {a["action"] for a in acts} >= {"place", "fill", "reprice", "cancel", "grade", "block"}, {a["action"] for a in acts}
+
+# daily loss limit: a 1,200 loss settled in the last 24 h (over 10% of 10,000) blocks new orders
+rows = K.load()
+rows["x"] = dict(rows["KXNBAGAME-26DEC15DENPOR-DEN|yes"], id="x", result="loss", profit=-1200.0, graded_at=S.iso(NOW + 3600))
+K.save(rows)
+rk = K.risk(K.load(), NOW + 7200)
+assert rk["daily_stop"] and not K.risk(K.load(), NOW + 3600 + 90000)["daily_stop"]
+
+v = K.view(NOW)
+assert v["paper"] and v["summary"]["graded"] == 3 and v["orders"], v["summary"]
+json.dumps(v)
+print("ok")

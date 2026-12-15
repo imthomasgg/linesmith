@@ -229,7 +229,8 @@ async function stale(){
  const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[];
  const pc=x=>x==null?'–':(x>0?'+':'')+x.toFixed(1)+'%';
  const grp=(first,rows,f)=>rows.length?`<table style="margin-bottom:12px"><tr><th>${first}</th><th class="n">Flags</th><th class="n">Avg EV at flag</th><th class="n">Avg CLV</th><th class="n">Beat close</th><th>Record</th><th class="n">Units</th><th class="n">ROI</th><th class="n">Median life (min)</th></tr>${rows.map(r=>`<tr><td>${f(r)}</td><td class="n">${r.n}</td><td class="n">${pc(r.avg_ev)}</td><td class="n">${r.avg_clv!=null?sgn(r.avg_clv,2)+'%':'–'}</td><td class="n">${r.beat_close!=null?r.beat_close+'%':'–'}</td><td>${r.graded?r.record:'–'}</td><td class="n">${r.graded?sgn(r.units,2):'–'}</td><td class="n">${r.roi!=null?sgn(r.roi)+'%':'–'}</td><td class="n">${r.median_life??'–'}</td></tr>`).join('')}</table>`:'';
- const seg=`<div class="seg"><button class="${SLSUB==='live'?'on':''}" onclick="slsub('live')">Live and results</button><button class="${SLSUB==='log'?'on':''}" onclick="slsub('log')">Logged stale lines (${v.logged||0})</button></div>`;
+ const seg=`<div class="seg"><button class="${SLSUB==='live'?'on':''}" onclick="slsub('live')">Live and results</button><button class="${SLSUB==='log'?'on':''}" onclick="slsub('log')">Logged stale lines (${v.logged||0})</button><button class="${SLSUB==='kalshi'?'on':''}" onclick="slsub('kalshi')">Kalshi paper bot</button></div>`;
+ if(SLSUB==='kalshi'){kbot(el,seg);return}
  const logT=(v.recent||[]).length?`<div style="overflow-x:auto;border-radius:14px"><table><tr><th>Flagged</th><th>Start</th><th>Game</th><th>Market</th><th>Pick</th><th>Book</th><th class="n">Price</th><th class="n">Playable to</th><th class="n">Fair at flag</th><th class="n">EV at flag</th><th class="n">Best EV</th><th class="n">Polls seen</th><th>Second source</th><th class="n">Close fair</th><th class="n">CLV</th><th>Result</th><th class="n">Units</th></tr>${v.recent.map(r=>`<tr><td class="tag">${slT(r.first_seen)}</td><td>${slT(r.commence)}</td><td><span class="tag">${r.sport}</span> ${r.game}</td><td>${SLM[r.market]||r.market}</td><td>${slA(r)}</td><td>${N[r.book]||r.book}</td><td class="n">${odds(+r.price)}</td><td class="n">${odds(r.playable_to)}</td><td class="n">${r.fair?(100*r.fair).toFixed(1)+'%':'–'}</td><td class="n">${sgn(+r.ev)}</td><td class="n">${sgn(+r.best_ev)}</td><td class="n">${r.polls}</td><td>${slAgree(r.confirm,N)}</td><td class="n">${r.close_fair?(100*r.close_fair).toFixed(1)+'%':'–'}</td><td class="n">${r.clv!==''&&r.clv!=null?sgn(+r.clv,2)+'%':'–'}</td><td>${r.result?r.result+(r.actual!==''&&r.actual!=null?' <span class="tag">('+(+r.actual)+')</span>':''):'<span class="tag">open</span>'}</td><td class="n">${r.profit!==''&&r.profit!=null?sgn(+r.profit,2):'–'}</td></tr>`).join('')}</table></div>`:'<div class="empty">Nothing flagged yet.</div>';
  const L=v.logged_summary||{};
  const logTiles=`<div class="tiles">${tile(L.graded?L.record:'–','record (graded '+(L.graded||0)+' of '+(v.logged||0)+')')}${tile(L.graded?(L.units>0?'+':'')+L.units.toFixed(2)+'u':'–','P/L (1u a play)')}${tile(L.roi!=null?(L.roi>0?'+':'')+L.roi+'%':'–','ROI')}${tile(L.avg_clv!=null?(L.avg_clv>0?'+':'')+L.avg_clv.toFixed(2)+'%':'–','avg CLV ('+(L.with_close||0)+' with a close)')}${tile(L.beat_close!=null?L.beat_close+'%':'–','beat the close')}</div>`;
@@ -244,6 +245,24 @@ async function stale(){
  ${grp('Second sharp source',v.by_agree||[],r=>r.group)}${grp('Market',v.by_market||[],r=>r.sport+' '+r.market)}${grp('Book',v.by_book||[],r=>r.book)}
  <div class="tag" style="margin-bottom:8px">CLV = the sharp book's last fair price before the start, times the price first flagged, minus 1. Positive means the flag was a real edge, whatever the result. P/L = 1 unit a flag at the price first flagged, graded on the final score (game lines) or ESPN box score (props; a player who sits is void).</div>
  <div class="tag">The full list is under Logged stale lines.</div>`;
+}
+const kusd=x=>x===''||x==null?'–':`<span class="${+x>0?'pos':+x<0?'neg':''}">${+x<0?'-':+x>0?'+':''}$${Math.abs(+x).toFixed(2)}</span>`;
+const kc=x=>x===''||x==null?'–':Math.round(100*x)+'¢';
+const kSide=r=>`${slPick(r)}${r.market==='h2h'?' ML':''} <span class="tag">${r.side.toUpperCase()} on "${r.kalshi_title}"</span>`;
+async function kkill(on){try{await fetch('/api/stale_kalshi/kill',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on})})}catch(e){}stale()}
+async function kbot(el,seg){
+ let v;try{v=await (await fetch('/api/stale_kalshi')).json()}catch(e){el.innerHTML=seg+'<div class="empty">Could not load the Kalshi paper bot.</div>';return}
+ if(v.error){el.innerHTML=seg+`<div class="err">${v.error}</div>`;return}
+ const k=v.risk||{},s=v.summary||{},R=v.rules||{},st=v.state||{},o=v.orders||[];
+ const stat=r=>r.status==='blocked'?`<span class="tag">blocked: ${r.note}</span>`:r.status==='cancelled'?`cancelled <span class="tag">(${r.note})</span>`:r.status;
+ el.innerHTML=seg+`<div class="status"><b>Paper only: no real orders are placed and the bot holds no Kalshi credentials.</b> When a Kalshi game or NBA prop contract is ${R.min_ev}%+ better than the scanner's fair price after Kalshi's fee, it records a limit order at the playable-to price (taking what the book offers up to there, the rest resting), sized at quarter Kelly of a $${(+k.start).toLocaleString()} paper bankroll, and cancels the rest at the start. Graded on Kalshi's settlement.
+ Bot last ran ${slT(st.last_run)} · matched ${st.matched_events??'–'} scanner games to Kalshi${st.error?` · <span class="err">${st.error}</span>`:''}</div>
+ <div class="tiles">${tile('$'+(+k.bankroll).toFixed(2),'paper bankroll (start $'+(+k.start).toLocaleString()+')')}${tile(kusd(s.pl),'P/L, '+s.record+' ('+s.graded+' graded)')}${tile(s.roi!=null?sgn(s.roi)+'%':'–','ROI on cost')}${tile(s.avg_clv!=null?sgn(s.avg_clv,2)+'%':'–','avg CLV ('+s.with_close+' filled, started)')}${tile(s.orders+(s.blocked?' <span class="tag">+'+s.blocked+' blocked</span>':''),'orders')}${tile(s.fill_rate!=null?s.fill_rate+'%':'–','orders that filled (taker '+s.taker_contracts+' / resting '+s.maker_contracts+' contracts)')}${tile(kusd(k.pl_24h),'settled P/L, last 24 h (stop at -$'+k.daily_limit+')')}${tile('$'+(+k.open_exposure).toFixed(2),'open exposure (cap $'+k.game_cap+' a game)')}</div>
+ <div style="margin:0 0 14px">${k.killed?`<span class="neg"><b>Kill switch ON</b>: no new orders, resting orders cancelled.</span> <button onclick="kkill(false)">Turn kill switch off</button>`:`<span class="pos">Kill switch off.</span> <button onclick="kkill(true)">Kill switch: stop all orders</button>`}${k.daily_stop?' <span class="neg">Daily loss limit hit: no new orders.</span>':''}</div>
+ ${o.length?`<div style="overflow-x:auto;border-radius:14px"><table><tr><th>Placed</th><th>Start</th><th>Game</th><th>Pick (Kalshi side)</th><th class="n">Fair</th><th class="n">Ask</th><th class="n">EV at ask</th><th class="n">Limit</th><th class="n">Qty</th><th class="n">Filled</th><th class="n">Avg cost</th><th class="n">Cost</th><th>Status</th><th class="n">CLV</th><th>Result</th><th class="n">P/L</th></tr>${o.map(r=>`<tr><td class="tag">${slT(r.placed_at)}</td><td>${slT(r.commence)}</td><td><span class="tag">${r.sport}</span> ${r.game}</td><td>${kSide(r)}</td><td class="n">${(100*r.fair).toFixed(1)}%</td><td class="n">${kc(r.ask)}</td><td class="n">${sgn(+r.ask_ev)}%</td><td class="n">${kc(r.limit)}</td><td class="n">${r.qty}</td><td class="n">${r.filled}${+r.maker_qty?' <span class="tag">('+r.maker_qty+' resting)</span>':''}</td><td class="n">${kc(r.avg_cost)}</td><td class="n">${r.cost!==''?'$'+(+r.cost).toFixed(2):'–'}</td><td>${stat(r)}</td><td class="n">${r.clv!==''&&r.clv!=null?sgn(+r.clv,2)+'%':'–'}</td><td>${r.result||'<span class="tag">open</span>'}</td><td class="n">${kusd(r.profit)}</td></tr>`).join('')}</table></div>`:'<div class="empty">No paper orders yet.</div>'}
+ <h3 class="sec">Order log</h3>
+ ${(v.actions||[]).length?`<table><tr><th>Time</th><th>Action</th><th>Order</th><th>Details</th></tr>${v.actions.slice(0,150).map(a=>`<tr><td class="tag">${slT(a.t)}</td><td>${a.action}</td><td class="tag">${a.id}</td><td class="tag">${Object.entries(a).filter(([x])=>!['t','id','action'].includes(x)).map(([x,y])=>x+' '+y).join(' · ')}</td></tr>`).join('')}</table>`:'<div class="empty">Nothing yet.</div>'}
+ <div class="tag" style="margin-top:8px">Fee: taker ${R.taker_fee} × P × (1−P), resting ${R.maker_fee} × P × (1−P), rounded up to the cent. Resting fills come from Kalshi trades that sold at or through the limit (queue position ignored, so a little optimistic). A resting order's limit drops when the fair price falls and is cancelled when nothing clears ${R.min_ev}%. Per-game cap ${R.game_cap_pct}% of bankroll; no new orders while settled P/L over 24 h is below −${R.daily_loss_pct}% of the starting bankroll.</div>`;
 }
 setInterval(()=>{if(!document.getElementById('p9').hidden)stale()},60000);
 </script></body></html>"""
@@ -276,6 +295,15 @@ class H(BaseHTTPRequestHandler):
                 v["props3"] = paper_view.view()
             except Exception as e:
                 v["props3"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
+            body, ctype = json.dumps(v).encode(), "application/json"
+        elif self.path.startswith("/api/stale_kalshi"):
+            try:  # Kalshi stale-line paper bot (paper only)
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_bot
+                v = kalshi_bot.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/stale"):
             try:
@@ -320,8 +348,18 @@ class H(BaseHTTPRequestHandler):
             ctype = "text/html; charset=utf-8"
         self.send_response(200); self.send_header("Content-Type", ctype); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
-        # only endpoint that writes: hand-entered UTR ratings for a tennis match
-        if self.path.startswith("/api/utr"):
+        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bot's kill switch
+        if self.path.startswith("/api/stale_kalshi/kill"):
+            try:
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_bot
+                n = int(self.headers.get("Content-Length") or 0)
+                b = json.loads(self.rfile.read(min(n, 1000)) or b"{}")
+                code, body = 200, json.dumps({"ok": True, "killed": kalshi_bot.set_kill(bool(b.get("on")))}).encode()
+            except Exception as e:
+                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
+        elif self.path.startswith("/api/utr"):
             import tennis
             try:
                 n = int(self.headers.get("Content-Length") or 0)
