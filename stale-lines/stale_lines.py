@@ -28,10 +28,12 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 Runs as one thread inside the dashboard (start()): game lines every 5 minutes all day, props every 5 minutes for
 events that start within PROPS_HOURS. Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
 3 credits a sport a poll for game lines, 4 credits an event a poll for props (6 books or fewer = 1 region).
-- Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines every FAST_EVERY (60 s) all day, for the books
-  that lag the sharp move most (Fanatics, Caesars, BetMGM, Fliff, ESPN BET; FAST_TARGETS), against the same Pinnacle
-  fair and the same confirmation sources. The Odds API refreshes pre-game game lines every 60 s, so
-  polling faster gains nothing. 9 books = 1 region: 3 credits a sport a call, about 520k credits a month.
+- Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines every FAST_EVERY (60 s) all day, against the
+  same Pinnacle fair and the same confirmation sources. The Odds API refreshes pre-game game lines every 60 s, so
+  polling faster gains nothing. 7 books = 1 region: 3 credits a sport a call, about 520k credits a month.
+- Books (Thomas, 2026-12-16): plays are only recommended at FanDuel, DraftKings and Fanatics (TARGETS), in both loops.
+  The fast loop first also covered Caesars, BetMGM, Fliff and ESPN BET; plays it logged there are moved out of the
+  log into OTHER_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
 view() feeds /api/stale."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -39,6 +41,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRACK = os.path.join(HERE, "tracking")
 LOG_CSV = os.path.join(TRACK, "stale_flags.csv")
+OTHER_CSV = os.path.join(TRACK, "stale_flags_other_books.csv")  # plays at books no longer recommended
 BOARD = os.path.join(TRACK, "stale_board.json")
 LOG = os.path.join(TRACK, "stale_lines.log")
 KELLY = os.path.join(TRACK, "stale_kelly.json")
@@ -87,12 +90,12 @@ PROPS = {
 }
 TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig", "circasports"]  # Circa: Thomas, 2026-12-16
-FAST = True  # 60 s loop for the slow books' game lines (Thomas, 2026-12-16)
+FAST = True  # 60 s loop for game lines (Thomas, 2026-12-16)
 FAST_EVERY = 60
-FAST_TARGETS = ["fanatics", "williamhill_us", "betmgm", "fliff", "espnbet"]
+FAST_TARGETS = TARGETS  # Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics (was Fanatics + 4 slow books)
 FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM))  # at most 10 = 1 region
-ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))
+ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 MIN_EV = {"game": 0.02, "prop": 0.03}
 MAX_EV = 0.25
@@ -312,8 +315,30 @@ def load_log():
     if not os.path.exists(LOG_CSV):
         return {}
     with open(LOG_CSV, newline="", encoding="utf-8") as f:
-        return dedupe({r["id"]: r for r in csv.DictReader(f)
-                       if r["book"] in ALL_TARGETS and json.loads(r.get("confirm") or "{}")})  # no second source: dropped
+        rows = list(csv.DictReader(f))
+    retire([r for r in rows if r["book"] not in ALL_TARGETS])
+    return dedupe({r["id"]: r for r in rows
+                   if r["book"] in ALL_TARGETS and json.loads(r.get("confirm") or "{}")})  # no second source: dropped
+
+
+def retire(rows):
+    """Plays at books no longer recommended go to OTHER_CSV (merged by id), so the next save_log can't lose them."""
+    if not rows:
+        return
+    old = {}
+    if os.path.exists(OTHER_CSV):
+        with open(OTHER_CSV, newline="", encoding="utf-8") as f:
+            old = {r["id"]: r for r in csv.DictReader(f)}
+    if all(r["id"] in old for r in rows):
+        return
+    old.update({r["id"]: r for r in rows})
+    tmp = OTHER_CSV + f".{threading.get_ident()}.tmp"
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=COLS)
+        w.writeheader()
+        for r in sorted(old.values(), key=lambda r: r["first_seen"]):
+            w.writerow({c: r.get(c, "") for c in COLS})
+    os.replace(tmp, OTHER_CSV)
 
 
 def save_log(rows):
@@ -680,7 +705,7 @@ def poll(rows=None, now=None):
 
 
 def fast_poll(rows=None, now=None):
-    """The 60 s loop: NBA / NFL / NHL / NCAAB game lines at the slow books (FAST_TARGETS) vs Pinnacle, same
+    """The 60 s loop: NBA / NFL / NHL / NCAAB game lines at FAST_TARGETS vs Pinnacle, same
     confirmation sources. Same log, same one-flag-per-play rule, same alerts as poll()."""
     now = now or time.time()
     rows = load_log() if rows is None else rows
@@ -1007,7 +1032,7 @@ def view(now=None):
             b = {}
     st = b.get("status", {})
     fresh = bool(st.get("last_poll")) and now - ts(st["last_poll"]) < 2 * EVERY + 120
-    board = [x for x in b.get("board", []) if ts(x["commence"]) > now] if fresh else []
+    board = [x for x in b.get("board", []) if ts(x["commence"]) > now and x["book"] in ALL_TARGETS] if fresh else []
     rows = list(load_log().values())
     for r in rows:
         r["confirm"] = json.loads(r["confirm"] or "{}") if isinstance(r.get("confirm"), str) else r.get("confirm")
