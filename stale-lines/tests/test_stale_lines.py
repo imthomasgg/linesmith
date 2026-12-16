@@ -7,7 +7,7 @@ tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = False  # more sports: test_more_sports.py
 S.KALSHI_BOT = False  # the Kalshi paper bot has its own test (test_kalshi_bot.py)
-S.LOG_CSV, S.BOARD, S.LOG, S.KELLY = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv"))
 NOW = S.ts("2026-12-13T18:00:00Z")
 UP = "2026-12-13T17:58:00Z"
 

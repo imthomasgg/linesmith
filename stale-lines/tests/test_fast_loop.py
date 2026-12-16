@@ -1,12 +1,12 @@
-"""Offline test for the 60 s slow-book loop in stale_lines (fake Odds API, temp files)."""
-import json, os, sys, tempfile
+"""Offline test for the 60 s game-line loop in stale_lines (fake Odds API, temp files)."""
+import csv, json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import stale_lines as S
 
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = S.KALSHI_BOT = S.SHADOW_PIN = False
-S.LOG_CSV, S.BOARD, S.LOG, S.KELLY = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv"))
 NOW = S.ts("2026-12-16T18:00:00Z")
 UP = "2026-12-16T17:59:00Z"
 sent = []
@@ -21,17 +21,18 @@ def ml(h, a):
     return ("h2h", [{"name": "Home", "price": h}, {"name": "Away", "price": a}])
 
 
-# one region: 9 books, the slow books plus Pinnacle and the confirmation sources (Circa included)
-assert len(S.FAST_BOOKS) == 9 and len(S.FAST_BOOKS) <= 10, S.FAST_BOOKS
-assert set(S.FAST_BOOKS) == {"fanatics", "williamhill_us", "betmgm", "fliff", "espnbet", "pinnacle", "circasports",
-                             "betfair_ex_eu", "novig"}
+# one region: 7 books, the three recommended books plus Pinnacle and the confirmation sources (Circa included)
+# (Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics are recommended, in both loops)
+assert S.FAST_TARGETS == S.TARGETS == ["fanduel", "draftkings", "fanatics"] and S.ALL_TARGETS == S.TARGETS
+assert len(S.FAST_BOOKS) == 7, S.FAST_BOOKS
+assert set(S.FAST_BOOKS) == {"fanduel", "draftkings", "fanatics", "pinnacle", "circasports", "betfair_ex_eu", "novig"}
 assert S.FAST_EVERY == 60 and S.FAST
 
-# Caesars still +150 on Away after Pinnacle moved to -150 / +130; only Circa quotes it as a second source.
-# FanDuel is in the feed too but isn't a fast-loop target. A game already started is skipped.
+# Fanatics still +150 on Away after Pinnacle moved to -150 / +130; only Circa quotes it as a second source.
+# Caesars is stale too but is no longer a target: never flagged. A game already started is skipped.
 ev = {"id": "e1", "commence_time": "2026-12-17T01:00:00Z", "home_team": "Home", "away_team": "Away",
       "bookmakers": [bk("pinnacle", [ml(-150, 130)]), bk("circasports", [ml(-148, 128)]),
-                     bk("williamhill_us", [ml(-180, 150)]), bk("fanduel", [ml(-185, 160)])]}
+                     bk("fanatics", [ml(-180, 150)]), bk("williamhill_us", [ml(-185, 160)])]}
 live = dict(ev, id="e0", commence_time="2026-12-16T17:00:00Z")
 calls = []
 
@@ -46,30 +47,54 @@ rows = {}
 board = S.fast_poll(rows, now=NOW)
 assert [c[0] for c in calls] == [f"{k}/odds" for k in S.SPORTS], calls  # the 4 main sports only, game lines only
 assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS) and c[1]["markets"] == "h2h,spreads,totals" for c in calls)
-assert [(b["book"], b["pick"]) for b in board] == [("williamhill_us", "Away")], board
+assert [(b["book"], b["pick"]) for b in board] == [("fanatics", "Away")], board
 assert list(board[0]["confirm"]) == ["circasports"] and board[0]["confirm"]["circasports"] > 0
-assert [(r["book"], r["pick"]) for r in sent] == [("williamhill_us", "Away")], sent
+assert [(r["book"], r["pick"]) for r in sent] == [("fanatics", "Away")], sent
 assert S.STATUS["last_fast"] == S.iso(NOW)
 
-# logged, and kept when the log is read back (Caesars isn't one of the 5-minute poll's targets)
+# logged, and kept when the log is read back
 back = S.load_log()
-assert [(r["book"], r["sport_key"]) for r in back.values()] == [("williamhill_us", "basketball_nba")], back
+assert [(r["book"], r["sport_key"]) for r in back.values()] == [("fanatics", "basketball_nba")], back
 
 # next minute: same play, no second alert; its polls count goes up
 sent.clear()
 S.fast_poll(rows, now=NOW + 60)
 assert not sent and list(rows.values())[0]["polls"] == 2
 
-# the 5-minute poll and the fast loop share the board file: a FanDuel flag from the main poll shows beside Caesars
+# the 5-minute poll and the fast loop share the board file: a FanDuel flag from the main poll shows beside Fanatics
 main = dict(ev, bookmakers=[bk("pinnacle", [ml(-150, 130)]), bk("novig", [ml(-149, 129)]),
                             bk("fanduel", [ml(-185, 160)])])
 S.get = lambda path, **p: [main] if path == "basketball_nba/odds" else []
 S.poll(rows, now=NOW + 120)
 with open(S.BOARD, encoding="utf-8") as f:
     shown = {(b["book"], b["pick"]) for b in json.load(f)["board"]}
-assert shown == {("williamhill_us", "Away"), ("fanduel", "Away")}, shown
-# the FanDuel hit is the same play (Away moneyline), already logged at Caesars: shown, not logged again
+assert shown == {("fanatics", "Away"), ("fanduel", "Away")}, shown
+# the FanDuel hit is the same play (Away moneyline), already logged at Fanatics: shown, not logged again
 assert len(rows) == 1
+
+# plays logged at the old slow books (Caesars etc.) are moved to OTHER_CSV, not deleted, and hidden everywhere:
+# log, results, board. A play first logged at Caesars no longer blocks the same play at a recommended book.
+old = dict(list(rows.values())[0], id="old1", book="williamhill_us", event_id="e9", first_seen="2026-12-16T15:00:00Z")
+old2 = dict(old, id="old2", book="fliff", event_id="e8", result="win", profit="1.5")
+S.save_log({**rows, "old1": old, "old2": old2})
+got = S.load_log()
+assert sorted(r["book"] for r in got.values()) == ["fanatics"], got
+with open(S.OTHER_CSV, newline="", encoding="utf-8") as f:
+    kept = {r["id"]: r for r in csv.DictReader(f)}
+assert set(kept) == {"old1", "old2"} and kept["old2"]["profit"] == "1.5", kept
+S.save_log(got)  # what the loop does next: the main log no longer has them, the other-books file still does
+S.load_log()
+with open(S.OTHER_CSV, newline="", encoding="utf-8") as f:
+    assert len(list(csv.DictReader(f))) == 2
+with open(S.BOARD, encoding="utf-8") as f:
+    b = json.load(f)
+b["board"].append(dict(b["board"][0], book="betmgm"))  # a board file written before the change
+with open(S.BOARD, "w", encoding="utf-8") as f:
+    json.dump(b, f)
+v = S.view(now=NOW + 130)
+assert {x["book"] for x in v["board"]} == {"fanatics", "fanduel"}, v["board"]
+assert {r["book"] for r in v["recent"]} == {"fanatics"} and v["logged"] == 1
+assert [x["book"] for x in v["by_book"]] in ([], ["Fanatics"]), v["by_book"]
 
 # Circa is a second source for the 5-minute poll too (Thomas, 2026-12-16), never the fair price; still 1 region
 assert "circasports" in S.GAME_CONFIRM and S.GAME_SHARP == "pinnacle"

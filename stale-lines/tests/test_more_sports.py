@@ -6,7 +6,7 @@ import stale_lines as S
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.KALSHI_BOT = S.SHADOW_PIN = False
-S.LOG_CSV, S.BOARD, S.LOG, S.KELLY = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv"))
 S.alert = lambda new: None
 NOW = S.ts("2026-12-19T10:00:00Z")
 UP = "2026-12-19T09:58:00Z"
