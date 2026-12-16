@@ -1,0 +1,196 @@
+"""Offline test for late_scratch (fake ESPN, fake Odds API, fake injury report, temp files)."""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import stale_lines as S
+import late_scratch as L
+
+tmp = tempfile.mkdtemp()
+L.TRACK = S.TRACK = tmp
+L.CSV, L.STATE, L.BOXDIR, L.LOG, L.DAILY_STATE = (os.path.join(tmp, f) for f in ("a.csv", "s.json", "box", "l.log", "d.json"))
+S.LOG = os.path.join(tmp, "sl.log")
+L.time.sleep = lambda s: None
+NOW = S.ts("2026-12-16T22:30:00Z")          # 5:30 PM ET
+TIP = "2026-12-17T00:30:00Z"                # 7:30 PM ET, 2 h later
+
+assert L.pkey("Guard, Star Jr.") == L.pkey("Star Guard") == "starguard"
+assert L.nick("Portland Trail Blazers") == "blazers" and L.nick("LA Clippers") == L.nick("Los Angeles Clippers")
+assert L.season_of(NOW) == 2027
+assert L.report_urls(NOW)[0].endswith("Injury-Report_2026-12-16_05_30PM.pdf"), L.report_urls(NOW)
+assert L.report_urls(S.ts("2026-12-16T16:07:00Z"))[1].endswith("2026-12-16_10_45AM.pdf")
+
+
+# ---- ESPN: Celtics (id 1) host the Knicks (id 2). 20 finished games this season; Star Guard missed 5 of the
+# early ones. Backup Guard scores 10 with him and 16 without; Big Man barely changes; Bench Guy plays 8 minutes.
+def pl(name, pos, st, mins, pts, reb, ast, threes):
+    return {"athlete": {"displayName": name, "position": {"abbreviation": pos}}, "starter": st,
+            "stats": [str(mins), f"{threes}-{threes + 3}", str(reb), str(ast), str(pts)]}
+
+
+def summary(i):
+    out = i in (2, 4, 6, 8, 10)
+    ath = ([pl("Star Guard", "G", True, 35, 26, 4, 7, 3)] if not out else
+           [{"athlete": {"displayName": "Star Guard", "position": {"abbreviation": "G"}}, "didNotPlay": True, "stats": []}])
+    ath += [pl("Backup Guard", "G", out, 32 if out else 22, 16 if out else 10, 3, 6 if out else 3, 3 if out else 1),
+            pl("Big Man", "C", True, 30, 14, 11 if not out else 12, 2, 0),
+            pl("Bench Guy", "F", False, 8, 2, 1, 0, 0)]
+    ath += [pl(f"Role {c}", "F", c < "C", 20, 8, 4, 2, 1) for c in "ABCD"]
+    return {"boxscore": {"players": [{"team": {"id": "1"}, "statistics": [
+        {"labels": ["MIN", "3PT", "REB", "AST", "PTS"], "athletes": ath}]}]}}
+
+
+SB = {"events": [{"id": "900", "date": TIP, "status": {"type": {"state": "pre"}},
+                  "competitions": [{"competitors": [
+                      {"homeAway": "home", "team": {"id": "1", "displayName": "Boston Celtics"}},
+                      {"homeAway": "away", "team": {"id": "2", "displayName": "New York Knicks"}}]}]}]}
+INJ = {"injuries": [{"displayName": "Boston Celtics", "injuries": [
+    {"status": "Day-To-Day", "athlete": {"displayName": "Star Guard", "team": {"displayName": "Boston Celtics"}}},
+    {"status": "Out", "athlete": {"displayName": "Long Term", "team": {"displayName": "Boston Celtics"}}}]}]}
+espn_calls = []
+
+
+def fake_espn(path, league="basketball/nba"):
+    espn_calls.append(path)
+    if path.startswith("/scoreboard"):
+        return SB if path.endswith("20261216") else {"events": []}
+    if path == "/injuries":
+        return INJ
+    if path.startswith("/teams/1/schedule?season=2027"):
+        return {"events": [{"id": str(i), "date": f"2026-11-{i + 5:02d}T00:30:00Z",
+                            "competitions": [{"status": {"type": {"completed": True}}}]} for i in range(1, 21)]}
+    if path.startswith("/teams/"):
+        return {"events": []}
+    if path.startswith("/summary?event="):
+        return summary(int(path.split("=")[1]))
+    raise AssertionError(path)
+
+
+S.espn = fake_espn
+L.fetch_pdf_text = lambda url: None  # no official report published yet
+
+
+# ---- Odds API: the stale scanner's 5:28 PM snapshot (before the news) and the live props after it
+def ev(dk_pts, fd_pts, dk_ast=3.5):
+    def bk(key, pts, ast):
+        return {"key": key, "last_update": "2026-12-16T22:29:00Z", "markets": [
+            {"key": "player_points", "outcomes": [
+                {"name": "Over", "description": "Backup Guard", "point": pts, "price": -110, "link": f"https://{key}.example/slip"},
+                {"name": "Under", "description": "Backup Guard", "point": pts, "price": -110}]},
+            {"key": "player_assists", "outcomes": [
+                {"name": "Over", "description": "Backup Guard", "point": ast, "price": -115},
+                {"name": "Under", "description": "Backup Guard", "point": ast, "price": -105}]},
+            {"key": "player_rebounds", "outcomes": [
+                {"name": "Over", "description": "Big Man", "point": 11.5, "price": -110},
+                {"name": "Under", "description": "Big Man", "point": 11.5, "price": -110}]}]}
+    return {"id": "odds1", "home_team": "Boston Celtics", "away_team": "New York Knicks", "commence_time": TIP,
+            "bookmakers": [bk("draftkings", dk_pts, dk_ast), bk("fanduel", fd_pts, 5.5), bk("fanatics", fd_pts, 5.5)]}
+
+
+pre = ev(10.5, 10.5)
+S.PROP_SNAP["odds1"] = (NOW - 120, {"home": "Boston Celtics", "away": "New York Knicks", "commence": TIP},
+                        S.quotes(pre, "prop"))
+LIVE = {"ev": ev(10.5, 13.5)}   # after the news: FanDuel and Fanatics moved points to 13.5, DraftKings hasn't
+odds_calls = []
+
+
+def fake_get(path, **p):
+    odds_calls.append(path)
+    if path == "basketball_nba/events":
+        return [{"id": "odds1", "home_team": "Boston Celtics", "away_team": "New York Knicks", "commence_time": TIP}]
+    if path == "basketball_nba/events/odds1/odds":
+        return LIVE["ev"]
+    raise AssertionError(path)
+
+
+S.get = fake_get
+sent = []
+L.alert = lambda new: sent.append(new)
+state, rows, ctx = L.load_state(), L.load_rows(), {}
+
+# tick 1: baseline (Star Guard day-to-day, Long Term out): nothing fires
+new, busy = L.tick(state, rows, ctx, now=NOW)
+assert busy and new == [] and state["init"]["espn"] and not state["triggers"], state
+assert ctx["games"][0]["home"] == "Boston Celtics"
+
+# tick 2: Star Guard ruled out
+INJ["injuries"][0]["injuries"][0]["status"] = "Out"
+new, _ = L.tick(state, rows, ctx, now=NOW + 60)
+assert len(state["triggers"]) == 1, state["triggers"]
+t = state["triggers"][0]
+assert t["starter"] and t["event_id"] == "odds1" and t["source"] == "ESPN injury feed" and t["before"] == "Day-To-Day", t
+bg = next(x for x in t["teammates"] if x["player"] == "Backup Guard")
+assert bg["n_without"] == 5 and bg["n_with"] == 15, bg
+assert 3 < bg["stats"]["PTS"]["bump"] < 6 and abs(bg["stats"]["PTS"]["base"] - 10) < 1e-9, bg["stats"]["PTS"]
+assert all(x["player"] != "Bench Guy" for x in t["teammates"])  # under 12 minutes: not a rotation player
+got = {(r["player"], r["market"], r["book"], r["point"]) for r in new}
+# points: DK still 10.5 (FD/Fanatics moved to 13.5, projection ~14.5 only clears 13.5 by ~1): DK flagged.
+# assists: DK 3.5 unchanged, projection ~4.6: flagged. Big Man rebounds: bump too small.
+assert ("Backup Guard", "player_points", "draftkings", 10.5) in got, got
+assert all(b == "draftkings" for _, _, b, _ in got) and not any(p == "Big Man" for p, *_ in got), got
+r = next(r for r in new if r["market"] == "player_points")
+assert r["moved"] == 0 and r["pre_point"] == 10.5 and r["link"] == "https://draftkings.example/slip", r
+assert sent == [new]
+txt, emb = L.alert_text(r), L.alert_embed(r)
+assert txt.startswith("Star Guard OUT: Backup Guard Over 10.5 Points -110 at DraftKings"), txt
+assert emb["color"] == S.AMBER and "OUT: Star Guard" in emb["description"] and emb["url"] == r["link"], emb
+assert {f["name"] for f in emb["fields"]} >= {"Projection", "Edge", "Line since news", "Games without him"}, emb
+assert "Late scratch" in emb["author"]["name"] and "7:30 PM ET" in emb["author"]["name"], emb
+
+# tick 3 a minute later: DraftKings moves too. Same plays are never alerted twice; the close follows DK.
+sent.clear()
+LIVE["ev"] = ev(13.5, 13.5, 4.5)
+new, _ = L.tick(state, rows, ctx, now=NOW + 120)
+assert new == [] and sent == [], new
+saved = L.load_rows()
+pts = next(x for x in saved.values() if x["market"] == "player_points")
+assert pts["close_point"] == "13.5" and pts["close_book"] == "draftkings" and float(pts["line_clv"]) == 3.0, pts
+assert pts["clv"] == "", pts  # FanDuel no longer has 10.5: no same-line CLV %
+
+# the follow window ends after FOLLOW_MIN minutes: no more fetches
+n_calls = len(odds_calls)
+L.tick(state, rows, ctx, now=NOW + 60 + L.FOLLOW_MIN * 60 + 5)
+assert all(c != "basketball_nba/events/odds1/odds" for c in odds_calls[n_calls:]) or len(odds_calls) - n_calls <= 1
+
+# a bench player ruled out never triggers alerts; a long-known injury never fires
+INJ["injuries"][0]["injuries"].append({"status": "Out", "athlete": {"displayName": "Bench Guy", "team": {"displayName": "Boston Celtics"}}})
+L.tick(state, rows, ctx, now=NOW + 1200)
+b = next(x for x in state["triggers"] if x["player"] == "Bench Guy")
+assert not b["starter"] and not b["teammates"], b
+assert not any(x["player"] == "Long Term" for x in state["triggers"])
+
+# official report: a player turning Out fires only if his team was already listed earlier that day
+REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"
+        "12/16/2026 07:30 (ET) NYK@BOS Boston Celtics Man, Big Questionable Injury/Illness - Left Ankle; Sprain\n"
+        "New York Knicks Guy, Other Out Injury/Illness - Back; Soreness"]
+REP2 = [REP1[0].replace("Man, Big Questionable", "Man, Big Out").replace("Guy, Other Out", "Guy, Other Out\nGuy, Fresh Out Rest")]
+assert {(r["k"], r["status"]) for r in L.parse_report(REP1)} == {("bigman", "Questionable"), ("otherguy", "Out")}
+L.fetch_pdf_text = lambda url: REP1 if url.endswith("05_30PM.pdf") else None
+st2 = L.load_state()
+st2["init"]["espn"] = False
+assert L.check_news(st2, NOW, []) == [] or all(n["source"] != "NBA injury report" for n in L.check_news(st2, NOW, []))
+L.fetch_pdf_text = lambda url: REP2 if url.endswith("05_45PM.pdf") else REP1
+news = [n for n in L.check_news(st2, S.ts("2026-12-16T22:46:00Z"), []) if n["source"] == "NBA injury report"]
+assert {(n["k"], n["before"]) for n in news} == {("bigman", "Questionable"), ("freshguy", "not listed")}, news
+
+# grading from the ESPN box score
+S.box = lambda away, home, commence, league="basketball/nba": {"backup guard": {"PTS": 17.0, "AST": 3.0}}
+n = L.grade(rows, now=S.ts(TIP) + 3 * 3600)
+assert n == len(rows), n
+res = {r["market"]: (r["result"], r["profit"]) for r in rows.values()}
+assert res["player_points"][0] == "win" and abs(res["player_points"][1] - 0.9091) < 1e-3, res
+assert res["player_assists"] == ("loss", -1.0), res
+L.save_rows(rows)
+
+v = L.view(now=NOW + 1300)
+s = v["summary"]
+assert s["n"] == 2 and s["record"] == "1-1" and s["with_close"] == 2 and s["avg_line_clv"] > 0, s
+assert v["triggers"][0]["player"] in ("Bench Guy", "Star Guard") and "espn_game" not in v["triggers"][0]
+assert {m["market"] for m in v["by_market"]} == {"Points", "Assists"}, v["by_market"]
+
+# daily 9 AM message: posts yesterday's alerts to the daily webhook, once
+posted = []
+S.post = lambda url, payload, what="": posted.append(payload)
+os.environ["STALE_DAILY_WEBHOOK"] = "https://discord.example/daily"
+nine = S.ts("2026-12-17T14:05:00Z")
+assert L.daily(rows, now=nine) and not L.daily(rows, now=nine + 60)
+assert len(posted) == 1 and posted[0]["content"].startswith("Late scratch, Wed Dec 16: 1-1"), posted
+print("late_scratch OK")
