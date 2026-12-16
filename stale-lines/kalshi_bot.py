@@ -5,6 +5,17 @@ Real orders come only after a week or two of paper results and Thomas's explicit
 Fair price: the stale-line scanner's own devigged sharp price, from the same Odds API poll (no extra credits):
 Pinnacle for game lines (NBA, NFL, NHL, NCAAB moneyline / spread / total), FanDuel for NBA props (points, rebounds,
 assists, 3s). Same line only, as in the scanner: a Kalshi spread, total or prop strike must equal the sharp line.
+More markets (Thomas, 2026-12-16), same rules:
+- More sports, polled by the bot itself (Pinnacle only, 1 region): college football, soccer (EPL, La Liga, Serie A,
+  Bundesliga, Ligue 1, Champions / Europa / Conference League, EFL Championship, Eredivisie, MLS, FA Cup, LaLiga 2,
+  2. Bundesliga), EuroLeague, UFC and ATP / WTA tennis. A sport is only polled when Kalshi has a game in it within
+  EXTRA_HOURS, and at most every EXTRA_EVERY seconds. Soccer moneylines are 3-way: Pinnacle's home / draw / away are
+  devigged together (power method), YES "Liverpool" = Liverpool win, NO "Liverpool" = draw or the other team (1 - p),
+  YES "Tie" = draw.
+- The whole spread and total ladder: Kalshi lists 4 to 20 strikes a game, and Pinnacle's main line matches one.
+  Pinnacle's own alternate spreads and totals (about 10 lines either side of the main one) price the rest, each
+  devigged on its own. Fetched per game (2 credits) for games within ALT_HOURS that have a Kalshi ladder, at most
+  every ALT_EVERY seconds. Still the same line only: a strike Pinnacle doesn't quote is skipped.
 - Kalshi market -> sportsbook pick: game "Portland" YES = Portland ML, NO = the other team ML; spread "Portland wins
   by over 8.5" YES = Portland -8.5, NO = the other team +8.5; total "Over 258.5" YES = Over, NO = Under; prop
   "Evan Mobley: 25+" (strike 24.5) YES = Over 24.5, NO = Under 24.5.
@@ -33,8 +44,26 @@ KB = "https://api.elections.kalshi.com/trade-api/v2"
 ORDERS = os.path.join(S.TRACK, "kalshi_paper_orders.csv")
 ACTIONS = os.path.join(S.TRACK, "kalshi_paper_actions.jsonl")
 KILL = os.path.join(S.TRACK, "kalshi_paper_KILL")
-GAME_SERIES = {"NBA": "KXNBA", "NFL": "KXNFL", "NHL": "KXNHL", "NCAAB": "KXNCAAMB"}  # + GAME / SPREAD / TOTAL
+GAME_SERIES = {"NBA": "KXNBA", "NFL": "KXNFL", "NHL": "KXNHL", "NCAAB": "KXNCAAMB", "NCAAF": "KXNCAAF",
+               "EPL": "KXEPL", "La Liga": "KXLALIGA", "Serie A": "KXSERIEA", "Bundesliga": "KXBUNDESLIGA",
+               "Ligue 1": "KXLIGUE1", "UCL": "KXUCL", "UEL": "KXUEL", "UECL": "KXUECL",
+               "EFL Champ": "KXEFLCHAMPIONSHIP", "Eredivisie": "KXEREDIVISIE", "MLS": "KXMLS", "FA Cup": "KXFACUP",
+               "La Liga 2": "KXLALIGA2", "Bundesliga 2": "KXBUNDESLIGA2", "EuroLeague": "KXEUROLEAGUE"}  # + GAME / SPREAD / TOTAL
 KIND = {"GAME": "h2h", "SPREAD": "spreads", "TOTAL": "totals"}
+# Moneyline-only sports: one series of head-to-head markets, named by the player or fighter
+H2H_SERIES = {"UFC": "KXUFCFIGHT", "ATP": "KXATPMATCH", "WTA": "KXWTAMATCH"}
+# Sports the scanner doesn't poll: the bot pulls Pinnacle for them itself (Thomas, 2026-12-16)
+EXTRA = {"americanfootball_ncaaf": "NCAAF", "soccer_epl": "EPL", "soccer_spain_la_liga": "La Liga",
+         "soccer_italy_serie_a": "Serie A", "soccer_germany_bundesliga": "Bundesliga",
+         "soccer_france_ligue_one": "Ligue 1", "soccer_uefa_champs_league": "UCL", "soccer_uefa_europa_league": "UEL",
+         "soccer_uefa_europa_conference_league": "UECL", "soccer_efl_champ": "EFL Champ",
+         "soccer_netherlands_eredivisie": "Eredivisie", "soccer_usa_mls": "MLS", "soccer_fa_cup": "FA Cup",
+         "soccer_spain_segunda_division": "La Liga 2", "soccer_germany_bundesliga2": "Bundesliga 2",
+         "basketball_euroleague": "EuroLeague", "mma_mixed_martial_arts": "UFC"}  # + live tennis_atp_* / tennis_wta_*
+SOCCER = {v for k, v in EXTRA.items() if k.startswith("soccer_")}
+EXTRA_EVERY, EXTRA_HOURS = 600, 36       # Pinnacle pull per extra sport: every 10 min, only with a Kalshi game in 36 h
+ALT_EVERY, ALT_HOURS = 900, 12           # Pinnacle alternate spreads / totals per game: every 15 min, from 12 h out
+EXTRA_CACHE, ALT_CACHE, TENNIS = {}, {}, {"t": 0, "keys": []}
 PROP_SERIES = {"KXNBAPTS": "player_points", "KXNBAREB": "player_rebounds", "KXNBAAST": "player_assists",
                "KXNBA3PT": "player_threes"}
 MIN_EV, MAX_EV = 0.03, S.MAX_EV
@@ -143,6 +172,8 @@ def kelly(fair, c):
 
 # ---------------------------------------------------------------- matching Odds API events to Kalshi
 CANON = {"state": "st", "saint": "st", "mount": "mt"}
+COMMON = {"city", "united", "town", "club", "real", "sporting", "athletic", "atletico", "rovers", "county", "albion",
+          "wanderers", "athletico", "inter", "olympique", "racing", "dynamo", "fc", "sc", "cf", "ac", "afc"}
 
 
 def nm(s):
@@ -153,9 +184,10 @@ def nm(s):
     return ["los", "angeles"] if t[:1] == ["la"] and len(t) == 2 else t  # "LA C" style
 
 
-def team_match(kalshi, odds):
+def team_match(kalshi, odds, loose=False):
     """Score > 0 if the Kalshi team name ('Los Angeles L', 'Portland', 'UC Irvine') starts the Odds API name, or
-    (2+ words) appears whole inside it ('Little Rock' in 'Arkansas-Little Rock Trojans')."""
+    (2+ words) appears whole inside it ('Little Rock' in 'Arkansas-Little Rock Trojans'). loose (soccer): one
+    distinctive word of 4+ letters inside it also counts ('Bilbao' in 'Athletic Bilbao', 'Leipzig' in 'RB Leipzig')."""
     k, o = nm(kalshi), nm(odds)
     if not k or len(k) > len(o):
         return 0
@@ -163,6 +195,8 @@ def team_match(kalshi, odds):
         return len(k) + 1
     if len(k) >= 2 and any(o[i:i + len(k)] == k for i in range(1, len(o) - len(k) + 1)):
         return len(k)
+    if loose and len(k) == 1 and len(k[0]) >= 4 and k[0] not in COMMON and k[0] in o[1:]:
+        return 1
     return 0
 
 
@@ -173,27 +207,36 @@ def et_day(commence):
 
 
 def games_index(markets):
-    """{event suffix: {team code: Kalshi team name}} from a GAME series ('KXNBAGAME-26DEC15DENPOR-POR')."""
+    """{event suffix: {team code: Kalshi team name}} from a GAME series ('KXNBAGAME-26DEC15DENPOR-POR').
+    Soccer's draw market ('-TIE') is left out: it is no team."""
     out = {}
     for m in markets or []:
         suf, code = m["event_ticker"].split("-", 1)[1], m["ticker"].rsplit("-", 1)[1]
+        if code == "TIE":
+            out.setdefault(suf, {})
+            continue
         out.setdefault(suf, {})[code] = m.get("yes_sub_title") or m.get("title") or ""
     return out
 
 
-def match_event(ev, games):
-    """(suffix, {code: Odds API team name}) of the one Kalshi game that matches, else None."""
-    day, hits = et_day(ev["commence_time"]), []
-    for suf, teams in games.items():
-        if not suf.startswith(day) or len(teams) != 2:
-            continue
-        (c1, n1), (c2, n2) = teams.items()
-        a = min(team_match(n1, ev["away_team"]), team_match(n2, ev["home_team"]))
-        b = min(team_match(n1, ev["home_team"]), team_match(n2, ev["away_team"]))
-        if a and a >= b:
-            hits.append((suf, {c1: ev["away_team"], c2: ev["home_team"]}))
-        elif b:
-            hits.append((suf, {c1: ev["home_team"], c2: ev["away_team"]}))
+def match_event(ev, games, loose=False, days=(0,)):
+    """(suffix, {code: Odds API team name}) of the one Kalshi game that matches, else None.
+    days: ET dates to try around the start (tennis and UFC: the day before / after too, schedules slip)."""
+    t, hits = S.ts(ev["commence_time"]), []
+    for dd in days:
+        day = et_day(S.iso(t + 86400 * dd))
+        for suf, teams in games.items():
+            if not suf.startswith(day) or len(teams) != 2:
+                continue
+            (c1, n1), (c2, n2) = teams.items()
+            a = min(team_match(n1, ev["away_team"], loose), team_match(n2, ev["home_team"], loose))
+            b = min(team_match(n1, ev["home_team"], loose), team_match(n2, ev["away_team"], loose))
+            if a and a >= b:
+                hits.append((suf, {c1: ev["away_team"], c2: ev["home_team"]}))
+            elif b:
+                hits.append((suf, {c1: ev["home_team"], c2: ev["away_team"]}))
+        if hits:
+            break
     return hits[0] if len(hits) == 1 else None
 
 
@@ -201,6 +244,12 @@ def keys(m, kind_mkt, teams, players):
     """{'yes': odds key, 'no': odds key} for one Kalshi market; key = (market, player, pick, point)."""
     part = m["ticker"].rsplit("-", 1)[1]
     k = m.get("floor_strike")
+    if kind_mkt == "h2h3":  # soccer: home / draw / away; NO = either of the other two
+        if part == "TIE":
+            return {"yes": ("h2h", "", "Draw", None), "no": ("h2h", "", "Not Draw", None)}
+        if part not in teams:
+            return {}
+        return {"yes": ("h2h", "", teams[part], None), "no": ("h2h", "", "Not " + teams[part], None)}
     if kind_mkt == "h2h":
         if part not in teams:
             return {}
@@ -231,15 +280,58 @@ def quote(m, side):
     return (a, n) if 0 < a < 1 else (None, 0)
 
 
+def devig_n(ps):
+    """Power devig of an n-way market: fair % of each side, from implied %s that add up to over 100%."""
+    if sum(ps) <= 1:
+        return [p / sum(ps) for p in ps]
+    lo, hi = 1.0, 3.0
+    for _ in range(60):
+        k = (lo + hi) / 2
+        lo, hi = (k, hi) if sum(p ** k for p in ps) > 1 else (lo, k)
+    return [p ** ((lo + hi) / 2) for p in ps]
+
+
+def fair(q, key, now=None):
+    """Devigged probability of `key` from one book's quotes. 3-way moneylines (a Draw is quoted): all three sides
+    devigged together, and 'Not X' = 1 - fair(X). Everything else: the scanner's two-way fair."""
+    if not q:
+        return None
+    mkt, _, pick, _ = key
+    three = [k for k in q if k[0] == "h2h"]
+    if mkt == "h2h" and any(k[2] == "Draw" for k in three):
+        if len(three) != 3:
+            return None
+        imps = [S.imp(q[k][0]) for k in three]
+        if not (0.98 <= sum(imps) <= S.MAX_OVERROUND):
+            return None
+        if now is not None and now - min(q[k][1] for k in three) > S.SHARP_MAX_AGE:
+            return None
+        fs = dict(zip([k[2] for k in three], devig_n(imps)))
+        name = pick[4:] if pick.startswith("Not ") else pick
+        if name not in fs:
+            return None
+        return 1 - fs[name] if pick.startswith("Not ") else fs[name]
+    return S.fair(q, key, now)
+
+
+def with_alts(sharp, event_id):
+    """The sharp book's quotes plus its cached alternate spreads / totals (the main line wins where both quote)."""
+    alt = (ALT_CACHE.get(event_id) or (0, {}))[1]
+    if not alt:
+        return sharp
+    out = dict(alt)
+    out.update(sharp)
+    return out
+
+
 def candidates(batch, kalshi, now):
     """Every Kalshi side whose ask is MIN_EV+ better than the sharp fair after the taker fee.
     batch = [(odds event, sport, kind, quotes)] from the scanner; kalshi = {series: [markets]}."""
     out, matched = [], 0
     for oe, sport, kind, q in batch:
-        if S.ts(oe["commence_time"]) <= now or sport not in GAME_SERIES:
+        if S.ts(oe["commence_time"]) <= now or (sport not in GAME_SERIES and sport not in H2H_SERIES):
             continue
-        pre = GAME_SERIES[sport]
-        hit = match_event(oe, games_index(kalshi.get(pre + "GAME")))
+        hit = event_match(oe, sport, kalshi)
         if hit is None:
             continue
         matched += 1
@@ -247,14 +339,17 @@ def candidates(batch, kalshi, now):
         sharp = q.get(S.PROP_SHARP if kind == "prop" else S.GAME_SHARP)
         if not sharp:
             continue
-        series = {s: PROP_SERIES[s] for s in PROP_SERIES} if kind == "prop" else {pre + k: v for k, v in KIND.items()}
+        if kind != "prop":
+            sharp = with_alts(sharp, oe["id"])
+        series = ({s: PROP_SERIES[s] for s in PROP_SERIES} if kind == "prop"
+                  else game_series(sport))
         players = {S.norm(p): p for (_, p, _, _) in sharp if p} if kind == "prop" else {}
         for s, mkt in series.items():
             for m in kalshi.get(s) or []:
                 if m["event_ticker"] != f"{s}-{suf}":
                     continue
                 for side, key in keys(m, mkt, teams, players).items():
-                    f = S.fair(sharp, key, now)
+                    f = fair(sharp, key, now)
                     a, n = quote(m, side)
                     if f is None or a is None or not (MIN_PRICE <= a <= MAX_PRICE):
                         continue
@@ -264,6 +359,91 @@ def candidates(batch, kalshi, now):
                                     "fair": f, "ask": a, "ask_size": n, "ask_ev": e})
     STATE["matched_events"] = matched
     return out
+
+
+def game_series(sport):
+    """{Kalshi series: market kind} for one sport's game lines."""
+    if sport in H2H_SERIES:
+        return {H2H_SERIES[sport]: "h2h"}
+    pre = GAME_SERIES[sport]
+    return {pre + k: ("h2h3" if v == "h2h" and sport in SOCCER else v) for k, v in KIND.items()}
+
+
+def game_key(sport):
+    return H2H_SERIES.get(sport) or GAME_SERIES[sport] + "GAME"
+
+
+def event_match(oe, sport, kalshi):
+    days = (0, -1, 1) if sport in H2H_SERIES else (0,)
+    return match_event(oe, games_index(kalshi.get(game_key(sport))), loose=sport in SOCCER, days=days)
+
+
+# ---------------------------------------------------------------- extra sports and alternate lines (Pinnacle only)
+def tennis_keys(now):
+    """Odds API keys of the ATP / WTA tournaments on now (the list is free; refreshed hourly)."""
+    if now - TENNIS["t"] > 3600:
+        d = S.get("")  # /v4/sports
+        if d is not None:
+            TENNIS.update(t=now, keys=[s["key"] for s in d if s.get("active") and not s.get("has_outrights")
+                                       and s["key"].startswith(("tennis_atp_", "tennis_wta_"))])
+    return {k: ("ATP" if k.startswith("tennis_atp_") else "WTA") for k in TENNIS["keys"]}
+
+
+def soon(markets, now, hours):
+    """True if a Kalshi game in this series is expected to finish within `hours` (or so) from now."""
+    for m in markets or []:
+        t = m.get("expected_expiration_time") or m.get("close_time")
+        if t and S.ts(t) - now < (hours + 6) * 3600:
+            return True
+    return False
+
+
+def extra_batch(kalshi, now):
+    """[(odds event, sport, 'game', quotes)] for the sports the scanner doesn't poll: Pinnacle h2h / spreads / totals,
+    pulled only for a sport with a Kalshi game coming up, at most every EXTRA_EVERY seconds (cached in between)."""
+    out = []
+    for sk, sport in list(EXTRA.items()) + list(tennis_keys(now).items()):
+        gk = game_key(sport)
+        if gk not in kalshi:
+            kalshi[gk] = open_markets(gk) or []
+        if not soon(kalshi[gk], now, EXTRA_HOURS):
+            continue
+        t, evs = EXTRA_CACHE.get(sk, (0, None))
+        if evs is None or now - t >= EXTRA_EVERY:
+            mk = "h2h" if sport in H2H_SERIES else ",".join(S.GAME_MARKETS)
+            got = S.get(f"{sk}/odds", bookmakers=S.GAME_SHARP, markets=mk, oddsFormat="american")
+            if got is not None:
+                evs, t = got, now
+                EXTRA_CACHE[sk] = (t, evs)
+        for e in evs or []:
+            if S.ts(e["commence_time"]) > now:
+                out.append((e, sport, "game", S.quotes(e, "game")))
+    return out
+
+
+def fetch_alts(batch, kalshi, now):
+    """Pinnacle's alternate spreads and totals for games with a Kalshi ladder starting within ALT_HOURS."""
+    for oe, sport, kind, _ in batch:
+        start = S.ts(oe["commence_time"])
+        if kind != "game" or sport not in GAME_SERIES or not (now < start <= now + ALT_HOURS * 3600):
+            continue
+        t, _ = ALT_CACHE.get(oe["id"], (0, {}))
+        if now - t < ALT_EVERY or not oe.get("sport_key"):
+            continue
+        hit = event_match(oe, sport, kalshi)
+        pre = GAME_SERIES[sport]
+        if hit is None or not any(m["event_ticker"].endswith("-" + hit[0])
+                                  for s in (pre + "SPREAD", pre + "TOTAL") for m in kalshi.get(s) or []):
+            continue
+        d = S.get(f"{oe['sport_key']}/events/{oe['id']}/odds", bookmakers=S.GAME_SHARP,
+                  markets="alternate_spreads,alternate_totals", oddsFormat="american")
+        if d is None:
+            continue
+        q = S.quotes(d, "game").get(S.GAME_SHARP) or {}
+        ren = {"alternate_spreads": "spreads", "alternate_totals": "totals"}
+        ALT_CACHE[oe["id"]] = (now, {(ren.get(k[0], k[0]),) + k[1:]: v for k, v in q.items()})
+    for k in [k for k, (t, _) in ALT_CACHE.items() if now - t > 86400]:
+        del ALT_CACHE[k]
 
 
 # ---------------------------------------------------------------- order log
@@ -490,19 +670,31 @@ def run(batch, now=None, kalshi=None):
     now = now or time.time()
     rows = load()
     kill = killed()
-    if kalshi is None:
-        need = {GAME_SERIES[sp] + k for _, sp, _, _ in batch if sp in GAME_SERIES for k in KIND}
+    if kalshi is None:  # live: pull Kalshi's open markets, the extra sports and Pinnacle's alternate lines
+        kalshi = {}
+        batch = list(batch) + extra_batch(kalshi, now)
+        need = {game_key(sp) for _, sp, _, _ in batch if sp in GAME_SERIES or sp in H2H_SERIES}
         if any(k == "prop" for _, _, k, _ in batch):
             need |= set(PROP_SERIES) | {"KXNBAGAME"}
-        kalshi = {s: open_markets(s) or [] for s in sorted(need)}
-    STATE["kalshi_events"] = sum(len(games_index(v)) for s, v in kalshi.items() if s.endswith("GAME"))
+        for s in sorted(need - set(kalshi)):
+            kalshi[s] = open_markets(s) or []
+        # ladders only for sports with a matched game (saves Kalshi calls for empty leagues)
+        for sp in sorted({sp for oe, sp, _, _ in batch if sp in GAME_SERIES and event_match(oe, sp, kalshi)}):
+            for s in game_series(sp):
+                if s not in kalshi:
+                    kalshi[s] = open_markets(s) or []
+        fetch_alts(batch, kalshi, now)
+    STATE["kalshi_events"] = sum(len(games_index(v)) for s, v in kalshi.items()
+                                 if s.endswith("GAME") or s in H2H_SERIES.values())
     fairs = {}
     for ev_, sport, kind, q in batch:
         sharp = q.get(S.PROP_SHARP if kind == "prop" else S.GAME_SHARP) or {}
+        if kind != "prop":
+            sharp = with_alts(sharp, ev_["id"])
         for r in rows.values():
             if r["event_id"] == ev_["id"]:
                 pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
-                f = S.fair(sharp, (r["market"], r["player"], r["pick"], pt), now)
+                f = fair(sharp, (r["market"], r["player"], r["pick"], pt), now)
                 if f is not None:
                     fairs[(r["event_id"], r["market"], r["player"], r["pick"], r["point"])] = f
     manage(rows, fairs, now, kill)

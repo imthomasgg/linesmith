@@ -169,6 +169,45 @@ K.save(rows)
 rk = K.risk(K.load(), NOW + 7200)
 assert rk["daily_stop"] and not K.risk(K.load(), NOW + 3600 + 90000)["daily_stop"]
 
+# ---- more markets (Thomas, 2026-12-16)
+# soccer: loose one-word names, the draw market is no team, 3-way devig, NO = the other two outcomes
+assert K.team_match("Bilbao", "Athletic Bilbao", loose=True) and not K.team_match("Bilbao", "Athletic Bilbao")
+assert not K.team_match("City", "Manchester City", loose=True) and K.team_match("Inter", "Inter Milan", loose=True)
+SEV = {"id": "s1", "commence_time": "2026-12-16T20:00:00Z", "home_team": "Athletic Bilbao", "away_team": "Real Madrid"}
+sq = {"pinnacle": {("h2h", "", "Athletic Bilbao", None): (250, NOW), ("h2h", "", "Real Madrid", None): (110, NOW),
+                   ("h2h", "", "Draw", None): (260, NOW),
+                   ("totals", "", "Over", 2.5): (-120, NOW), ("totals", "", "Under", 2.5): (100, NOW)},
+      "_links": {}, "_pages": {}}
+f3 = {k[2]: K.fair(sq["pinnacle"], k, NOW) for k in sq["pinnacle"] if k[0] == "h2h"}
+assert abs(sum(f3.values()) - 1) < 1e-6 and f3["Real Madrid"] > f3["Athletic Bilbao"] > f3["Draw"], f3
+assert abs(K.fair(sq["pinnacle"], ("h2h", "", "Not Real Madrid", None), NOW) - (1 - f3["Real Madrid"])) < 1e-9
+SS = "26DEC16RMABIL"
+ks = {"KXLALIGAGAME": [mk("KXLALIGAGAME", SS, "RMA", "Real Madrid", 0.40, 0.62), mk("KXLALIGAGAME", SS, "BIL", "Bilbao", 0.20, 0.82),
+                       mk("KXLALIGAGAME", SS, "TIE", "Tie", 0.10, 0.92)],
+      "KXLALIGATOTAL": [mk("KXLALIGATOTAL", SS, "3", "Over 2.5 goals scored", 0.47, 0.55, 2.5),
+                        mk("KXLALIGATOTAL", SS, "4", "Over 3.5 goals scored", 0.24, 0.78, 3.5)]}
+assert K.games_index(ks["KXLALIGAGAME"])[SS] == {"RMA": "Real Madrid", "BIL": "Bilbao"}
+cs = {(x["m"]["ticker"], x["side"]): x for x in K.candidates([(SEV, "La Liga", "game", sq)], ks, NOW)}
+# Real Madrid at 40c (fair ~46%) and Over 2.5 at 47c (fair ~52%) clear 3%; a 10c draw at ~26% fair is past MAX_EV
+assert set(cs) == {("KXLALIGAGAME-26DEC16RMABIL-RMA", "yes"), ("KXLALIGATOTAL-26DEC16RMABIL-3", "yes")}, set(cs)
+assert K.keys(ks["KXLALIGAGAME"][2], "h2h3", {}, {})["no"] == ("h2h", "", "Not Draw", None)
+# Over 3.5 has no Pinnacle main line: Pinnacle's alternate totals price it once cached
+K.ALT_CACHE["s1"] = (NOW, {("totals", "", "Over", 3.5): (240, NOW), ("totals", "", "Under", 3.5): (-300, NOW),
+                           ("totals", "", "Over", 2.5): (900, NOW), ("totals", "", "Under", 2.5): (-2000, NOW)})
+cs = {(x["m"]["ticker"], x["side"]): x for x in K.candidates([(SEV, "La Liga", "game", sq)], ks, NOW)}
+assert ("KXLALIGATOTAL-26DEC16RMABIL-4", "yes") in cs, set(cs)
+assert abs(cs[("KXLALIGATOTAL-26DEC16RMABIL-3", "yes")]["fair"] - S.fair(sq["pinnacle"], ("totals", "", "Over", 2.5))) < 1e-9  # main wins
+K.ALT_CACHE.clear()
+
+# UFC / tennis: one series of head-to-head markets named by the fighter, matched a day either side
+UEV = {"id": "u1", "commence_time": "2026-12-20T04:30:00Z", "home_team": "Israel Adesanya", "away_team": "Roman Kopylov"}
+uk = {"KXUFCFIGHT": [mk("KXUFCFIGHT", "26DEC19ADEKOP", "ADE", "Israel Adesanya", 0.45, 0.57),
+                     mk("KXUFCFIGHT", "26DEC19ADEKOP", "KOP", "Roman Kopylov", 0.57, 0.45)]}
+uq = {"pinnacle": {("h2h", "", "Israel Adesanya", None): (-130, NOW), ("h2h", "", "Roman Kopylov", None): (110, NOW)}}
+cu = {(x["m"]["ticker"], x["side"]) for x in K.candidates([(UEV, "UFC", "game", uq)], uk, NOW)}
+assert cu == {("KXUFCFIGHT-26DEC19ADEKOP-ADE", "yes"), ("KXUFCFIGHT-26DEC19ADEKOP-KOP", "no")}, cu
+assert K.game_series("UFC") == {"KXUFCFIGHT": "h2h"} and K.game_series("EPL")["KXEPLGAME"] == "h2h3"
+
 v = K.view(NOW)
 assert v["paper"] and v["summary"]["graded"] == 3 and v["orders"], v["summary"]
 json.dumps(v)
