@@ -84,6 +84,7 @@ COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
         "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
 KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see kalshi_bot.py)
+SHADOW_PIN = True  # log Pinnacle-priced prop flags plus random controls (paper only, see shadow_pin.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
 PROP_SNAP = {}  # NBA props: event id -> (poll time, {home, away, commence}, quotes); late_scratch.py reads it
 STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
@@ -582,6 +583,12 @@ def poll(rows=None, now=None):
             kalshi_bot.run([x for x in scanned if x[2] == "game" or x[1] == "NBA"], now)  # its prop series are NBA only
         except Exception:
             log("kalshi bot crashed: " + traceback.format_exc().replace("\n", " | "))
+    if SHADOW_PIN:
+        try:  # shadow test (Thomas, 2026-12-16): Pinnacle-fair prop flags vs random plays; own log, no alerts
+            import shadow_pin
+            shadow_pin.run(scanned, now)
+        except Exception:
+            log("shadow crashed: " + traceback.format_exc().replace("\n", " | "))
     alert(NEW[:])
     NEW.clear()
     board.sort(key=lambda b: -b["ev"])
