@@ -3,7 +3,8 @@
 Idea: a sharp book's price, with the vig taken out, is the fair price. A US book still offering a better price than
 that fair price has a stale line. Same line only (a spread or total at the same number, a prop at the same number).
 - Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
-  Confirmation: Betfair Exchange and Novig, devigged the same way, where they quote the same line.
+  Confirmation: Betfair Exchange, Novig and Circa (Circa added 2026-12-16), devigged the same way, where they quote
+  the same line. Circa is a second source only: the fair price stays Pinnacle.
 - More sports (Thomas, 2026-12-16), game lines only, same rules (MORE_SPORTS):
   college football (moneyline, spread, total), soccer (the big European leagues and cups, MLS) and ATP / WTA tennis
   (moneyline only: the US books quote nothing else in the Odds API's bulk feed). Soccer moneylines are 3-way:
@@ -25,8 +26,12 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   Checked every GRADE_EVERY seconds while a flag's game started more than 2.5 hours ago and isn't graded yet.
 
 Runs as one thread inside the dashboard (start()): game lines every 5 minutes all day, props every 5 minutes for
-events that start within PROPS_HOURS. Costs (bookmakers= list of 11-13 books bills as 2 regions):
+events that start within PROPS_HOURS. Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
 3 credits a sport a poll for game lines, 4 credits an event a poll for props (6 books or fewer = 1 region).
+- Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines every FAST_EVERY (60 s) all day, for the books
+  that lag the sharp move most (Fanatics, Caesars, BetMGM, Fliff, ESPN BET; FAST_TARGETS), against the same Pinnacle
+  fair and the same confirmation sources. The Odds API refreshes pre-game game lines every 60 s, so
+  polling faster gains nothing. 9 books = 1 region: 3 credits a sport a call, about 520k credits a month.
 view() feeds /api/stale."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -81,7 +86,13 @@ PROPS = {
                                       "player_rush_reception_yds": "RUSHREC"}},
 }
 TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
-GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig"]
+GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig", "circasports"]  # Circa: Thomas, 2026-12-16
+FAST = True  # 60 s loop for the slow books' game lines (Thomas, 2026-12-16)
+FAST_EVERY = 60
+FAST_TARGETS = ["fanatics", "williamhill_us", "betmgm", "fliff", "espnbet"]
+FAST_CONFIRM = GAME_CONFIRM
+FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM))  # at most 10 = 1 region
+ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 MIN_EV = {"game": 0.02, "prop": 0.03}
 MAX_EV = 0.25
@@ -93,7 +104,7 @@ ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
 NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "fanduel": "FanDuel",
          "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
          "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
-         "betparx": "betPARX"}
+         "betparx": "betPARX", "fliff": "Fliff", "circasports": "Circa"}
 MKT = {"player_pass_yds": "Pass yds", "player_rush_yds": "Rush yds", "player_reception_yds": "Rec yds",
        "player_receptions": "Receptions", "player_pass_attempts": "Pass att", "player_pass_completions": "Completions",
        "player_pass_tds": "Pass TDs", "player_rush_reception_yds": "Rush+rec yds",
@@ -107,7 +118,9 @@ KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see k
 SHADOW_PIN = True  # log Pinnacle-priced prop flags plus random controls (paper only, see shadow_pin.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
 PROP_SNAP = {}  # NBA props: event id -> (poll time, {home, away, commence}, quotes); late_scratch.py reads it
-STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
+STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0,
+          "last_fast": None, "fast_error": None, "credits_used_fast": 0}
+BOARDS = {"main": [], "fast": []}  # the latest flags of each loop; the board file shows both
 
 
 def log(s):
@@ -247,15 +260,15 @@ def devig(a, b):
     return a ** ((lo + hi) / 2)
 
 
-def scan_event(ev, kind, now):
+def scan_event(ev, kind, now, targets=None, conf=None):
     """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more."""
     q = quotes(ev, kind)
     sharp = PROP_SHARP if kind == "prop" else GAME_SHARP
-    conf = PROP_CONFIRM if kind == "prop" else GAME_CONFIRM
+    conf = conf or (PROP_CONFIRM if kind == "prop" else GAME_CONFIRM)
     if sharp not in q:
         return [], q
     flags = []
-    for book in TARGETS:
+    for book in targets or TARGETS:
         if book == sharp or book not in q:
             continue
         for key, (price, up) in q[book].items():
@@ -300,7 +313,7 @@ def load_log():
         return {}
     with open(LOG_CSV, newline="", encoding="utf-8") as f:
         return dedupe({r["id"]: r for r in csv.DictReader(f)
-                       if r["book"] in TARGETS and json.loads(r.get("confirm") or "{}")})  # no second source: dropped
+                       if r["book"] in ALL_TARGETS and json.loads(r.get("confirm") or "{}")})  # no second source: dropped
 
 
 def save_log(rows):
@@ -659,13 +672,54 @@ def poll(rows=None, now=None):
     NEW.clear()
     board.sort(key=lambda b: -b["ev"])
     STATUS.update(last_poll=iso(now), error="; ".join(errors) or None)
+    BOARDS["main"] = board
+    write_board(now)
+    log(f"poll: {len(board)} flags, {STATUS['credits_used_poll']} credits, {STATUS['credits_left']} left"
+        + (f", failed: {STATUS['error']}" if errors else ""))
+    return board
+
+
+def fast_poll(rows=None, now=None):
+    """The 60 s loop: NBA / NFL / NHL / NCAAB game lines at the slow books (FAST_TARGETS) vs Pinnacle, same
+    confirmation sources. Same log, same one-flag-per-play rule, same alerts as poll()."""
+    now = now or time.time()
+    rows = load_log() if rows is None else rows
+    used, board, errors = STATUS["credits_used_poll"], [], []
+    for sk, sport in SPORTS.items():
+        evs = get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS), markets=",".join(GAME_MARKETS), oddsFormat="american",
+                  includeLinks="true")
+        if evs is None:
+            errors.append(f"{sport} fast game lines"); continue
+        for ev in evs:
+            if ts(ev["commence_time"]) <= now:
+                continue
+            flags, q = scan_event(ev, "game", now, FAST_TARGETS, FAST_CONFIRM)
+            board += record(rows, ev, sport, "game", flags, q, now, sk)
+    STATUS["credits_used_fast"] = STATUS["credits_used_poll"] - used
+    STATUS["credits_used_poll"] = used
+    save_log(rows)
+    alert(NEW[:])
+    NEW.clear()
+    STATUS.update(last_fast=iso(now), fast_error="; ".join(errors) or None)
+    BOARDS["fast"] = board
+    write_board(now)
+    if board or errors:
+        log(f"fast: {len(board)} flags, {STATUS['credits_used_fast']} credits" + (f", failed: {'; '.join(errors)}" if errors else ""))
+    return board
+
+
+def write_board(now):
+    """Board file = the latest flags of both loops, pre-game only; the same price at the same book shows once."""
+    seen, board = set(), []
+    for b in sorted(BOARDS["fast"] + BOARDS["main"], key=lambda b: -b["ev"]):
+        k = (b["game"], b["book"], b["market"], b["player"], b["pick"], b["point"])
+        if k in seen or ts(b["commence"]) <= now:
+            continue
+        seen.add(k); board.append(b)
     os.makedirs(TRACK, exist_ok=True)
     with open(BOARD + ".tmp", "w", encoding="utf-8") as f:
         json.dump({"status": STATUS, "board": board}, f)
     os.replace(BOARD + ".tmp", BOARD)
-    log(f"poll: {len(board)} flags, {STATUS['credits_used_poll']} credits, {STATUS['credits_left']} left"
-        + (f", failed: {STATUS['error']}" if errors else ""))
-    return board
 
 
 def tennis_keys(now):
@@ -694,14 +748,22 @@ def more_due(sk, now):
 
 
 def loop():
-    rows, last_grade = load_log(), 0
+    rows, last_grade, last_full = load_log(), 0, 0
     while True:
         t0 = time.time()
-        try:
-            poll(rows)
-        except Exception as e:
-            STATUS["error"] = f"{type(e).__name__}: {e}"
-            log("poll crashed: " + traceback.format_exc().replace("\n", " | "))
+        if FAST:
+            try:
+                fast_poll(rows)
+            except Exception as e:
+                STATUS["fast_error"] = f"{type(e).__name__}: {e}"
+                log("fast poll crashed: " + traceback.format_exc().replace("\n", " | "))
+        if t0 - last_full >= EVERY - 5 or not FAST:
+            last_full = t0
+            try:
+                poll(rows)
+            except Exception as e:
+                STATUS["error"] = f"{type(e).__name__}: {e}"
+                log("poll crashed: " + traceback.format_exc().replace("\n", " | "))
         if time.time() - last_grade > GRADE_EVERY:
             last_grade = time.time()
             try:
@@ -715,7 +777,7 @@ def loop():
             daily(rows)
         except Exception:
             log("daily crashed: " + traceback.format_exc().replace("\n", " | "))
-        time.sleep(max(30, EVERY - (time.time() - t0)))
+        time.sleep(max(10, FAST_EVERY - (time.time() - t0)) if FAST else max(30, EVERY - (time.time() - t0)))
 
 
 # ---------------------------------------------------------------- daily results message (Thomas, 2026-12-15)

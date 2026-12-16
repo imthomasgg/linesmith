@@ -178,9 +178,10 @@ assert v["today"]["graded"] == 0 and v["today"]["n"] == 0, v["today"]
 old = {"x1": dict(rows[next(iter(rows))], id="x1", first_seen="2026-12-13T17:00:00Z", book="betmgm")}
 merged = S.dedupe({**rows, **old})
 assert len(merged) == 3 and "x1" in merged, merged.keys()
-# books other than FanDuel, DraftKings and Fanatics are never flagged, and are dropped from an old log
+# the 5-minute poll flags only FanDuel, DraftKings and Fanatics (the 60 s loop adds the slow books, test_fast_loop.py);
+# a book neither loop flags is dropped from an old log
 r0 = rows[next(iter(rows))]
-S.save_log({**rows, "y": dict(r0, id="y", book="betmgm", event_id="other")})
+S.save_log({**rows, "y": dict(r0, id="y", book="betrivers", event_id="other")})
 assert len(S.load_log()) == 3
 game["bookmakers"].append(bk("betrivers", [ml(-150, 160)]))
 assert not any(f["book"] == "betrivers" for f in S.scan_event(game, "game", NOW)[0])
