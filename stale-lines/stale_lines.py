@@ -85,6 +85,7 @@ COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player
         "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
 KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see kalshi_bot.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
+PROP_SNAP = {}  # NBA props: event id -> (poll time, {home, away, commence}, quotes); late_scratch.py reads it
 STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0}
 
 
@@ -569,6 +570,11 @@ def poll(rows=None, now=None):
             flags, q = scan_event(ev, "prop", now)
             board += record(rows, ev, cfg["sport"], "prop", flags, q, now)
             scanned.append((ev, cfg["sport"], "prop", q))
+            if cfg["sport"] == "NBA":
+                PROP_SNAP[ev["id"]] = (now, {"home": ev["home_team"], "away": ev["away_team"],
+                                             "commence": ev["commence_time"]}, q)
+    for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
+        del PROP_SNAP[k]
     save_log(rows)
     if KALSHI_BOT:
         try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)

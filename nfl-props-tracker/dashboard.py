@@ -174,6 +174,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = json.dumps(v).encode(), "application/json"
+        elif self.path.startswith("/api/scratch"):
+            try:  # NBA late-scratch prop alerts (paper only)
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import late_scratch
+                v = late_scratch.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
+            body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/stale"):
             try:
                 if STALE not in sys.path:
@@ -269,6 +278,10 @@ if __name__ == "__main__":
             import stale_lines; stale_lines.start()
         except Exception as e:
             print(f"stale_lines not started: {e}")
+        try:  # NBA late-scratch prop alerts (Thomas, 2026-12-16): injury news -> teammates' overs, Discord alert
+            import late_scratch; late_scratch.start()
+        except Exception as e:
+            print(f"late_scratch not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()

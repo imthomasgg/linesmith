@@ -8,6 +8,7 @@ GitHub `main` is the source of truth. The server runs whatever is on `main`, onc
 - `Model/tennis-longshots/`: `lowtier.py`, `longshots.py`, `kalshi_tracker.py`, `fd_kalshi_paper.py`, research in `analysis/`, tests in `tests/`.
   `tennis.py` finds it at `../Model/tennis-longshots`, so keep the two folders side by side.
 - `stale-lines/`: `stale_lines.py`, the stale-line scanner (Pinnacle devigged for NBA/NFL/NHL/NCAAB game lines, FanDuel devigged for NBA props, vs FanDuel, DraftKings and Fanatics, every 5 min). Runs inside the dashboard; "Stale lines" tab.
+  `late_scratch.py`: NBA late-scratch alerts. Watches ESPN's injury feed and the NBA's official report for a starter ruled out within 3 h of tip, projects which teammates gain (games without him), checks their overs at FanDuel, DraftKings and Fanatics for 15 min, and sends an amber Discord card for lines that haven't moved. Logged and graded on their own ("Late scratch" under Stale lines).
 - `deploy/`: server setup and automation.
 
 Data (`tracking/`, `data/`, `analysis/out`, `analysis/data`, `analysis/ext`, `props_v2_bets.csv`) stays on the server and is never committed.

@@ -245,8 +245,8 @@ const IC={
  stale:'<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M14 7h6v6"/></svg>'};
 const ROUTES={
  nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['fade','Spread fade']]},
- stale:{label:'Stale lines',subs:[['board','Live board'],['log','Logged'],['kalshi','Kalshi bot']]}};
-const SUBTITLE={threes:'3-pointer model',live:'Live favourites',fade:'Kalshi spread fade',board:'Live board',log:'Logged stale lines',kalshi:'Kalshi paper bot'};
+ stale:{label:'Stale lines',subs:[['board','Live board'],['log','Logged'],['scratch','Late scratch'],['kalshi','Kalshi bot']]}};
+const SUBTITLE={threes:'3-pointer model',live:'Live favourites',fade:'Kalshi spread fade',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',kalshi:'Kalshi paper bot'};
 let R=parseRoute();
 function parseRoute(){
  const h=(location.hash||'').replace('#','').split('/');
@@ -260,8 +260,8 @@ function go(s,sub){sub=sub||localStorage['ls_sub_'+s]||ROUTES[s].subs[0][0];
 addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 
 /* ---------------------------------------------------------------- data */
-const EP={nba:'/api/nba',kalshi:'/api/kalshi',stale:'/api/stale',sk:'/api/stale_kalshi'};
-const NEED={threes:['nba'],live:['nba'],fade:['kalshi'],board:['stale'],log:['stale'],kalshi:['sk','stale']};
+const EP={nba:'/api/nba',kalshi:'/api/kalshi',stale:'/api/stale',sk:'/api/stale_kalshi',scratch:'/api/scratch'};
+const NEED={threes:['nba'],live:['nba'],fade:['kalshi'],board:['stale'],log:['stale'],kalshi:['sk','stale'],scratch:['scratch']};
 const D={},ERR={},AT={};let busy=0;
 async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null}catch(e){ERR[k]=String(e)}AT[k]=Date.now()}
 async function refresh(force){
@@ -332,7 +332,7 @@ function meter(label,note,x,vd,target,showN){
 /* ---------------------------------------------------------------- chrome: nav, status */
 function counts(){const s=D.stale,n=D.nba,k=D.kalshi&&D.kalshi.nba,b=D.sk;return{
  board:s&&s.board?s.board.length:null,log:s?s.logged:null,kalshi:b&&b.summary?b.summary.resting:null,
- live:n&&n.open!=null?n.open:null,fade:k&&k.open!=null?k.open:null,threes:null}}
+ live:n&&n.open!=null?n.open:null,scratch:D.scratch&&D.scratch.summary?D.scratch.summary.open:null,fade:k&&k.open!=null?k.open:null,threes:null}}
 function chrome(){
  const C=counts(),cnt=k=>C[k]!=null&&C[k]!==0?`<span class="cnt">${C[k]}</span>`:'';
  $('sidenav').innerHTML=Object.entries(ROUTES).map(([s,v])=>`<div class="nav-g"><button class="nav-h ${R.s===s?'on':''}" onclick="go('${s}')">${IC[s]}${v.label}</button>${v.subs.map(([k,l])=>`<button class="nav-s ${R.s===s&&R.sub===k?'on':''}" onclick="go('${s}','${k}')">${l}${cnt(k)}</button>`).join('')}</div>`).join('');
@@ -347,6 +347,7 @@ function chrome(){
  const fresh=t=>t&&(Date.now()-new Date(t))<20*60000;
  $('sys').innerHTML=`<div class="cap" style="margin-bottom:2px">Systems</div>`+
   row('Stale scanner',s?(s.running?'on':'off'):'',s&&s.status?ago(s.status.last_poll):'–')+
+  row('Late scratch',D.scratch?(D.scratch.running?'on':'off'):'',D.scratch&&D.scratch.status&&D.scratch.status.last_check?ago(D.scratch.status.last_check):'–')+
   row('Kalshi bot',b&&b.state?(b.risk&&b.risk.killed?'off':fresh(b.state.last_run)?'on':'idle'):'',b&&b.state?(b.risk&&b.risk.killed?'killed':ago(b.state.last_run)):'–')+
   row('Live favourites',n?(n.running?'on':'off'):'',n?(n.running?'running':'stopped'):'–')+
   row('Spread fade',k?(k.running?'on':'off'):'',k?(k.running?'running':'stopped'):'–')+
@@ -366,7 +367,7 @@ function render(){
  const ae=document.activeElement,fid=ae&&ae.id,sel=fid&&ae.selectionStart;
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+e.message);console.error(e)}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
-const VIEWS={threes,live,fade,board,log,kalshi};
+const VIEWS={threes,live,fade,board,log,kalshi,scratch};
 
 /* NBA: 3-pointers main lines */
 let P3V=localStorage.p3v||'blend25';
@@ -458,6 +459,27 @@ function log(){
   +kpis([['Units, all time (1u a play)',L.graded?sg(L.units,2,'u'):'–',`${L.graded?L.record+' · ':''}${L.graded||0} graded, ${L.open||0} open, ${L.void||0} void`],['ROI · Avg CLV',`${E(L.roi)?'–':sg(L.roi,1,'%')}<span class="vsep">/</span>${E(L.avg_clv)?'–':sg(L.avg_clv,2,'%')}`,`ROI on graded · CLV on ${L.with_close||0} with a close`],['Today'+(T.label?' ('+T.label+')':''),T.graded?sg(T.units,2,'u'):'–',T.n?`${T.graded?T.record+' · ':''}${T.graded||0} graded, ${T.open||0} open${T.void?', '+T.void+' void':''}`:'no plays today'],['Beat the close',L.beat_close!=null?L.beat_close+'%':'–',null],{spark:spark(M.profits||[],'Needs 2+ graded plays this month'),l:`Units this month${M.label?' ('+M.label+')':''}`}])
   +`<div class="bar"><label class="search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg><input id="lq" placeholder="Search team, player, book…" value="${LQ.replace(/"/g,'&quot;')}" oninput="logq(this.value)"></label><div class="chipset">${sports.map(s=>`<button class="${LS===s?'on':''}" onclick="logs('${s}')">${s}</button>`).join('')}</div><span class="mute num" style="font-size:12px;margin-left:auto">${rows.length} of ${all.length}</span></div>`
   +list+(rows.length>LN?`<button class="btn more" onclick="LN+=300;render()">Show more (${rows.length-LN} left)</button>`:'')}
+
+/* Stale lines: NBA late-scratch alerts */
+const SCM={player_points:'Points',player_rebounds:'Rebounds',player_assists:'Assists',player_threes:'3s made'};
+function scratch(){
+ const v=D.scratch;if(!v)return empty('Could not load the late-scratch watcher.');if(v.error)return empty('Late scratch: '+v.error);
+ const N=v.names||{},st=v.status||{},s=v.summary||{},rows=v.rows||[],T=v.triggers||[],W=st.watching||[],R2=v.rules||{};
+ const src=(x,l)=>x?`<span>${l} ${x.ok?'<span class="yes">✓</span>':'<span class="no">✗</span>'} <span class="mute">${ago(x.at)}</span></span>`:'';
+ const head=lede(paper(),pill(v.running,'Watching injury news','Not running'),src(st.espn,'ESPN feed'),src(st.nba_report,'NBA report'),`<span class="num">${W.length} game${W.length===1?'':'s'} in the window</span>`,st.error?`<span class="err">${st.error}</span>`:'');
+ const pick=r=>{const t=`${r.player} Over ${+r.point} ${SCM[r.market]||r.market}`;return r.link?`<a class="lnk" href="${r.link}" target="_blank" rel="noopener">${t}</a>`:t};
+ const res=r=>r.result?badge(r.result,resCls(r.result))+(r.actual!==''&&r.actual!=null?` <span class="mute num">(${+r.actual})</span>`:''):badge('Open','open');
+ const settled=rows.filter(r=>['win','loss','push'].includes(r.result)).slice().sort((a,b)=>a.commence<b.commence?-1:1).map(r=>+r.profit);
+ const list=wide()?table([['Alerted',r=>`<span class="num mute">${wd(r.first_seen)}</span>`],['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Out',r=>`<b>${r.out_player}</b><span class="t2">${r.team}</span>`],['Play',r=>`<b>${pick(r)}</b>`],['Book',r=>N[r.book]||r.book],['Price',r=>odds(+r.price),'n'],['Line before',r=>+r.pre_point,'n'],['Proj',r=>(+r.projection).toFixed(1),'n'],['Edge',r=>sg(+r.edge),'n'],['Without',r=>r.n_without,'n','Games this teammate played without him'],['Close',r=>E(r.close_point)?'–':+r.close_point,'n'],['Line CLV',r=>E(r.line_clv)?'–':sg(+r.line_clv),'n'],['Result',res],['P/L',r=>E(r.profit)?'–':sg(+r.profit,2),'n']],rows,{empty:'No late-scratch alerts yet.'})
+  :rows.length?`<div class="slips">${rows.slice(0,200).map(r=>slip({c:r.result?resCls(r.result):'hot',meta:`NBA · ${wd(r.commence)} · ${r.out_player} out`,badge:r.result?badge(r.result,resCls(r.result)):badge('Open','open'),who:pick(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book} · ${r.game}</div>`,px:odds(+r.price),
+   chips:[chip('proj '+(+r.projection).toFixed(1)),chip('edge '+sg(+r.edge),'g'),chip('before '+(+r.pre_point)),!E(r.close_point)?chip('close '+(+r.close_point)):'',!E(r.line_clv)?chip('CLV '+(+r.line_clv>0?'+':'')+(+r.line_clv),+r.line_clv>0?'g':+r.line_clv<0?'r':''):'',!E(r.profit)?chipv('',(+r.profit>0?'+':'')+(+r.profit).toFixed(2)+'u'):'']})).join('')}</div>`:empty('No late-scratch alerts yet.');
+ const tm=t=>(t.teammates||[]).slice(0,4).map(x=>`${x.player} <span class="mute num">${x.bumps.player_points!=null?(x.bumps.player_points>0?'+':'')+x.bumps.player_points.toFixed(1)+' pts':''}</span>`).join(' · ');
+ const trig=T.length?(wide()?table([['Detected',t=>`<span class="num mute">${wd(t.detected)}</span>`],['Player out',t=>`<b>${t.player}</b><span class="t2">${t.team}</span>`],['Source',t=>`${t.source}<span class="t2">was ${t.before}</span>`],['Game',t=>`${t.game}<span class="t2">${wd(t.commence)}</span>`],['Starter',t=>t.starter?badge('yes','win'):badge('no')+` <span class="mute">${t.why}</span>`],['Teammates who gain',t=>t.starter?tm(t)||'<span class="mute">none</span>':'–'],['Alerts',t=>t.alerts||0,'n']],T,{h:'420px'})
+  :`<div class="list">${T.map(t=>`<div class="li"><div class="l"><b>${t.player} out</b><div>${t.team} · ${t.source} · ${wd(t.detected)}</div><div>${t.starter?tm(t):'not a starter: '+t.why}</div></div><div class="r"><b>${t.alerts||0}</b><div>alerts</div></div></div>`).join('')}</div>`):empty('No scratches seen yet.');
+ return head+kpis([['Units (1u a play)',s.graded?sg(s.units,2,'u'):'–',`${s.graded?s.record+' · ':''}${s.graded||0} graded, ${s.open||0} open${s.void?', '+s.void+' void':''}`],['ROI',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Avg line CLV',E(s.avg_line_clv)?'–':sg(s.avg_line_clv,2),`${s.with_close||0} with a close${s.beat_close!=null?' · '+s.beat_close+'% beat it':''}`],['Avg CLV %',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),'vs FanDuel devigged, same line'],['Avg edge',E(s.avg_edge)?'–':sg(s.avg_edge,2),'projection minus line'],{spark:spark(settled),l:'Cumulative units'}])
+  +about(`When a regular starter is ruled out within ${R2.watch_hours} hours of tip (ESPN injury feed or the NBA's official report), the teammates who gain most in games without him are projected from this season and last. For ${R2.follow_min} minutes the game's props are checked every minute; an over at FanDuel, DraftKings or Fanatics is alerted when the projection clears the line and the line has moved less than half the expected bump since before the news. <b>Line CLV</b> = closing line minus ours (an over gains when the line goes up). Paper only, 1 unit flat.`)
+  +(W.length?`<h2>In the window now <span class="cnt">${W.length}</span></h2><div class="note">${W.map(g=>`${g.game} <span class="mute">${wd(g.commence)}</span>`).join(' · ')}</div>`:'')
+  +`<h2>Alerts <span class="cnt">${rows.length}</span></h2>`+list+`<h2>Scratches seen <span class="cnt">${T.length}</span></h2>`+trig}
 
 /* Stale lines: Kalshi paper bot */
 let KARM=0;
