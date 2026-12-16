@@ -575,8 +575,11 @@ def webhook_file(path=None):
 def alert(new):
     """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
     Webhook: STALE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be
-    set without root or a restart), else the server's DISCORD_WEBHOOK."""
+    set without root or a restart), else the server's DISCORD_WEBHOOK.
+    Only plays where a second sharp source agrees (shows +EV at this price) are sent (Thomas, 2026-12-16);
+    the others are still logged, graded and shown on the dashboard."""
     url = os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
+    new = [r for r in new or [] if agree(r.get("confirm")) == "yes"]
     if not url or not new:
         return
     new = sorted(new, key=lambda r: -float(r["ev"]))
