@@ -4,6 +4,12 @@ Idea: a sharp book's price, with the vig taken out, is the fair price. A US book
 that fair price has a stale line. Same line only (a spread or total at the same number, a prop at the same number).
 - Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
   Confirmation: Betfair Exchange and Novig, devigged the same way, where they quote the same line.
+- More sports (Thomas, 2026-12-16), game lines only, same rules (MORE_SPORTS):
+  college football (moneyline, spread, total), soccer (the big European leagues and cups, MLS) and ATP / WTA tennis
+  (moneyline only: the US books quote nothing else in the Odds API's bulk feed). Soccer moneylines are 3-way:
+  home / draw / away devigged together (power method); a draw loses a team pick. A league is only polled when its
+  free events list has a game starting within MORE_HOURS, so quiet leagues cost nothing. Each row keeps its Odds API
+  sport key (sport_key) for grading. Tennis is graded on sets from the scores feed; anything else is "no result".
 - NBA props (3s, assists, points, rebounds), NHL props (shots on goal, points, assists, saves, blocked shots) and NFL
   props (pass / rush / rec yards, receptions, pass attempts, completions, pass TDs, rush+rec yards), main lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
@@ -34,6 +40,20 @@ KELLY = os.path.join(TRACK, "stale_kelly.json")
 API = "https://api.the-odds-api.com/v4/sports"
 
 SPORTS = {"basketball_nba": "NBA", "americanfootball_nfl": "NFL", "icehockey_nhl": "NHL", "basketball_ncaab": "NCAAB"}
+# More sports (Thomas, 2026-12-16). Value: (label, markets). Labels match kalshi_bot.EXTRA.
+MORE_SPORTS = True
+ML = ["h2h"]
+MORE = {"americanfootball_ncaaf": ("NCAAF", ["h2h", "spreads", "totals"]),
+        "soccer_epl": ("EPL", ML), "soccer_spain_la_liga": ("La Liga", ML), "soccer_italy_serie_a": ("Serie A", ML),
+        "soccer_germany_bundesliga": ("Bundesliga", ML), "soccer_france_ligue_one": ("Ligue 1", ML),
+        "soccer_uefa_champs_league": ("UCL", ML), "soccer_uefa_europa_league": ("UEL", ML),
+        "soccer_uefa_europa_conference_league": ("UECL", ML), "soccer_efl_champ": ("EFL Champ", ML),
+        "soccer_netherlands_eredivisie": ("Eredivisie", ML), "soccer_portugal_primeira_liga": ("Primeira Liga", ML),
+        "soccer_usa_mls": ("MLS", ML), "soccer_fa_cup": ("FA Cup", ML), "soccer_spain_segunda_division": ("La Liga 2", ML),
+        "soccer_germany_bundesliga2": ("Bundesliga 2", ML)}  # + the ATP / WTA tournaments on now (tennis_keys())
+MORE_HOURS, MORE_CHECK = 36, 1800  # poll a league only with a game within 36 h; re-read its free events list every 30 min
+MORE_EVENTS = {}  # sport key -> (checked at, [commence ts]) from the free events list
+TENNIS = {"t": 0, "keys": []}
 GAME_MARKETS = ["h2h", "spreads", "totals"]
 PROP_MARKETS = ["player_threes", "player_assists", "player_points", "player_rebounds"]  # NBA
 # Props by sport: Odds API markets (two-way Over/Under only), ESPN league path, and the ESPN box-score label for each
@@ -80,7 +100,7 @@ MKT = {"player_pass_yds": "Pass yds", "player_rush_yds": "Rush yds", "player_rec
        "player_shots_on_goal": "Shots on goal", "player_total_saves": "Saves", "player_blocked_shots": "Blocked shots",
        "h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_threes": "3s made",
        "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
-COLS = ["id", "sport", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
+COLS = ["id", "sport", "sport_key", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
         "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
 KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see kalshi_bot.py)
@@ -168,6 +188,17 @@ def quotes(ev, kind):
     return out
 
 
+def devig_n(ps):
+    """Power devig of an n-way market: fair % of each side, from implied %s that add up to over 100%."""
+    if sum(ps) <= 1:
+        return [p / sum(ps) for p in ps]
+    lo, hi = 1.0, 3.0
+    for _ in range(60):
+        k = (lo + hi) / 2
+        lo, hi = (k, hi) if sum(p ** k for p in ps) > 1 else (lo, k)
+    return [p ** ((lo + hi) / 2) for p in ps]
+
+
 def opposite(q, key):
     mkt, player, name, pt = key
     if mkt == "h2h":
@@ -184,6 +215,16 @@ def fair(q, key, now=None):
     """Devigged probability of `key` from one book's quotes, or None."""
     if not q or key not in q:
         return None
+    if key[0] == "h2h" and any(k[0] == "h2h" and k[2] == "Draw" for k in q):  # soccer: 3-way moneyline
+        three = [k for k in q if k[0] == "h2h"]
+        if len(three) != 3:
+            return None
+        imps = [imp(q[k][0]) for k in three]
+        if not (0.98 <= sum(imps) <= MAX_OVERROUND):
+            return None
+        if now is not None and now - min(q[k][1] for k in three) > SHARP_MAX_AGE:
+            return None
+        return devig_n(imps)[three.index(key)]
     o = opposite(q, key)
     if o is None or o not in q:
         return None
@@ -278,7 +319,7 @@ def fid(ev_id, book, key):
     return f"{ev_id}|{book}|{mkt}|{player}|{name}|{'' if pt is None else pt}"
 
 
-def record(rows, ev, sport, kind, flags, q, now):
+def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
     """Add or update this event's flags in the log; refresh the sharp fair (the close, once the game starts)."""
     sharp = q.get(PROP_SHARP if kind == "prop" else GAME_SHARP, {})
     game = f"{ev['away_team']} @ {ev['home_team']}"
@@ -296,7 +337,7 @@ def record(rows, ev, sport, kind, flags, q, now):
                           "sharp_age": round(fl["sharp_age"] / 60)})
             continue
         if r is None:
-            r = rows[i] = {"id": i, "sport": sport, "kind": kind, "event_id": ev["id"], "game": game,
+            r = rows[i] = {"id": i, "sport": sport, "sport_key": sport_key, "kind": kind, "event_id": ev["id"], "game": game,
                            "commence": ev["commence_time"], "market": fl["market"], "player": fl["player"],
                            "pick": fl["pick"], "point": "" if fl["point"] is None else fl["point"], "book": fl["book"],
                            "price": int(fl["price"]), "fair": round(fl["fair"], 4), "ev": round(100 * fl["ev"], 2),
@@ -420,19 +461,27 @@ def grade(rows, now=None, sport_scores=None):
     for r in todo:
         res = actual = None
         if r["kind"] == "game":
-            sk = inv[r["sport"]]
-            if sk not in scores:
+            sk = r.get("sport_key") or inv.get(r["sport"])
+            if sk and sk not in scores:
                 d = get(f"{sk}/scores", daysFrom=3)
                 scores[sk] = {e["id"]: e for e in (d or []) if e.get("completed") and e.get("scores")}
-            e = scores[sk].get(r["event_id"])
+            e = scores.get(sk, {}).get(r["event_id"])
             if e:
                 sc = {x["name"]: float(x["score"]) for x in e["scores"]}
+                if sk.startswith("tennis_") and not (len(sc) == 2 and max(sc.values()) in (2, 3)
+                                                     and min(sc.values()) < max(sc.values())):
+                    sc = {}  # not a set score (or a retirement): no result rather than a guess
                 if r["market"] == "totals":
-                    actual = sum(sc.values())
+                    actual = sum(sc.values()) if sc else None
+                elif r["pick"] == "Draw" and len(sc) == 2:
+                    actual = 0.0 if len(set(sc.values())) == 1 else 1.0
+                    res = "win" if actual == 0 else "loss"
                 elif r["pick"] in sc and len(sc) == 2:
                     actual = sc[r["pick"]] - sum(v for k, v in sc.items() if k != r["pick"])
-                if actual is not None:
+                if actual is not None and res is None:
                     res = settle(r, actual)
+                    if res == "push" and r["market"] == "h2h" and sk.startswith("soccer_"):
+                        res = "loss"  # 3-way moneyline: a draw loses a team pick
         else:
             home, away = r["game"].split(" @ ")[1], r["game"].split(" @ ")[0]
             if r["event_id"] not in boxes:
@@ -553,8 +602,21 @@ def poll(rows=None, now=None):
             if ts(ev["commence_time"]) <= now:
                 continue  # in-play: not this scanner's job
             flags, q = scan_event(ev, "game", now)
-            board += record(rows, ev, sport, "game", flags, q, now)
+            board += record(rows, ev, sport, "game", flags, q, now, sk)
             scanned.append((ev, sport, "game", q))
+    if MORE_SPORTS:
+        for sk, (sport, mkts) in more_sports(now).items():
+            if not more_due(sk, now):
+                continue
+            evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(mkts), oddsFormat="american", includeLinks="true")
+            if evs is None:
+                errors.append(f"{sport} game lines"); continue
+            for ev in evs:
+                if ts(ev["commence_time"]) <= now:
+                    continue
+                flags, q = scan_event(ev, "game", now)
+                board += record(rows, ev, sport, "game", flags, q, now, sk)
+                scanned.append((ev, sport, "game", q))
     pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
     for sk, cfg in PROPS.items():
         events = get(f"{sk}/events")  # free
@@ -580,7 +642,8 @@ def poll(rows=None, now=None):
     if KALSHI_BOT:
         try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)
             import kalshi_bot
-            kalshi_bot.run([x for x in scanned if x[2] == "game" or x[1] == "NBA"], now)  # its prop series are NBA only
+            base = set(SPORTS.values())  # the bot pulls the extra sports itself (Pinnacle only)
+            kalshi_bot.run([x for x in scanned if (x[2] == "game" and x[1] in base) or x[1] == "NBA"], now)
         except Exception:
             log("kalshi bot crashed: " + traceback.format_exc().replace("\n", " | "))
     if SHADOW_PIN:
@@ -600,6 +663,31 @@ def poll(rows=None, now=None):
     log(f"poll: {len(board)} flags, {STATUS['credits_used_poll']} credits, {STATUS['credits_left']} left"
         + (f", failed: {STATUS['error']}" if errors else ""))
     return board
+
+
+def tennis_keys(now):
+    """Odds API keys of the ATP / WTA tournaments on now (the sports list is free; refreshed hourly)."""
+    if now - TENNIS["t"] > 3600:
+        d = get("")  # /v4/sports
+        if d is not None:
+            TENNIS.update(t=now, keys=[s["key"] for s in d if s.get("active") and not s.get("has_outrights")
+                                       and s["key"].startswith(("tennis_atp_", "tennis_wta_"))])
+    return {k: ("ATP" if k.startswith("tennis_atp_") else "WTA", ML) for k in TENNIS["keys"]}
+
+
+def more_sports(now):
+    return {**MORE, **tennis_keys(now)}
+
+
+def more_due(sk, now):
+    """True if this league has a game starting within MORE_HOURS (its events list is free, checked every MORE_CHECK)."""
+    t, starts = MORE_EVENTS.get(sk, (0, None))
+    if starts is None or now - t >= MORE_CHECK:
+        evs = get(f"{sk}/events")
+        if evs is not None:
+            starts, t = [ts(e["commence_time"]) for e in evs], now
+            MORE_EVENTS[sk] = (t, starts)
+    return any(now < s <= now + MORE_HOURS * 3600 for s in starts or [])
 
 
 def loop():

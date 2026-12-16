@@ -5,6 +5,7 @@ import stale_lines as S
 
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
+S.MORE_SPORTS = False  # more sports: test_more_sports.py
 S.KALSHI_BOT = False  # the Kalshi paper bot has its own test (test_kalshi_bot.py)
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json"))
 NOW = S.ts("2026-12-13T18:00:00Z")
