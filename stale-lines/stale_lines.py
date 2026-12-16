@@ -861,6 +861,8 @@ def view(now=None):
                     and et(ts(r["commence"])).strftime("%Y-%m") == mo), key=lambda r: r["commence"])
     month = {"label": et(now).strftime("%B"), "profits": [round(_f(r["profit"]), 4) for r in mrows],
              "units": round(sum(_f(r["profit"]) for r in mrows), 2), "graded": len(mrows)}
+    day = et(now).strftime("%Y-%m-%d")  # today, Eastern; a play counts on the day its game started
+    today = dict(label=et(now).strftime("%a %b %-d"), **summarise([r for r in rows if et(ts(r["commence"])).strftime("%Y-%m-%d") == day]))
     lab = {"yes": "A second sharp source agrees", "no": "Second sharp sources disagree", "": "No second source"}
     by_agree = [dict(group=lab[k], **summarise([r for r in done if r["agree"] == k])) for k in ("yes", "no", "")]
     return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
@@ -870,7 +872,7 @@ def view(now=None):
                                 key=lambda x: -x["n"]),
             "by_agree": [x for x in by_agree if x["n"]],
             "by_book": sorted([dict(book=k, **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
-            "logged": len(rows), "month": month, "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
+            "logged": len(rows), "month": month, "today": today, "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
 
 
 if __name__ == "__main__":

@@ -167,8 +167,11 @@ assert (t["graded"], t["open"], t["void"]) == (3, 2, 2), t
 # the sparkline covers the current Eastern month only; the tile stays all time
 assert v["month"]["label"] == "December" and v["month"]["graded"] == 3 and v["month"]["units"] == 1.6, v["month"]
 assert len(v["month"]["profits"]) == 3, v["month"]
+# today's tile: plays whose game starts today, Eastern (Dec 14 03:00Z is still Dec 13 ET)
+assert v["today"]["record"] == "2-1" and v["today"]["units"] == 1.6 and v["today"]["label"] == "Sun Dec 13", v["today"]
 v = S.view(now=S.ts("2027-01-01T06:00:00Z"))  # Jan 1, 1 AM ET: a new month
 assert v["month"]["label"] == "January" and v["month"]["profits"] == [] and v["logged_summary"]["units"] == 1.6, v["month"]
+assert v["today"]["graded"] == 0 and v["today"]["n"] == 0, v["today"]
 
 # an old log with repeats keeps only the first hit of each play
 old = {"x1": dict(rows[next(iter(rows))], id="x1", first_seen="2026-12-13T17:00:00Z", book="betmgm")}
