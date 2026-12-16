@@ -210,6 +210,11 @@ S.post, POST = (lambda url, m, what="": hook.append(m)), S.post
 os.environ["STALE_WEBHOOK"] = "https://hook.example/alert"
 ALERT([dict(sent_first, ev=e) for e in range(3, 15)])  # 12 plays: two messages, best EV first
 assert [len(m["embeds"]) for m in hook] == [10, 2] and hook[0]["content"].startswith("12 new stale lines") and "EV +14.0%" in hook[0]["content"], hook
+hook.clear()  # only plays a second sharp source agrees with are sent; the rest stay in the log only
+ALERT([dict(sent_first, ev=5, confirm={"novig": 1.2}), dict(sent_first, ev=6, confirm={"novig": -0.8}),
+       dict(sent_first, ev=7, confirm={"novig": -0.5, "betfair_ex_eu": 0.4}), dict(sent_first, ev=8, confirm={})])
+assert [len(m["embeds"]) for m in hook] == [2] and hook[0]["content"].startswith("2 new stale lines") and "EV +7.0%" in hook[0]["content"], hook
+hook.clear(); ALERT([dict(sent_first, confirm={"novig": -2.0})]); assert hook == [], hook  # all disagree: no message
 del os.environ["STALE_WEBHOOK"]; S.post = POST
 assert S.band_bar({"lo": 0.3, "hi": 1.9, "mean": 1.1}).index("┃") < S.band_bar({"lo": 0.3, "hi": 1.9, "mean": 1.1}).index("●")
 
