@@ -11,6 +11,8 @@ import kalshi_maker_paper as M
 M.ORDERS, M.ACTIONS, M.KILL, M.SERIES_FILE, M.NDX_ORDERS, M.NDX_DAYS = (
     os.path.join(tmp, f) for f in ("o.csv", "a.jsonl", "KILL", "s.json", "n.csv", "d.json"))
 M.BANKROLL, M.PAGES = 30000.0, 1
+assert M.sizes(1000) == 3 and M.sizes(30000) == 100 and M.sizes(100) == 1 and M.QTY == 3 and M.NDX_QTY == 3
+M.QTY = M.NDX_QTY = 100  # the tests below were written at the research size
 for k in ("KALSHI_MAKER_OFF", "KALSHI_MAKER_ON"):
     os.environ.pop(k, None)
 
@@ -436,3 +438,12 @@ assert nv["days"]["2026-12-17"]["prev"] == PREV
 assert nv["final_volume_500"]["entries"] == 1 and nv["final_volume_500"]["record"] == "1-0"  # N2 ended under 500
 json.dumps(M.view())
 print("ok")
+
+# ---- bankroll $1,000: old 100-contract resting orders shrink to 3, partly filled ones keep what filled, others untouched
+M.QTY = 3
+rs = {"a": dict(id="a", status="resting", qty="100", filled="0"), "b": dict(id="b", status="resting", qty="100", filled="7"),
+      "c": dict(id="c", status="filled", qty="100", filled="100"), "d": dict(id="d", status="resting", qty="3", filled="0")}
+assert M.rescale(rs, 0) == 2
+assert (rs["a"]["qty"], rs["b"]["qty"], rs["c"]["qty"], rs["d"]["qty"]) == (3, 7, "100", "3"), rs
+assert M.rescale(rs, 0) == 0
+print("rescale ok")

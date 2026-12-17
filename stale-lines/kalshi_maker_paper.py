@@ -9,7 +9,7 @@ It forward-tests the rules that survived the wave-2 Kalshi research (kalshi-aven
 REPORT.md). Each order is tagged with its strategy, so results split:
 - fav_maker_no: the NO-longshot maker bid (favourites REPORT, the one rule that survived 28 pre-registered tests:
   +2.5% [1.8, 3.2] per fill, decaying to about +1-2% lately). Every EVERY (10 min) it reads open events (Kalshi's
-  listing, with their markets). Where the YES mid is NO_MID_MAX (10c) or less: a 100-contract (QTY) NO bid at the best NO
+  listing, with their markets). Where the YES mid is NO_MID_MAX (10c) or less: a QTY-contract NO bid at the best NO
   bid (1 - YES ask). As in the research (favourites/lib.py): no lower bound on the mid and no spread filter; the book
   only has to be real (YES bid >= 0 < YES ask, NO bid between 0.5c and 99.5c, i.e. a YES ask of 1-99c).
   Universe as in the research: one-off series (frequency "one_off" or "custom"; daily / weekly / monthly / ... series
@@ -31,7 +31,7 @@ REPORT.md). Each order is tagged with its strategy, so results split:
   The YES >= 90c favourite rule (fav_maker) is gone: on 10x more data it made +1.3% [-0.1, +2.5].
 - gas_weekly: the weekly AAA gas ladder (KXAAAGASW; leads REPORT, +8.6% [4.8, 12.1] over 65 events). 24-48 h before
   its close (a fixed weekly schedule, known in advance), the side whose best bid is 80-95c (80 <= bid < 95) gets a
-  100-contract bid at that best bid. No price-based cancel: it rests until the market closes.
+  QTY-contract bid at that best bid. No price-based cancel: it rests until the market closes.
 Fills, maker strategies: only from Kalshi's public trades printed after the bid was placed; the bid never moves.
 - Conservative (filled, cost, profit): contracts that printed strictly through our price (YES bid at b: a YES print
   below b; NO bid: a NO print below it), whichever side was the taker, since such a print means every bid at our price
@@ -65,7 +65,7 @@ When the caps bind: gas_weekly first, then fav_maker_no.
   filter (the research's >= 500 lifetime contracts can't be known live); the market's final volume is logged at grading
   and view() shows that research-comparable subset (final_volume_500). Graded from Kalshi's settlement. Day
   direction (up / down) = the last NDX bar seen that day vs Yahoo's previous close. view() splits by side and by day.
-  Not in the maker bankroll / caps: at most 100 contracts a market.
+  Not in the maker bankroll / caps: at most NDX_QTY (= QTY) contracts a market.
 Kill switch (file KILL, env KALSHI_MAKER_OFF=1, or the dashboard's /api/kalshi_maker/kill): no new orders (any
 strategy) and every resting order cancelled.
 Load: Kalshi calls are paced per thread (maker one at least PACE s after its last, ndx NDX_PACE); per maker cycle at
@@ -103,13 +103,23 @@ LIP_EVERY, LIP_PAGES = 3600, 20
 STOP_N, STOP_RATE = 300, 0.05
 EVENT_MAX = 3
 GAS, GAS_BID, GAS_HOURS = "KXAAAGASW", (0.80, 0.95), (24, 48)
-QTY, MAKER, TAKER = 100, 0.0175, 0.07
-BANKROLL = float(os.environ.get("KALSHI_MAKER_BANKROLL") or 30000)  # paper dollars (research: ~$30k tied up)
+MAKER, TAKER = 0.0175, 0.07
+# Paper bankroll: $1,000 (Thomas, 2026-12-17; was $30,000). Order sizes scale with it from the research's 100 contracts
+# per $30,000: 3 contracts at $1,000 (sizes()). The caps are already shares of the bankroll, so they scale by themselves.
+BANKROLL = float(os.environ.get("KALSHI_MAKER_BANKROLL") or 1000)
+
+
+def sizes(bank):
+    """Contracts per order for a paper bankroll: 100 per $30,000, at least 1."""
+    return max(1, round(100 * bank / 30000))
+
+
+QTY = sizes(BANKROLL)
 MARKET_CAP, TOTAL_CAP = 0.01, 1.0
 EVERY, PACE, PAGES, SERIES_LOOKUPS, TRADE_CHECKS, BUDGET = 600, 1.0, 30, 60, 150, 300
 SERIES_TTL, GRADE_EVERY = 7 * 86400, 3600
 NDX = "KXNASDAQ100U"
-NDX_EVERY, NDX_PACE, NDX_BOOKS, NDX_QTY, NDX_EDGE, NDX_EDGE_AFTER_FEE = 60, 0.25, 15, 100, 0.05, False
+NDX_EVERY, NDX_PACE, NDX_BOOKS, NDX_QTY, NDX_EDGE, NDX_EDGE_AFTER_FEE = 60, 0.25, 15, QTY, 0.05, False
 NDX_LEFT, NDX_MAX_AGE, VXN_MAX_AGE, NDX_GRADE_EVERY = (300, 240 * 60), 120, 960, 300
 CLOSED = {"closed", "determined", "disputed", "amended", "finalized", "settled"}
 COLS = ["id", "strategy", "placed_at", "category", "series", "event", "ticker", "title", "side", "price", "qty",
@@ -562,12 +572,27 @@ def grade(rows, mk, now):
 
 
 # ---------------------------------------------------------------- one maker cycle
+def rescale(rows, now):
+    """Orders placed at a bigger size (the $30,000 bankroll) shrink to QTY: unfilled resting ones to QTY, partly filled
+    ones to what has filled if that is more. Filled, cancelled and settled orders keep their history."""
+    n = 0
+    for r in rows.values():
+        if r["status"] == "resting" and num(r["qty"]) > QTY:
+            q = max(QTY, math.ceil(num(r["filled"]) - 1e-9))
+            if q < num(r["qty"]):
+                act(now, r["id"], "resize", qty_from=r["qty"], qty_to=q, why=f"bankroll ${BANKROLL:,.0f}")
+                r["qty"], n = q, n + 1
+    return n
+
+
 def run():
     if not on():
         STATE["skip"] = "off (KALSHI_MAKER_ON is not 1)"
         return []
     now = clock()
     rows, kill = load(), killed()
+    if rescale(rows, now):
+        save(rows)
     load_series()
     budget = {"series": SERIES_LOOKUPS, "trades": TRADE_CHECKS, "t0": now}
     # 1. orders already on the book (and filled ones due a settlement check): one batched market read
