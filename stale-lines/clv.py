@@ -1,0 +1,157 @@
+"""CLV scorecard (Thomas, 2026-12-17): closing-line value on every play and every market, across the trackers.
+
+CLV of a play = the closing fair probability x the decimal price we took - 1, in % (the EV of our price at the close).
+Positive means the play beat the close, whatever the result. What "the close" is, per tracker:
+- Stale lines: the sharp book's last devigged fair price before the start (Pinnacle for game lines, FanDuel for props).
+- Late scratch: FanDuel's devigged close at our line; when FanDuel moved off our number, its close is moved to our
+  line with each stat's usual spread (late_scratch.shift_fair), else the alert book's own close.
+- NBA 3s model: the no-vig closing probability at our line (nba-props/nbaprops/grade.py).
+- Live favourites: in-game bets have no close, so Kalshi's fair 5 minutes after the bet stands in for it.
+- Spread fade: Kalshi = the last trade on the faded side before tip (our cost includes the +1c and the fee);
+  FanDuel = FanDuel's last snapshot before tip, devigged, at our line.
+The Kalshi paper test is left out: its markets finish at the result, so their last price is the result itself.
+
+A market is flagged "losing to the close" once it has FLAG_N plays with a close and their average CLV is below 0.
+Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv."""
+import csv, os, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+NBA_PROPS = os.path.join(ROOT, "nba-props")
+TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py and nba_spread_fade.py live here
+FLAG_N = 100  # plays with a close before a market is judged
+
+# status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
+# ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
+ORDER = {"losing": 0, "ahead": 1, "beating": 2, "early": 3}
+
+
+def _f(v):
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if x != x else x
+
+
+def stats(xs):
+    """CLV of one market's plays (in %): count, mean, 95% band (mean +/- 1.96 standard errors), share that beat the
+    close, and the status above."""
+    xs = [x for x in (_f(v) for v in xs) if x is not None]
+    n = len(xs)
+    out = {"n": n, "mean": None, "lo": None, "hi": None, "beat": None, "status": "early", "need": max(0, FLAG_N - n)}
+    if not n:
+        return out
+    m = sum(xs) / n
+    out["mean"], out["beat"] = round(m, 2), round(100 * sum(x > 0 for x in xs) / n, 1)
+    if n >= 2:
+        h = 1.96 * (sum((x - m) ** 2 for x in xs) / (n - 1)) ** 0.5 / n ** 0.5
+        out["lo"], out["hi"] = round(m - h, 2), round(m + h, 2)
+    if n >= FLAG_N:
+        out["status"] = "losing" if m < 0 else "beating" if out["lo"] is not None and m - h > 0 else "ahead"
+    return out
+
+
+def market(tracker, name, plays, tab, close):
+    """One scorecard row. plays: [(CLV in % or None, profit in units or None while not graded)]."""
+    g = [p for _, p in plays if p is not None]
+    return {"tracker": tracker, "market": name, "tab": tab, "close": close, "plays": len(plays),
+            "graded": len(g), "units": round(sum(g), 2), "roi": round(100 * sum(g) / len(g), 1) if g else None,
+            "clv": stats([c for c, _ in plays])}
+
+
+def _path(p):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+
+# ---------------------------------------------------------------- sources
+def stale(now):
+    import stale_lines as S
+    groups = {}
+    for r in S.load_log().values():
+        if S.ts(r["commence"]) > now:  # pre-game CLV is still moving; it counts once the game starts
+            continue
+        k = (r["sport"], S.MKT.get(r["market"], r["market"]), r["kind"])
+        p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
+        groups.setdefault(k, []).append((_f(r.get("clv")), p))
+    return [market("Stale lines", f"{s} {m}", v, "stale/log",
+                   "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (s, m, kind), v in groups.items()]
+
+
+def scratch(now):
+    import stale_lines as S, late_scratch as L
+    groups = {}
+    for r in L.load_rows().values():
+        if S.ts(r["commence"]) > now:
+            continue
+        p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
+        groups.setdefault(L.MKT.get(r["market"], r["market"]), []).append((_f(r.get("clv")), p))
+    return [market("Late scratch", f"NBA {m} overs", v, "stale/scratch", "FanDuel devigged, at our line")
+            for m, v in groups.items()]
+
+
+def threes(now):
+    _path(NBA_PROPS)
+    import paper_view as P
+    out = []
+    for key, label, _sf, bf, _rule in P.VARIANTS:
+        try:
+            with open(os.path.join(P.PAPER, bf), encoding="utf-8") as f:
+                rows = list(csv.DictReader(f))
+        except OSError:
+            continue
+        plays = [(None if _f(r.get("clv")) is None else 100 * _f(r["clv"]), _f(r.get("pnl_best"))) for r in rows]
+        if plays:
+            out.append(market("NBA 3PT model", f"3s, {label.lower()}", plays, "nba/threes", "no-vig close"))
+    return out
+
+
+def live(now):
+    _path(TENNIS)
+    import nba_live_fav as F
+    plays = [(None if _f(r.get("edge_5m")) is None else 100 * _f(r["edge_5m"]),
+              _f(r.get("pl")) if r.get("result") in ("won", "lost") else None) for r in F.load_rows()]
+    return [market("NBA live favourites", "In-game moneyline", plays, "nba/live", "Kalshi fair 5 min later")] if plays else []
+
+
+def fade(now):
+    _path(TENNIS)
+    import nba_spread_fade as N
+    rows = N.load_rows()
+    k = [(_f(r.get("clv_kalshi")), _f(r.get("pl_kalshi"))) for r in rows if r.get("fade_price") not in ("", None)]
+    fd = [(_f(r.get("clv_fd")), _f(r.get("pl_fd")) if r.get("fd_fade_result") in ("won", "lost", "push") else None)
+          for r in rows if r.get("fd_fade_line") not in ("", None)]
+    return ([market("NBA spread fade", "Fade at Kalshi", k, "nba/fade", "last Kalshi trade before tip")] if k else []) \
+        + ([market("NBA spread fade", "Fade at FanDuel", fd, "nba/fade", "FanDuel devigged before tip")] if fd else [])
+
+
+SOURCES = (("Stale lines", stale), ("Late scratch", scratch), ("NBA 3PT model", threes),
+           ("NBA live favourites", live), ("NBA spread fade", fade))
+
+
+def scorecard(now=None):
+    """Every market of every tracker, losing markets first, then the most plays with a close."""
+    now = now or time.time()
+    rows, errors = [], []
+    for name, fn in SOURCES:
+        try:
+            rows += fn(now)
+        except Exception as e:  # one broken tracker must not hide the others
+            errors.append(f"{name}: {type(e).__name__}: {e}")
+    rows.sort(key=lambda r: (r["clv"]["status"] != "losing", -r["clv"]["n"], r["tracker"], r["market"]))
+    return rows, errors
+
+
+def view(now=None):
+    rows, errors = scorecard(now)
+    count = {s: sum(r["clv"]["status"] == s for r in rows) for s in ORDER}
+    return {"flag_n": FLAG_N, "markets": rows, "count": count, "errors": errors,
+            "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows)}
+
+
+if __name__ == "__main__":
+    for r in scorecard()[0]:
+        c = r["clv"]
+        mean = "" if c["mean"] is None else f"{c['mean']:+.2f}%"
+        print(f"{r['tracker']:20} {r['market']:28} {c['n']:5} {mean:>8} {c['status']}")

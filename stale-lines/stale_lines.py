@@ -1058,12 +1058,14 @@ def view(now=None):
              "units": round(sum(_f(r["profit"]) for r in mrows), 2), "graded": len(mrows)}
     day = et(now).strftime("%Y-%m-%d")  # today, Eastern; a play counts on the day its game started
     today = dict(label=et(now).strftime("%a %b %-d"), **summarise([r for r in rows if et(ts(r["commence"])).strftime("%Y-%m-%d") == day]))
+    import clv as C  # CLV by market, flagged once a market has C.FLAG_N plays with a close (Thomas, 2026-12-17)
+    cs = lambda g: C.stats([r.get("clv") for r in g])
     return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
-            "min_ev": {k: 100 * v for k, v in MIN_EV.items()},
+            "min_ev": {k: 100 * v for k, v in MIN_EV.items()}, "flag_n": C.FLAG_N,
             "summary": summarise(done), "logged_summary": summarise(rows), "signal": signal(done), "open": len(rows) - len(done),
-            "by_market": sorted([dict(sport=s, market=m, **summarise(g)) for (s, m), g in groups.items()],
-                                key=lambda x: -x["n"]),
-            "by_book": sorted([dict(book=k, **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
+            "by_market": sorted([dict(sport=s, market=m, clv=cs(g), **summarise(g)) for (s, m), g in groups.items()],
+                                key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),
+            "by_book": sorted([dict(book=k, clv=cs(g), **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
             "logged": len(rows), "month": month, "today": today, "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
 
 

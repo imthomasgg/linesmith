@@ -942,11 +942,14 @@ def view(now=None):
         if r.get("before"):
             by_before.setdefault(r["before"], []).append(r)
     started = [r for r in rows if S.ts(r["commence"]) <= now]  # their close is final
+    import clv as C  # CLV by market on started games, flagged at C.FLAG_N plays with a close (Thomas, 2026-12-17)
+    cs = lambda g: C.stats([r.get("clv") for r in g if S.ts(r["commence"]) <= now])
     return {"running": running, "status": ST, "summary": summary(rows), "rows": rows[:1000], "triggers": trig,
             "signal": signal(started), "backtest": backtest(),
-            "by_market": sorted([dict(market=k, **summary(v)) for k, v in by_mkt.items()], key=lambda x: -x["n"]),
-            "by_before": sorted([dict(before=k, **summary(v)) for k, v in by_before.items()], key=lambda x: -x["n"]),
-            "names": S.NAMES,
+            "by_market": sorted([dict(market=k, clv=cs(v), **summary(v)) for k, v in by_mkt.items()],
+                                key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),
+            "by_before": sorted([dict(before=k, clv=cs(v), **summary(v)) for k, v in by_before.items()], key=lambda x: -x["n"]),
+            "names": S.NAMES, "flag_n": C.FLAG_N,
             "rules": {"watch_hours": WATCH_HOURS, "follow_min": FOLLOW_MIN, "min_edge": MIN_EDGE, "min_bump": MIN_BUMP,
                       "min_price": MIN_PRICE}}
 
