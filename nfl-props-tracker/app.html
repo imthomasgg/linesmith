@@ -627,7 +627,7 @@ function kalshi(){
  const seg=`<div class="seg">${tabs.map(([x,l])=>`<button class="${KF===x?'on':''}" onclick="kf('${x}')">${l} <span class="mute">${cntOf(x)}</span></button>`).join('')}</div>`;
  const rows=KF==='all'?[...mo,...no]:KF==='ndx_hourly'?no:mo.filter(r=>r.strategy===KF);
  rows.sort((a,b)=>a.placed_at<b.placed_at?1:-1);
- const settled=rows.filter(r=>r.result).slice().sort((a,b)=>(a.graded_at||a.placed_at)<(b.graded_at||b.placed_at)?-1:1).map(r=>+r.profit||0);
+ const settled=(v.settled||[]).filter(x=>KF==='all'||x[1]===KF).map(x=>+x[2]||0);  // all settled results (the bid lists are capped)
  const rec=s=>s&&s.settled?s.record:'–';
  let K;
  if(KF==='all'){const pl=(+k.pl||0)+(+NA.pl||0),A=v.all||{};

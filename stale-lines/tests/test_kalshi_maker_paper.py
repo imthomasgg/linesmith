@@ -468,3 +468,9 @@ assert (o["n"]["qty"], o["n"]["filled"]) == ("3", "0"), o["n"]  # placed after t
 assert (float(nx["x"]["qty"]), float(nx["x"]["cost"]), float(nx["x"]["profit"]), nx["x"]["shown"]) == (3, 1.2504, -1.2504, "400")
 assert M.migrate_scale(0) is None and float(M.load()["w"]["qty"]) == 3  # marker: never twice
 print("scale ok")
+
+# ---- view()["settled"]: every settled result (maker + Nasdaq), oldest first, summing to the P/L tiles
+v = M.view()
+assert [x[1] for x in v["settled"]] and abs(sum(x[2] for x in v["settled"]) - (v["risk"]["pl"] + v["ndx_hourly"]["all"]["pl"])) < 0.01, v["settled"]
+assert v["settled"] == sorted(v["settled"])
+print("settled ok")
