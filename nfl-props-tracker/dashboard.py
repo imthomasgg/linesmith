@@ -192,6 +192,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = json.dumps(v).encode(), "application/json"
+        elif self.path.startswith("/api/clv"):
+            try:  # CLV by market across the trackers, losing markets flagged (Thomas, 2026-12-17)
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import clv
+                v = clv.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}", "markets": []}
+            body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/kalshi_maker"):
             try:  # Kalshi maker paper tracker (paper only; view says whether it is on)
                 if STALE not in sys.path:
