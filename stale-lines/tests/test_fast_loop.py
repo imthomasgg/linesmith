@@ -6,7 +6,7 @@ import stale_lines as S
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = S.KALSHI_BOT = S.SHADOW_PIN = False
-S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
 NOW = S.ts("2026-12-16T18:00:00Z")
 UP = "2026-12-16T17:59:00Z"
 sent = []

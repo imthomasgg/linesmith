@@ -7,7 +7,7 @@ tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = False  # more sports: test_more_sports.py
 S.KALSHI_BOT = False  # the Kalshi paper bot has its own test (test_kalshi_bot.py)
-S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
 NOW = S.ts("2026-12-13T18:00:00Z")
 UP = "2026-12-13T17:58:00Z"
 
@@ -118,7 +118,7 @@ v = S.view(now=NOW + 300)
 assert v["running"] and v["open"] == 3 and len(v["board"]) == 3, v["board"]
 v = S.view(now=S.ts("2026-12-13T22:00:00Z"))  # after both starts: all three graded on CLV
 assert not v["running"] and v["summary"]["n"] == 3 and v["summary"]["with_close"] == 3, v["summary"]
-assert {x["group"] for x in v["by_agree"]} == {"A second sharp source agrees"}, v["by_agree"]  # none without one
+assert "by_agree" not in v, v.keys()  # every logged play has a second source that agrees: no breakdown by it
 
 # grading: game lines from the Odds API scores feed, props from the ESPN box score
 assert S.settle({"market": "spreads", "point": "-3.5", "pick": "Home"}, 4) == "win"
@@ -296,4 +296,24 @@ lone["bookmakers"].append(bk("novig", [tot(220.5, -104, -104)]))
 assert len(S.scan_event(lone, "game", NOW)[0]) == 1
 S.save_log({"k": dict(r0, id="k", confirm='{"novig": 1.0}'), "n": dict(r0, id="n", event_id="zz", confirm="{}")})
 assert list(S.load_log()) == ["k"]
+
+# a play where every second sharp source quoting the line sees no edge at this price is never flagged (2026-12-17)
+lone["bookmakers"][-1] = bk("novig", [tot(220.5, 105, -125)])  # Novig fair on Over ~46%: DK +110 is -EV there
+fl, _ = S.scan_event(lone, "game", NOW)
+assert fl == [], fl
+lone["bookmakers"].append(bk("circasports", [tot(220.5, -104, -104)]))  # Circa agrees: one agreeing source is enough
+fl, _ = S.scan_event(lone, "game", NOW)
+assert len(fl) == 1 and fl[0]["confirm"]["novig"] < 0 < fl[0]["confirm"]["circasports"], fl
+# disagree plays already logged move out of the log into DISAGREE_CSV, kept with their results, never deleted
+S.save_log({"k": dict(r0, id="k", confirm='{"novig": 1.0, "betfair_ex_eu": -2.0}'),
+            "d": dict(r0, id="d", event_id="dd", confirm='{"novig": -1.0, "betfair_ex_eu": -0.5}', result="loss", profit="-1")})
+assert list(S.load_log()) == ["k"]
+import csv
+with open(S.DISAGREE_CSV, newline="", encoding="utf-8") as f:
+    kept = {r["id"]: r for r in csv.DictReader(f)}
+assert set(kept) == {"d"} and kept["d"]["profit"] == "-1", kept
+S.save_log(S.load_log())
+S.load_log()
+with open(S.DISAGREE_CSV, newline="", encoding="utf-8") as f:
+    assert len(list(csv.DictReader(f))) == 1
 print("ok")
