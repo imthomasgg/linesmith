@@ -91,6 +91,29 @@ c = 0.48 + 0.01 + 0.07 * 0.48 * 0.52
 assert r["fade_won"] == "1" and abs(float(r["pl_kalshi"]) - (1 - c) / c) < 1e-3, r
 v = N.view()
 assert v["kalshi"]["n"] == 1 and v["kalshi"]["w"] == 1 and v["fanduel"]["w"] == 1 and v["bets"] == 1, v
+# CLV: Kalshi's last trade before ESPN's 01:00 tip is YES 0.40 at 00:51:06 (the NOP3 NO fill at 01:03 is another
+# market and after tip), so the faded NO closed at 0.60 against our 0.48 + 1c + fee. FanDuel's last snapshot before
+# tip (00:55:36) has NOP +2.5 -102 / GSW -2.5 -118: our line, so CLV = devigged 48.3% x 1.98 - 1.
+assert abs(float(r["k_close"]) - 0.60) < 1e-9 and abs(float(r["clv_kalshi"]) - 100 * (0.60 / c - 1)) < 0.01, r
+assert float(r["fd_close_line"]) == 2.5 and float(r["fd_close_price"]) == -102, r
+assert abs(float(r["clv_fd"]) - 100 * (N.novig(-102, -118) * N.dec(-102) - 1)) < 0.01 and float(r["clv_fd"]) < 0, r
+assert v["kalshi"]["with_close"] == 1 and v["kalshi"]["avg_clv"] > 18 and v["kalshi"]["beat_close"] == 100, v
+assert v["fanduel"]["avg_clv"] < 0 and v["fanduel"]["beat_close"] == 0, v
+# a row logged before CLV existed is backfilled once from Kalshi's trades; a moved FanDuel line keeps no CLV %
+old = dict(r)
+for k in ("k_close", "clv_kalshi", "fd_close_line", "fd_close_price", "clv_fd"):
+    old.pop(k)
+old["fd_fade_line"] = "3.5"
+N.save_rows([old])
+n = len([c for c in calls if "/markets/trades" in c])
+N.sweep(now=tip + 6000)
+r = N.load_rows()[0]
+assert len([c for c in calls if "/markets/trades" in c]) == n + 1, calls[-3:]
+assert abs(float(r["k_close"]) - 0.60) < 1e-9 and float(r["clv_kalshi"]) > 18, r
+assert float(r["fd_close_line"]) == 2.5 and r["clv_fd"] == "", r
+N.sweep(now=tip + 7000)
+assert len([c for c in calls if "/markets/trades" in c]) == n + 1  # backfilled once only
+assert N.k_close([], "yes", tip) == "-" and N.clv_kalshi("-", 0.48) == "" and N.clv_kalshi(0.5, "") == ""
 # threshold: Kalshi 0.52 vs -110/-110 (0.500) must qualify despite float rounding
 assert 0.52 - N.novig(-110, -110) >= N.GAP - 1e-9
 print("ALL OK")

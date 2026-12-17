@@ -1,0 +1,113 @@
+"""Offline test for the CLV scorecard (clv.py): every tracker's plays by market, losing markets flagged at 100 plays."""
+import csv, json, os, sys, tempfile
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HERE)
+import clv as C
+import stale_lines as S
+import late_scratch as L
+C._path(C.NBA_PROPS); C._path(C.TENNIS)
+import paper_view as P, nba_live_fav as F, nba_spread_fade as N
+
+tmp = tempfile.mkdtemp()
+S.TRACK = L.TRACK = F.TRACK = N.TRACK = tmp
+S.LOG_CSV, S.BOARD, S.LOG, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "o.csv", "d.csv"))
+L.CSV, F.CSV, N.CSV = (os.path.join(tmp, f) for f in ("a.csv", "lf.csv", "sf.csv"))
+P.PAPER = tmp
+NOW = S.ts("2026-12-17T20:00:00Z")
+PAST, LATER = "2026-12-16T00:00:00Z", "2026-12-18T00:00:00Z"
+
+# ---- stats: the flag needs FLAG_N plays with a close and an average below 0
+assert C.FLAG_N == 100
+st = C.stats([-1.0] * 99 + ["", None, "x"])
+assert st["n"] == 99 and st["status"] == "early" and st["need"] == 1 and st["mean"] == -1.0 and st["beat"] == 0, st
+assert C.stats([-1.0, 1.0] * 49 + [-1.0, -1.0])["status"] == "losing"           # 100 plays, mean -0.02
+assert C.stats([-3.0, 3.2] * 50)["status"] == "ahead"                             # mean +0.1, band includes 0
+st = C.stats([1.0, 2.0] * 50)
+assert st["status"] == "beating" and st["lo"] > 0 and st["beat"] == 100 and st["need"] == 0, st
+assert C.stats([])["mean"] is None and C.stats([2.0])["lo"] is None and C.stats([2.0])["status"] == "early"
+
+
+# ---- stale lines: NHL moneylines lose to the close over 120 plays; NBA spreads beat it over 110; NBA points have
+# 30 plays; a game not started yet doesn't count (its CLV is still moving)
+def flag(i, sport, market, kind, clv, commence=PAST, result="", profit=""):
+    return {"id": f"e{i}|fanduel|{market}||Home|", "sport": sport, "sport_key": "", "kind": kind, "event_id": f"e{i}",
+            "game": "Away @ Home", "commence": commence, "market": market, "player": "P" if kind == "prop" else "",
+            "pick": "Home", "point": "", "book": "fanduel", "price": 110, "fair": 0.5, "ev": 3.0,
+            "confirm": json.dumps({"pinnacle": 1.2}), "first_seen": f"2026-12-15T{i % 24:02d}:00:00Z",
+            "last_seen": "2026-12-15T23:00:00Z", "polls": 1, "best_price": 110, "best_ev": 3.0, "close_fair": "",
+            "close_at": "", "clv": clv, "result": result, "actual": "", "profit": profit, "graded_at": "", "link": ""}
+
+
+rows, i = {}, 0
+for k in range(120):
+    i += 1; r = flag(i, "NHL", "h2h", "game", -0.8 + (k % 4) * 0.2, result="win" if k % 2 else "loss", profit=1.1 if k % 2 else -1)
+    rows[r["id"]] = r
+for k in range(110):
+    i += 1; r = flag(i, "NBA", "spreads", "game", 1.5 + (k % 3) * 0.5); rows[r["id"]] = r
+for k in range(30):
+    i += 1; r = flag(i, "NBA", "player_points", "prop", 2.0); rows[r["id"]] = r
+i += 1; r = flag(i, "NBA", "player_points", "prop", -9.0, commence=LATER); rows[r["id"]] = r
+S.save_log(rows)
+
+# ---- late scratch: two points overs (one with no FanDuel line at the close), one not started
+with open(L.CSV, "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=L.COLS); w.writeheader()
+    for j, (clv, com, res, pr) in enumerate([(3.0, PAST, "win", 0.9), ("", PAST, "loss", -1), (5.0, LATER, "", "")]):
+        w.writerow({"id": f"s{j}", "market": "player_points", "commence": com, "clv": clv, "result": res, "profit": pr,
+                    "edge": 2.0, "first_seen": PAST})
+
+# ---- NBA 3s: CLV stored as a fraction; the calibration version has no file yet
+with open(os.path.join(tmp, P.VARIANTS[0][3]), "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=["date", "clv", "pnl_best"]); w.writeheader()
+    w.writerows([{"date": "2026-12-12", "clv": 0.04, "pnl_best": 1.2}, {"date": "2026-12-13", "clv": -0.01, "pnl_best": -1}])
+
+# ---- live favourites: Kalshi's fair 5 min later stands in for the close
+with open(F.CSV, "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=F.COLS); w.writeheader()
+    w.writerows([{"edge_5m": 0.06, "result": "won", "pl": 0.3}, {"edge_5m": "", "result": "", "pl": ""}])
+
+# ---- spread fade: one bet at both venues
+with open(N.CSV, "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=N.COLS); w.writeheader()
+    w.writerow({"fade_price": 0.48, "pl_kalshi": 0.97, "clv_kalshi": 18.23, "fd_fade_line": 2.5, "clv_fd": -4.42,
+                "fd_fade_result": "won", "pl_fd": 0.98})
+
+v = C.view(now=NOW)
+json.dumps(v)
+assert not v["errors"], v["errors"]
+M = {(m["tracker"], m["market"]): m for m in v["markets"]}
+assert v["markets"][0]["market"] == "NHL Moneyline", [m["market"] for m in v["markets"]]  # the flagged market leads
+nhl = M[("Stale lines", "NHL Moneyline")]
+assert nhl["clv"]["status"] == "losing" and nhl["clv"]["n"] == 120 and nhl["clv"]["mean"] == -0.5, nhl
+assert nhl["graded"] == 120 and nhl["units"] == 6.0 and nhl["roi"] == 5.0 and nhl["tab"] == "stale/log", nhl
+assert nhl["close"] == "Pinnacle devigged"
+nba = M[("Stale lines", "NBA Spread")]
+assert nba["clv"]["status"] == "beating" and nba["clv"]["n"] == 110 and nba["graded"] == 0 and nba["roi"] is None, nba
+pts = M[("Stale lines", "NBA Points")]
+assert pts["clv"]["status"] == "early" and pts["plays"] == 30 and pts["clv"]["need"] == 70, pts
+assert pts["close"] == "FanDuel devigged"
+sc = M[("Late scratch", "NBA Points overs")]
+assert sc["plays"] == 2 and sc["clv"]["n"] == 1 and sc["clv"]["mean"] == 3.0 and sc["units"] == -0.1, sc
+th = M[("NBA 3PT model", "3s, 25% model blend")]
+assert th["clv"]["n"] == 2 and th["clv"]["mean"] == 1.5 and th["units"] == 0.2 and th["tab"] == "nba/threes", th
+assert not any(m["market"].startswith("3s, calibration") for m in v["markets"])
+lf = M[("NBA live favourites", "In-game moneyline")]
+assert lf["plays"] == 2 and lf["clv"]["n"] == 1 and lf["clv"]["mean"] == 6.0 and lf["graded"] == 1, lf
+assert M[("NBA spread fade", "Fade at Kalshi")]["clv"]["mean"] == 18.23
+assert M[("NBA spread fade", "Fade at FanDuel")]["clv"]["mean"] == -4.42
+assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": len(v["markets"]) - 2}, v["count"]
+assert v["with_close"] == 120 + 110 + 30 + 1 + 2 + 1 + 2 and v["flag_n"] == 100
+
+# the stale-lines and late-scratch tabs carry the same CLV status per market
+sv = S.view(now=NOW)
+bm = {(x["sport"], x["market"]): x for x in sv["by_market"]}
+assert sv["by_market"][0]["market"] == "Moneyline" and bm[("NHL", "Moneyline")]["clv"]["status"] == "losing", sv["by_market"]
+assert bm[("NBA", "Points")]["clv"]["n"] == 30 and sv["flag_n"] == 100
+lv = L.view(now=NOW)
+assert lv["by_market"][0]["clv"]["n"] == 1 and lv["by_market"][0]["n"] == 3, lv["by_market"]
+
+# one broken tracker doesn't hide the others
+F.load_rows = lambda: 1 / 0
+v = C.view(now=NOW)
+assert len(v["errors"]) == 1 and v["errors"][0].startswith("NBA live favourites") and len(v["markets"]) == len(M) - 1, v["errors"]
+print("ALL OK")
