@@ -192,6 +192,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = json.dumps(v).encode(), "application/json"
+        elif self.path.startswith("/api/kalshi_maker"):
+            try:  # Kalshi maker paper tracker (paper only; view says whether it is on)
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_maker_paper
+                v = kalshi_maker_paper.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
+            body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/kalshi"):
             try:
                 import tennis
@@ -219,7 +228,7 @@ class H(BaseHTTPRequestHandler):
             ctype = "text/html; charset=utf-8"
         self.send_response(200); self.send_header("Content-Type", ctype); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
-        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bot's kill switch
+        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches
         if self.path.startswith("/api/stale_kalshi/kill"):
             try:
                 if STALE not in sys.path:
@@ -228,6 +237,16 @@ class H(BaseHTTPRequestHandler):
                 n = int(self.headers.get("Content-Length") or 0)
                 b = json.loads(self.rfile.read(min(n, 1000)) or b"{}")
                 code, body = 200, json.dumps({"ok": True, "killed": kalshi_bot.set_kill(bool(b.get("on")))}).encode()
+            except Exception as e:
+                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
+        elif self.path.startswith("/api/kalshi_maker/kill"):
+            try:
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_maker_paper
+                n = int(self.headers.get("Content-Length") or 0)
+                b = json.loads(self.rfile.read(min(n, 1000)) or b"{}")
+                code, body = 200, json.dumps({"ok": True, "killed": kalshi_maker_paper.set_kill(bool(b.get("on")))}).encode()
             except Exception as e:
                 code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
         elif self.path.startswith("/api/utr"):
@@ -282,6 +301,12 @@ if __name__ == "__main__":
             import late_scratch; late_scratch.start()
         except Exception as e:
             print(f"late_scratch not started: {e}")
+        try:  # Kalshi paper tracker (Thomas, 2026-12-17): paper only, OFF unless KALSHI_MAKER_ON=1 (start() checks)
+            if STALE not in sys.path:
+                sys.path.insert(0, STALE)
+            import kalshi_maker_paper; kalshi_maker_paper.start()
+        except Exception as e:
+            print(f"kalshi_maker_paper not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
