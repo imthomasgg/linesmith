@@ -193,7 +193,7 @@ class H(BaseHTTPRequestHandler):
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = json.dumps(v).encode(), "application/json"
         elif self.path.startswith("/api/kalshi_maker"):
-            try:  # Kalshi maker paper tracker (paper only)
+            try:  # Kalshi maker paper tracker (paper only; view says whether it is on)
                 if STALE not in sys.path:
                     sys.path.insert(0, STALE)
                 import kalshi_maker_paper
@@ -301,7 +301,7 @@ if __name__ == "__main__":
             import late_scratch; late_scratch.start()
         except Exception as e:
             print(f"late_scratch not started: {e}")
-        try:  # Kalshi maker paper tracker (Thomas, 2026-12-17): resting favourite bids, paper only, every 10 min
+        try:  # Kalshi paper tracker (Thomas, 2026-12-17): paper only, OFF unless KALSHI_MAKER_ON=1 (start() checks)
             if STALE not in sys.path:
                 sys.path.insert(0, STALE)
             import kalshi_maker_paper; kalshi_maker_paper.start()
