@@ -16,6 +16,9 @@ Same rule as the backtest (research/nba_kalshi, analyze.py / fade_25k.py):
   fee 0.07 P (1-P). Skipped outside 3-97c. Settled on the market result.
 - FanDuel fade = the other team's spread at the first snapshot 60 s+ after the order (before tip); settled on the
   ESPN final score (a push returns the stake).
+- CLV (Thomas, 2026-12-17; recorded, not part of the rule): Kalshi = the last trade before ESPN's scheduled tip, in
+  the faded side's terms, / our cost (price +1c + fee) - 1. FanDuel = the last snapshot before that tip, devigged, x
+  our price - 1, at our line only (a moved line keeps its close line and no CLV %).
 Games are processed once, 45+ minutes after tip, from Kalshi's public trade history; settlement follows."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
@@ -34,7 +37,7 @@ SNAP_EVERY, SWEEP_EVERY = 300, 600
 COLS = ["game", "tip", "market", "strike", "order_time", "min_to_tip", "order_side", "backed", "faded", "usd",
         "k_before", "k_after", "fd_line", "fd_price", "fd_novig", "gap", "snap_age_s",
         "fade_price", "fade_time", "fd_fade_line", "fd_fade_price", "kalshi_result", "fade_won", "pl_kalshi",
-        "final", "fd_fade_result", "pl_fd"]
+        "final", "fd_fade_result", "pl_fd", "k_close", "clv_kalshi", "fd_close_line", "fd_close_price", "clv_fd"]
 
 NICK = {"ATL": "hawks", "BOS": "celtics", "BKN": "nets", "BRK": "nets", "CHA": "hornets", "CHO": "hornets",
         "CHI": "bulls", "CLE": "cavaliers", "DAL": "mavericks", "DEN": "nuggets", "DET": "pistons", "GSW": "warriors",
@@ -222,6 +225,42 @@ def build_orders(tr):
     return out
 
 
+def k_close(tr, side, tip):
+    """The faded side's last traded price before tip ('-' if none). side = the big order's (backed) taker side."""
+    last = None
+    for v, c, yp, s in tr:
+        if v < tip:
+            last = yp
+    return "-" if last is None else round(last if side == "no" else 1 - last, 4)
+
+
+def clv_kalshi(close, fade_price):
+    """CLV in %: Kalshi's last price before tip over what the fade cost us (+1c and the fee). '' if not a bet."""
+    if _f(close) is None or fade_price in ("", None) or not (0.03 <= float(fade_price) <= 0.97):
+        return ""
+    return round(100 * (float(close) / cost(fade_price) - 1), 2)
+
+
+def fd_close(snaps, r):
+    """FanDuel's last pre-tip quote for the faded team: (line, price, CLV % or '' if the line moved), or None."""
+    ev = r["game"].split("-", 1)[1]
+    away, home, tip = NICK.get(ev[7:10]), NICK.get(ev[10:13]), ts(r["tip"])
+    last = None
+    for s in snaps:
+        if s["t"] >= tip:
+            break
+        for g in s["games"]:
+            if g["away"] == away and g["home"] == home and abs(g["tip"] - tip) < 6 * 3600:
+                f, b = g["sp"].get(NICK[r["faded"]]), g["sp"].get(NICK[r["backed"]])
+                if f and b:
+                    last = (f, b)
+    if last is None:
+        return None
+    (fl, fp), (bl, bp) = last
+    same = abs(fl - float(r["fd_fade_line"])) < 1e-9 and abs(fl + bl) < 1e-9
+    return fl, fp, round(100 * (novig(fp, bp) * dec(r["fd_fade_price"]) - 1), 2) if same else ""
+
+
 def espn_tips(tip_u):
     """{(away nick, home nick): scheduled tip} from ESPN for the game's US date (the backtest's tip source)."""
     j = http(f"{ESPN}?dates={et_date(tip_u):%Y%m%d}") or {}
@@ -283,13 +322,21 @@ def signals(event, mkts, tr_by, ser, away, home, tip=None):
                      "fade_price": "" if not fill else round(fill[1], 4), "fade_time": "" if not fill else iso(fill[0]),
                      "fd_fade_line": ff[0] if ff else "", "fd_fade_price": ff[1] if ff else "",
                      "kalshi_result": "", "fade_won": "", "pl_kalshi": "", "final": "", "fd_fade_result": "", "pl_fd": ""})
+        if fill:
+            rows[-1]["k_close"] = k_close(tr, side, tip)
+            rows[-1]["clv_kalshi"] = clv_kalshi(rows[-1]["k_close"], rows[-1]["fade_price"])
     return rows
+
+
+def cost(p, slip=SLIP):
+    """What a Kalshi fade at price p costs a contract: +1c and the taker fee 0.07 P (1-P)."""
+    return float(p) + slip + FEE * float(p) * (1 - float(p))
 
 
 def pl_kalshi(p, won, slip=SLIP):
     if p in ("", None) or not (0.03 <= float(p) <= 0.97):
         return ""
-    c = float(p) + slip + FEE * float(p) * (1 - float(p))
+    c = cost(p, slip)
     return round((1 - c) / c if won else -1.0, 4)
 
 
@@ -373,8 +420,16 @@ def sweep(now=None):
         rows += new
         st["done"][ev] = len(new)
         log(f"{ev}: {len(mk)} markets, {len(ser)} FanDuel snapshots, {len(new)} bets")
-    # settle
+    # closing prices (CLV), then settle
     for r in rows:
+        if r.get("k_close", "") == "" and r["fade_price"] != "" and now > ts(r["tip"]):  # rows logged before CLV
+            t = trades(r["market"], ts(r["order_time"]), ts(r["tip"]))
+            if t is not None:
+                r["k_close"] = k_close(t, r["order_side"], ts(r["tip"]))
+                r["clv_kalshi"] = clv_kalshi(r["k_close"], r["fade_price"])
+        if r.get("fd_close_line", "") == "" and r["fd_fade_line"] != "" and now > ts(r["tip"]):
+            c = fd_close(snaps, r)
+            r["fd_close_line"], r["fd_close_price"], r["clv_fd"] = c if c else ("-", "", "")
         if r["kalshi_result"] == "":
             m = (kget(f"/markets/{r['market']}") or {}).get("market") or {}
             if m.get("result") in ("yes", "no"):
@@ -437,13 +492,17 @@ def view():
     alive = os.path.exists(SNAP) and time.time() - os.path.getmtime(SNAP) < 900
     pk = sum(_f(r["pl_kalshi"]) for r in k)
     pf = sum(_f(r["pl_fd"]) or 0 for r in fd)
+    ck = [x for x in (_f(r.get("clv_kalshi")) for r in rows) if x is not None]
+    cf = [x for x in (_f(r.get("clv_fd")) for r in rows) if x is not None]
+    clv = lambda xs: {"with_close": len(xs), "avg_clv": round(sum(xs) / len(xs), 2) if xs else None,
+                      "beat_close": round(100 * sum(x > 0 for x in xs) / len(xs), 1) if xs else None}
     return {"running": alive, "bets": len(rows), "open": sum(1 for r in rows if r["kalshi_result"] == ""),
             "kalshi": {"n": len(k), "w": sum(r["fade_won"] == "1" for r in k), "units": round(pk, 2),
                        "roi": round(100 * pk / len(k), 1) if k else None,
-                       "implied": round(100 * sum(_f(r["fade_price"]) for r in k) / len(k), 1) if k else None},
+                       "implied": round(100 * sum(_f(r["fade_price"]) for r in k) / len(k), 1) if k else None, **clv(ck)},
             "fanduel": {"n": len(fd), "w": sum(r["fd_fade_result"] == "won" for r in fd),
                         "p": sum(r["fd_fade_result"] == "push" for r in fd), "units": round(pf, 2),
-                        "roi": round(100 * pf / len(fd), 1) if fd else None},
+                        "roi": round(100 * pf / len(fd), 1) if fd else None, **clv(cf)},
             "games_checked": len(load_state().get("done", {})),
             "rows": rows[::-1][:200]}
 
