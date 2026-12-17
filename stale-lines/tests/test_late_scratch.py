@@ -201,6 +201,13 @@ assert s["median_lag"] == 0.0, s  # alerted on the same tick the news came in
 assert v["signal"]["clv"] is None and v["signal"]["clv_verdict"] == "waiting", v["signal"]  # not started: close not final
 g = L.view(now=S.ts(TIP) + 4 * 3600)["signal"]
 assert g["target"] == L.SIGNAL_N and g["clv"]["n"] == 2 and g["pl"]["n"] == 2, g
+neg = [{"clv": c, "commence": TIP, "result": ""} for c in (-6, -5, -4, -5)]
+assert L.signal(neg)["clv_verdict"] == "negative_early" and L.signal(neg * 30)["clv_verdict"] == "negative"
+
+# prewarm caches every team in today's games (it used to crash on the first team: KeyError 'warm_at')
+warm_ctx = {"games": [{"home_id": "1", "away_id": "2"}]}
+L.prewarm(warm_ctx, NOW)
+assert set(warm_ctx["teams"]) == {"1", "2"} and set(warm_ctx["warm_at"]) == {"1", "2"}, warm_ctx.keys()
 assert [b["before"] for b in v["by_before"]] == ["Day-To-Day"] and v["by_before"][0]["n"] == 2, v["by_before"]
 bt = v["backtest"]  # the committed backtest summary (research/late_scratch)
 assert bt and bt["groups"][0]["key"] == "A" and bt["groups"][0]["n"] > 100 and "clv_ci" in bt["groups"][0], bt

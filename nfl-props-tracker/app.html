@@ -446,7 +446,7 @@ function spark(vals,none,cur){
  <path d="${d}L${W} ${H}L0 ${H}Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`}
 /* confidence-band meter */
 function meter(label,note,x,vd,target,showN){
- const V={waiting:['Waiting for graded flags',''],not_yet:['Not yet: the band still includes 0','warn'],positive_early:['Above 0, but too few flags to trust yet','warn'],positive:['Real edge: lower bound above 0','pos'],negative:['Losing: upper bound below 0','neg']};
+ const V={waiting:['Waiting for graded flags',''],not_yet:['Not yet: the band still includes 0','warn'],positive_early:['Above 0, but too few flags to trust yet','warn'],positive:['Real edge: lower bound above 0','pos'],negative_early:['Below 0, but too few flags to judge yet','warn'],negative:['Losing: upper bound below 0','neg']};
  const [t,c]=V[vd]||['',''],n=x?x.n:0;
  let tr='<div class="track"><div class="ax"></div></div>';
  if(x){const m=Math.max(Math.abs(x.lo),Math.abs(x.hi),.5)*1.15,P=v=>(50+50*v/m).toFixed(2)+'%',bc=x.lo>0?'var(--pos)':x.hi<0?'var(--neg)':'var(--warn)';
