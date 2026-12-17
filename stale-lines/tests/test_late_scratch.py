@@ -143,7 +143,20 @@ assert new == [] and sent == [], new
 saved = L.load_rows()
 pts = next(x for x in saved.values() if x["market"] == "player_points")
 assert pts["close_point"] == "13.5" and pts["close_book"] == "draftkings" and float(pts["line_clv"]) == 3.0, pts
-assert pts["clv"] == "", pts  # FanDuel no longer has 10.5: no same-line CLV %
+# FanDuel no longer has 10.5: its 13.5 (devigged 50%) is moved down to our 10.5 with the points spread (NB_DISP)
+assert pts["clv_how"] == "FanDuel 13.5, shifted" and pts["close_price"] == "-110", pts
+assert float(pts["fd_close_point"]) == 13.5 and abs(float(pts["fd_close_fair"]) - 0.5) < 1e-3, pts
+assert 0.6 < float(pts["close_fair"]) < 0.75 and float(pts["clv"]) > 15, pts
+ast = next(x for x in saved.values() if x["market"] == "player_assists")
+assert ast["clv_how"] == "FanDuel 5.5, shifted" and float(ast["line_clv"]) == 1.0, ast  # DK went 3.5 -> 4.5
+
+# moving a fair chance between lines: same line unchanged, lower line more likely, points spread wider than assists
+assert L.shift_fair(0.5, 13.5, 13.5, "PTS") == 0.5 and L.shift_fair(0.999, 3.5, 2.5, "AST") is None
+up_pts, up_ast = L.shift_fair(0.5, 20.5, 19.5, "PTS"), L.shift_fair(0.5, 4.5, 3.5, "AST")
+assert 0.5 < up_pts < up_ast < 0.8, (up_pts, up_ast)
+assert abs(L.shift_fair(L.shift_fair(0.42, 5.5, 4.5, "AST"), 4.5, 5.5, "AST") - 0.42) < 1e-6
+assert abs(L.p_over(4.0, 4.0, 1.0) - (1 - sum(2.718281828 ** -4 * 4 ** j / [1, 1, 2, 6, 24][j] for j in range(5)))
+           / (1 - 2.718281828 ** -4 * 4 ** 4 / 24)) < 1e-6  # whole line: P(over | no push)
 
 # the follow window ends after FOLLOW_MIN minutes: no more fetches
 n_calls = len(odds_calls)
@@ -183,6 +196,14 @@ L.save_rows(rows)
 v = L.view(now=NOW + 1300)
 s = v["summary"]
 assert s["n"] == 2 and s["record"] == "1-1" and s["with_close"] == 2 and s["avg_line_clv"] > 0, s
+assert s["with_clv"] == 2 and s["shifted"] == 2 and s["beat_clv"] == 100 and s["clv_ci"]["n"] == 2, s
+assert s["median_lag"] == 0.0, s  # alerted on the same tick the news came in
+assert v["signal"]["clv"] is None and v["signal"]["clv_verdict"] == "waiting", v["signal"]  # not started: close not final
+g = L.view(now=S.ts(TIP) + 4 * 3600)["signal"]
+assert g["target"] == L.SIGNAL_N and g["clv"]["n"] == 2 and g["pl"]["n"] == 2, g
+assert [b["before"] for b in v["by_before"]] == ["Day-To-Day"] and v["by_before"][0]["n"] == 2, v["by_before"]
+bt = v["backtest"]  # the committed backtest summary (research/late_scratch)
+assert bt and bt["groups"][0]["key"] == "A" and bt["groups"][0]["n"] > 100 and "clv_ci" in bt["groups"][0], bt
 assert v["triggers"][0]["player"] in ("Bench Guy", "Star Guard") and "espn_game" not in v["triggers"][0]
 assert {m["market"] for m in v["by_market"]} == {"Points", "Assists"}, v["by_market"]
 
@@ -193,4 +214,6 @@ os.environ["STALE_DAILY_WEBHOOK"] = "https://discord.example/daily"
 nine = S.ts("2026-12-17T14:05:00Z")
 assert L.daily(rows, now=nine) and not L.daily(rows, now=nine + 60)
 assert len(posted) == 1 and posted[0]["content"].startswith("Late scratch, Wed Dec 16: 1-1"), posted
+assert "CLV +" in posted[0]["embeds"][0]["description"], posted
+assert any(f["name"] == "Avg CLV, all time" and "beat 100%" in f["value"] for f in posted[0]["embeds"][0]["fields"]), posted
 print("late_scratch OK")

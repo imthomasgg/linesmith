@@ -3,7 +3,8 @@
 CLV of a play = the closing fair probability x the decimal price we took - 1, in % (the EV of our price at the close).
 Positive means the play beat the close, whatever the result. What "the close" is, per tracker:
 - Stale lines: the sharp book's last devigged fair price before the start (Pinnacle for game lines, FanDuel for props).
-- Late scratch: FanDuel's devigged close at our exact line (no CLV % when FanDuel moved off our number).
+- Late scratch: FanDuel's devigged close at our line; when FanDuel moved off our number, its close is moved to our
+  line with each stat's usual spread (late_scratch.shift_fair), else the alert book's own close.
 - NBA 3s model: the no-vig closing probability at our line (nba-props/nbaprops/grade.py).
 - Live favourites: in-game bets have no close, so Kalshi's fair 5 minutes after the bet stands in for it.
 - Spread fade: Kalshi = the last trade on the faded side before tip (our cost includes the +1c and the fee);
@@ -86,7 +87,7 @@ def scratch(now):
             continue
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
         groups.setdefault(L.MKT.get(r["market"], r["market"]), []).append((_f(r.get("clv")), p))
-    return [market("Late scratch", f"NBA {m} overs", v, "stale/scratch", "FanDuel devigged, same line")
+    return [market("Late scratch", f"NBA {m} overs", v, "stale/scratch", "FanDuel devigged, at our line")
             for m, v in groups.items()]
 
 

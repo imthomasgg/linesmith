@@ -20,10 +20,13 @@ few minutes to move those teammates' prop lines; until they do, the overs are to
    line by MIN_EDGE, the price is MIN_PRICE or better, and the line has moved less than half the bump since the last
    snapshot before the news (the stale scanner's 5-minute props poll, or this module's own if that one is off).
 5. Alert: one amber Discord card per play (teammate x market), at the book with the lowest line.
-6. Log and grade: stale-lines/tracking/scratch_alerts.csv, its own category. Close = the same book's over line at the
-   last snapshot before tip (FanDuel's if that book pulled it). Line CLV = close line - our line (an over gains when the
-   line goes up). CLV % = FanDuel's devigged close at our exact line x our price - 1, when FanDuel still has that line.
-   Graded from ESPN's box score like the stale-line props (didn't play = void).
+6. Log and grade: stale-lines/tracking/scratch_alerts.csv, its own category. Close = the same book's over line and
+   price at the last snapshot before tip (FanDuel's if that book pulled it). Line CLV = close line - our line (an over
+   gains when the line goes up). CLV % = fair chance of our over at the close x our price - 1. The fair chance is
+   FanDuel's devigged close at our exact line when FanDuel still has it; otherwise FanDuel's devigged close at its own
+   line, moved to ours with a negative binomial fitted to that line (variance/mean per stat in NB_DISP), marked
+   "shifted"; otherwise the alert book's own close the same way. FanDuel's close line and fair chance are kept too, so
+   CLV can be recomputed later. Graded from ESPN's box score like the stale-line props (didn't play = void).
 
 Runs as one thread inside the dashboard (start()); view() feeds /api/scratch. Odds API cost: 4 credits per fetch of
 one game's props, about 60 per scratch followed; the injury and box score feeds are free.
@@ -62,7 +65,11 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like 
 COLS = ["id", "trigger_id", "event_id", "game", "commence", "team", "out_player", "source", "news_at", "market",
         "player", "pick", "point", "book", "price", "pre_point", "pre_at", "moved", "baseline", "bump", "projection",
         "edge", "n_without", "first_seen", "link", "close_point", "close_book", "close_at", "line_clv", "close_fair",
-        "clv", "result", "actual", "profit", "graded_at"]
+        "clv", "result", "actual", "profit", "graded_at",
+        "close_price", "clv_how", "fd_close_point", "fd_close_fair", "before"]  # added 2026-12-17; older rows blank
+# Variance / mean of a rotation player's game stat (hoopR box scores, 2024-25 and 2025-26, 20+ minutes, median over
+# player-seasons): points are overdispersed, the count stats nearly Poisson. Used to move a fair chance between lines.
+NB_DISP = {"PTS": 2.7, "REB": 1.2, "AST": 1.15, "3PT": 1.1}
 ST = {"last_check": None, "espn": None, "nba_report": None, "error": None, "watching": [], "prewarm": None}
 HIST = {}      # odds event id -> [(t, {(book, pkey, market): (point, price, link)})], newest last
 EVENTS = {}    # odds event id -> {"home", "away", "commence"}
@@ -552,7 +559,8 @@ def follow(state, rows, now, new):
                 continue
             r = rows[i] = {"id": i, "trigger_id": t["id"], "event_id": t["event_id"], "game": t["game"],
                            "commence": t["commence"], "team": t["team"], "out_player": t["player"], "source": t["source"],
-                           "news_at": t["detected"], "market": f["market"], "player": f["player"], "pick": "Over",
+                           "news_at": t["detected"], "before": t.get("before", ""), "market": f["market"],
+                           "player": f["player"], "pick": "Over",
                            "point": f["point"], "book": f["book"], "price": int(f["price"]), "pre_point": f["pre_point"],
                            "pre_at": S.iso(pre_t), "moved": f["moved"], "baseline": f["baseline"], "bump": f["bump"],
                            "projection": f["projection"], "edge": f["edge"], "n_without": f["n_without"],
@@ -561,8 +569,55 @@ def follow(state, rows, now, new):
             new.append(r)
 
 
+def p_over(mu, line, phi):
+    """P(stat > line) for a count with mean mu and variance phi * mu (negative binomial; Poisson when phi <= 1).
+    A whole-number line gives P(over | no push), as a devigged two-way price does."""
+    import math
+    k = math.floor(line)
+    if phi <= 1.0001:
+        pm, step = math.exp(-mu), lambda j, pm: pm * mu / (j + 1)
+    else:
+        p, r = 1 / phi, mu / (phi - 1)
+        pm, step = p ** r, lambda j, pm: pm * (j + r) / (j + 1) * (1 - p)
+    cdf = 0.0
+    for j in range(k + 1):
+        cdf += pm
+        if j < k:
+            pm = step(j, pm)
+    over = max(0.0, 1 - cdf)
+    if line == k:  # push possible: cdf includes P(X = k) = pm
+        return over / max(1e-12, 1 - pm)
+    return over
+
+
+def shift_fair(p0, l0, l1, stat):
+    """Fair chance of over l1, given a fair chance p0 of over l0 for the same player and stat (see NB_DISP)."""
+    if l0 == l1:
+        return p0
+    if not 0.002 < p0 < 0.998:
+        return None
+    phi, lo, hi = NB_DISP.get(stat, 1.2), 1e-3, 150.0
+    for _ in range(80):  # P(over l0) rises with the mean: bisect for the mean that prices l0 at p0
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if p_over(mid, l0, phi) < p0 else (lo, mid)
+    return p_over((lo + hi) / 2, l1, phi)
+
+
+def close_fair_of(quotes, market, k, point):
+    """From one book's quotes: (fair chance of Over `point`, the line it was read at, the devigged over at that line).
+    Our exact line if the book has it two-way, else its nearest line moved to ours (shift_fair). Nones if none."""
+    mine = sorted((key for key in quotes or {} if key[0] == market and key[2] == "Over" and key[3] is not None
+                   and pkey(key[1]) == k), key=lambda key: (abs(key[3] - point), key[3]))
+    for key in mine:
+        f = S.fair(quotes, key)
+        if f is not None:
+            return (f if key[3] == point else shift_fair(f, key[3], point, MARKETS[market])), key[3], f
+    return None, None, None
+
+
 def update_close(rows, now):
-    """Before tip, keep each open alert's close at the latest snapshot: same book's over line (else FanDuel's)."""
+    """Before tip, keep each open alert's close at the latest snapshot: same book's over line and price (else
+    FanDuel's), and the CLV % of our price against the fair chance at the close (see the module notes, step 6)."""
     for r in rows.values():
         if r.get("result"):
             continue
@@ -579,17 +634,20 @@ def update_close(rows, now):
             c, book = ln.get((S.PROP_SHARP, k, r["market"])), S.PROP_SHARP
         if c is None:
             continue
-        r["close_point"], r["close_book"], r["close_at"] = c[0], book, S.iso(t)
-        r["line_clv"] = round(float(c[0]) - float(r["point"]), 1)
-        f = None
-        for key in (q.get(S.PROP_SHARP) or {}):  # FanDuel's devigged over at our exact line, by its player spelling
-            if key[0] == r["market"] and pkey(key[1]) == k and key[2] == "Over" and key[3] == round(float(r["point"]), 1):
-                f = S.fair(q[S.PROP_SHARP], key)
-                break
+        pt = round(float(r["point"]), 1)
+        r["close_point"], r["close_price"], r["close_book"], r["close_at"] = c[0], int(c[1]), book, S.iso(t)
+        r["line_clv"] = round(float(c[0]) - pt, 1)
+        f, at, f0 = close_fair_of(q.get(S.PROP_SHARP), r["market"], k, pt)
+        if at is not None:  # FanDuel's own close line and devigged over, kept so CLV can be recomputed later
+            r["fd_close_point"], r["fd_close_fair"] = at, round(f0, 4)
+        how = "" if f is None else "FanDuel" if at == pt else f"FanDuel {at:g}, shifted"
+        if f is None and r["book"] != S.PROP_SHARP:
+            f, at, _ = close_fair_of(q.get(r["book"]), r["market"], k, pt)
+            how = "" if f is None else S.NAMES.get(r["book"], r["book"]) + ("" if at == pt else f" {at:g}, shifted")
         if f is not None:
-            r["close_fair"], r["clv"] = round(f, 4), round(100 * (f * S.dec(float(r["price"])) - 1), 2)
+            r["close_fair"], r["clv"], r["clv_how"] = round(f, 4), round(100 * (f * S.dec(float(r["price"])) - 1), 2), how
         else:
-            r["close_fair"] = r["clv"] = ""
+            r["close_fair"] = r["clv"] = r["clv_how"] = ""
 
 
 def ensure_baseline(games, now, last):
@@ -715,12 +773,15 @@ def daily(rows, now=None):
         lines = [f"`{icon.get(r.get('result'), 'open')}` **{pick_text(r)}** `{S.odds_txt(r['price'])}` "
                  f"{S.NAMES.get(r['book'], r['book'])} · {r['out_player']} out"
                  + (f" · `{float(r['profit']):+.2f}u`" if r.get("profit") not in ("", None) else "")
-                 + (f" · close {float(r['close_point']):g}" if r.get("close_point") not in ("", None) else "") for r in rs[:25]]
+                 + (f" · close {float(r['close_point']):g}" if r.get("close_point") not in ("", None) else "")
+                 + (f" · CLV {float(r['clv']):+.1f}%" if r.get("clv") not in ("", None) else "") for r in rs[:25]]
         col = S.GREEN if s["units"] > 0 else S.RED if s["units"] < 0 else S.AMBER
         e = {"color": col if s["graded"] else S.GREY, "title": f"Late scratch · {day:%a %b %-d}", "footer": FOOTER,
              "description": "\n".join(lines)[:4000],
              "fields": [{"name": "Day", "value": f"`{s['record']}` · `{s['units']:+.2f}u`", "inline": True},
                         {"name": "All time", "value": f"`{tot['record']}` · `{tot['units']:+.2f}u`", "inline": True},
+                        {"name": "Avg CLV, all time", "value": "–" if tot["avg_clv"] is None else
+                         f"`{tot['avg_clv']:+.2f}%` · beat {tot['beat_clv']:.0f}% of {tot['with_clv']}", "inline": True},
                         {"name": "Avg line CLV", "value": "–" if tot["avg_line_clv"] is None else f"`{tot['avg_line_clv']:+.2f}`", "inline": True}]}
         S.post(url, {"content": f"Late scratch, {day:%a %b %-d}: {s['record']}, {s['units']:+.2f}u", "embeds": [e]})
     os.makedirs(TRACK, exist_ok=True)
@@ -820,6 +881,7 @@ def summary(rs):
     lc = [x for x in lc if x is not None]
     clv = [S._f(r.get("clv")) for r in rs]
     clv = [x for x in clv if x is not None]
+    lag = sorted((S.ts(r["first_seen"]) - S.ts(r["news_at"])) / 60 for r in rs if r.get("news_at") and r.get("first_seen"))
     return {"n": len(rs), "graded": len(g), "open": sum(not r.get("result") for r in rs),
             "void": sum(r.get("result") in ("void", "no result") for r in rs),
             "record": f"{w}-{l}" + (f"-{p}" if p else ""), "units": round(units, 2),
@@ -827,7 +889,40 @@ def summary(rs):
             "avg_line_clv": round(sum(lc) / len(lc), 2) if lc else None,
             "beat_close": round(100 * sum(x > 0 for x in lc) / len(lc), 1) if lc else None,
             "with_close": len(lc), "avg_clv": round(sum(clv) / len(clv), 2) if clv else None,
+            "with_clv": len(clv), "beat_clv": round(100 * sum(x > 0 for x in clv) / len(clv), 1) if clv else None,
+            "clv_ci": S.ci95(clv), "shifted": sum("shifted" in (r.get("clv_how") or "") for r in rs),
+            "median_lag": round(lag[len(lag) // 2], 1) if lag else None,
             "avg_edge": round(sum(float(r["edge"]) for r in rs) / len(rs), 2) if rs else None}
+
+
+SIGNAL_N = 100  # alerts with a close before CLV is judged (Thomas, 2026-12-17: drop what loses to the close over ~100)
+BACKTEST = os.path.join(os.path.dirname(HERE), "research", "late_scratch", "summary.json")
+
+
+def signal(rs):
+    """Is it beating the close yet? CLV % and P/L per alert with 95% bands, verdicts as the stale scanner's."""
+    clv = [c for c in (S._f(r.get("clv")) for r in rs) if c is not None]
+    pl = [100 * S._f(r["profit"]) for r in rs if r.get("result") in ("win", "loss", "push") and S._f(r.get("profit")) is not None]
+    c, p = S.ci95(clv), S.ci95(pl)
+
+    def verdict(x):
+        if x is None:
+            return "waiting"
+        if x["lo"] > 0:
+            return "positive" if x["n"] >= SIGNAL_N else "positive_early"
+        if x["hi"] < 0:
+            return "negative"
+        return "not_yet"
+    return {"target": SIGNAL_N, "clv": c, "pl": p, "clv_verdict": verdict(c), "pl_verdict": verdict(p)}
+
+
+def backtest():
+    """The saved backtest's summary (research/late_scratch/backtest.py), or None."""
+    try:
+        with open(BACKTEST, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
 
 
 def view(now=None):
@@ -841,14 +936,19 @@ def view(now=None):
                            "bumps": {m: x["stats"][s]["bump"] for m, s in MARKETS.items() if s in x["stats"]}}
                           for x in t.get("teammates", [])[:6]]
     running = bool(ST.get("last_check")) and now - S.ts(ST["last_check"]) < IDLE + 300
-    by_mkt = {}
+    by_mkt, by_before = {}, {}
     for r in rows:
         by_mkt.setdefault(MKT[r["market"]], []).append(r)
+        if r.get("before"):
+            by_before.setdefault(r["before"], []).append(r)
+    started = [r for r in rows if S.ts(r["commence"]) <= now]  # their close is final
     import clv as C  # CLV by market on started games, flagged at C.FLAG_N plays with a close (Thomas, 2026-12-17)
     cs = lambda g: C.stats([r.get("clv") for r in g if S.ts(r["commence"]) <= now])
     return {"running": running, "status": ST, "summary": summary(rows), "rows": rows[:1000], "triggers": trig,
+            "signal": signal(started), "backtest": backtest(),
             "by_market": sorted([dict(market=k, clv=cs(v), **summary(v)) for k, v in by_mkt.items()],
                                 key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),
+            "by_before": sorted([dict(before=k, clv=cs(v), **summary(v)) for k, v in by_before.items()], key=lambda x: -x["n"]),
             "names": S.NAMES, "flag_n": C.FLAG_N,
             "rules": {"watch_hours": WATCH_HOURS, "follow_min": FOLLOW_MIN, "min_edge": MIN_EDGE, "min_bump": MIN_BUMP,
                       "min_price": MIN_PRICE}}
