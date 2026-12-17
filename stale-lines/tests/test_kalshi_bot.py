@@ -210,5 +210,16 @@ assert K.game_series("UFC") == {"KXUFCFIGHT": "h2h"} and K.game_series("EPL")["K
 
 v = K.view(NOW)
 assert v["paper"] and v["summary"]["graded"] == 3 and v["orders"], v["summary"]
+# breakdown by market, side, fill and price: every filled order lands once in each, totals match the summary
+for k in ("by_market", "by_side", "by_fill", "by_price"):
+    assert sum(x["n"] for x in v[k]) == v["summary"]["filled"], (k, v[k])
+    assert sum(x["graded"] for x in v[k]) == v["summary"]["graded"], (k, v[k])
+    assert abs(sum(x["pl"] for x in v[k]) - v["summary"]["pl"]) < 0.02, (k, v[k])
+assert all(x["sport"] and x["market"] for x in v["by_market"]), v["by_market"]
+assert {x["group"] for x in v["by_side"]} <= {"YES", "NO"}
+assert K.fill_type({"taker_qty": "3", "filled": "3"}) == "Taker only"
+assert K.fill_type({"taker_qty": "0", "filled": "4"}) == "Resting only"
+assert K.fill_type({"taker_qty": "2", "filled": "5"}) == "Taker + resting"
+assert K.price_band({"avg_cost": "0.55", "limit": "0.5"}) == "40–60¢" and K.price_band({"avg_cost": "", "limit": "0.12"}) == "Under 20¢"
 json.dumps(v)
 print("ok")

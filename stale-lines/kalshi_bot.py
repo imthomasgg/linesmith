@@ -717,6 +717,46 @@ def run(batch, now=None, kalshi=None):
 
 
 # ---------------------------------------------------------------- dashboard
+def summarise(rs, now):
+    """One breakdown row: filled orders in a group -> record, cost, P/L, ROI on cost, CLV (as on the summary tiles)."""
+    g = [r for r in rs if r.get("result") in ("win", "loss", "void")]
+    w, l, v = (sum(r["result"] == k for r in g) for k in ("win", "loss", "void"))
+    cost, pl = sum(_f(r["cost"]) for r in g), sum(_f(r["profit"]) for r in g)
+    clv = [_f(r["clv"]) for r in rs if r.get("clv") not in ("", None) and S.ts(r["commence"]) <= now]
+    return {"n": len(rs), "graded": len(g), "open": sum(not r.get("result") for r in rs), "void": v,
+            "record": f"{w}-{l}", "staked": round(cost, 2), "pl": round(pl, 2),
+            "roi": round(100 * pl / cost, 1) if cost else None,
+            "avg_ev": round(sum(_f(r["ask_ev"]) for r in rs) / len(rs), 2) if rs else None,
+            "with_close": len(clv), "avg_clv": round(sum(clv) / len(clv), 2) if clv else None,
+            "beat_close": round(100 * sum(c > 0 for c in clv) / len(clv), 1) if clv else None}
+
+
+def fill_type(r):
+    taker, n = int(r["taker_qty"] or 0), int(r["filled"] or 0)
+    return "Taker only" if taker >= n else "Resting only" if taker == 0 else "Taker + resting"
+
+
+def price_band(r):
+    p = _f(r["avg_cost"]) or _f(r["limit"])
+    return "Under 20¢" if p < 0.2 else "20–40¢" if p < 0.4 else "40–60¢" if p < 0.6 else "60–80¢" if p < 0.8 else "80¢+"
+
+
+def breakdown(filled, now):
+    """Filled orders by sport and market (as the stale-line log), by Kalshi side, by how they filled and by price
+    (Thomas, 2026-12-17). Sorted by filled orders, most first."""
+    def by(key):
+        groups = {}
+        for r in filled:
+            groups.setdefault(key(r), []).append(r)
+        return sorted([dict(group=k, **summarise(g, now)) for k, g in groups.items()], key=lambda x: (-x["n"], x["group"]))
+    market = by(lambda r: (r["sport"], r["market"]))
+    for x in market:
+        x["sport"], x["market"] = x.pop("group")
+    order = ["Under 20¢", "20–40¢", "40–60¢", "60–80¢", "80¢+"]
+    return {"by_market": market, "by_side": by(lambda r: r["side"].upper()), "by_fill": by(fill_type),
+            "by_price": sorted(by(price_band), key=lambda x: order.index(x["group"]))}
+
+
 def view(now=None):
     now = now or time.time()
     rows = list(load().values())
@@ -742,7 +782,7 @@ def view(now=None):
     if os.path.exists(ACTIONS):
         with open(ACTIONS, encoding="utf-8") as f:
             acts = [json.loads(x) for x in f.readlines()[-300:] if x.strip()]
-    return {"paper": True, "state": STATE, "risk": rk, "summary": summary,
+    return {"paper": True, "state": STATE, "risk": rk, "summary": summary, **breakdown(filled, now),
             "rules": {"min_ev": 100 * MIN_EV, "kelly": KELLY_MULT, "game_cap_pct": 100 * GAME_CAP,
                       "daily_loss_pct": 100 * DAILY_LOSS, "taker_fee": TAKER, "maker_fee": MAKER},
             "orders": sorted(rows, key=lambda r: r["placed_at"], reverse=True)[:1000], "actions": acts[::-1]}
