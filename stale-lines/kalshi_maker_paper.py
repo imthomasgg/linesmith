@@ -989,4 +989,8 @@ def view(now=None):
                       "event_max": EVENT_MAX, "market_cap_pct": 100 * MARKET_CAP, "total_cap_pct": 100 * TOTAL_CAP,
                       "maker_fee": MAKER, "stop": stop["rule"]},
             "ndx_hourly": ndx_view(),
+            # every settled result, oldest first, for the cumulative P/L chart (the order lists below are capped)
+            "settled": sorted([[r.get("graded_at") or r["placed_at"], r["strategy"], num(r["profit"])]
+                               for r in rows + list(load(NDX_ORDERS).values())
+                               if r.get("result") in ("win", "loss", "void")]),
             "orders": sorted(rows, key=lambda r: r["placed_at"], reverse=True)[:1000], "actions": acts[::-1]}
