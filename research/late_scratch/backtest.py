@@ -6,6 +6,7 @@ Data (NBA_DATA, default /mnt/project-files/nba-props/data):
 - hoopr/player_box_<season>.parquet: ESPN box scores (starters, minutes, stats; who sat).
 - odds/props_<season>_r1.csv.gz + events_<season>.json: FanDuel, DraftKings, Fanatics (and others) player 3s and
   assists, two snapshots a game: about 64 min before tip ("bet") and 10 min before ("close").
+- LATE_SCRATCH_DATA/props_ptsreb.csv.gz: points and rebounds at the same two snapshots, scratch games only.
 
 A scratch = a player turning Out in the official report (the team was already listed earlier that day), within 3 h
 of tip, who is a regular starter by late_scratch.is_starter on the box scores before that game, and who then sat.
@@ -18,7 +19,8 @@ Two cases, by when the report showed him Out:
   Graded at that price; CLV against FanDuel's devigged close (moved to our line when FanDuel's line moved).
 - B "news 1-3 h before tip": the 64-min snapshot is already after the news. Overs the live rule would still flag
   there (projection clears the line) are graded the same way: a read on the projection after books have adjusted.
-Only 3s and assists: points and rebounds are not in the saved snapshots.
+3s and assists come from the saved snapshots for every game; points and rebounds were pulled for the scratch games
+only (pull_pts_reb.py, same snapshot times and books, about 44k credits).
 
 Usage: python research/late_scratch/backtest.py [outdir]   (writes alerts.csv, scratches.csv, summary.json)
 """
@@ -37,7 +39,9 @@ from nbaprops import injury
 DATA = os.environ.get("NBA_DATA", "/mnt/project-files/nba-props/data")
 SEASONS = {"2023-24": 2024, "2024-25": 2025, "2025-26": 2026, "2026-27": 2027}
 BOOKS = ["fanduel", "draftkings", "fanatics"]
-MK = {"player_assists": "AST", "player_threes": "3PT"}
+MK = {"player_assists": "AST", "player_threes": "3PT", "player_points": "PTS", "player_rebounds": "REB"}
+# Points and rebounds for the scratch games only (pull_pts_reb.py, Dec 2026); without them the backtest is 3s/assists.
+PTSREB = os.path.join(os.environ.get("LATE_SCRATCH_DATA", "/mnt/project-files/late-scratch/data"), "props_ptsreb.csv.gz")
 STAT = {"PTS": "points", "REB": "rebounds", "AST": "assists", "3PT": "three_point_field_goals_made", "MIN": "minutes"}
 
 
@@ -113,18 +117,22 @@ def team_games(b):
 def props():
     """{(date_et, home nick, away nick): {snap: (snap_time, {(book, pkey, market, side, point): price})}}."""
     out = {}
-    for season in SEASONS:
-        p = os.path.join(DATA, "odds", f"props_{season}_r1.csv.gz")
+    for p in [os.path.join(DATA, "odds", f"props_{season}_r1.csv.gz") for season in SEASONS] + [PTSREB]:
         if not os.path.exists(p):
             continue
         d = pd.read_csv(p, dtype={"point": float, "price": float})
+        d = d[d.point.notna() & d.price.notna() & d.player.notna()]
         d = d[d.market.isin(list(MK)) & d.book.isin(BOOKS)]
         d["tip"] = pd.to_datetime(d.commence, utc=True)
         d["date_et"] = d.tip.dt.tz_convert("America/New_York").dt.date
         d["k"] = d.player.map(L.pkey)
         for (de, home, away, snap), g in d.groupby(["date_et", "home", "away", "snap"]):
             q = {(r.book, r.k, r.market, r.side, round(r.point, 1)): r.price for r in g.itertuples()}
-            out.setdefault((de, L.nick(home), L.nick(away)), {})[snap] = (pd.Timestamp(g.snap_time.iloc[0]), q)
+            cur = out.setdefault((de, L.nick(home), L.nick(away)), {})
+            if snap in cur:  # second file for the same game (points/rebounds): add its quotes
+                cur[snap][1].update(q)
+            else:
+                cur[snap] = (pd.Timestamp(g.snap_time.iloc[0]), q)
     return out
 
 
@@ -221,7 +229,8 @@ def main(outdir):
     sc.to_csv(os.path.join(outdir, "scratches.csv"), index=False)
     al.to_csv(os.path.join(outdir, "alerts.csv"), index=False)
     summ = {"made": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "from": al.date.min(), "to": al.date.max(),
-            "markets": "3s and assists", "scratches": len(sc), "starters": int(sc.starter.sum()) if len(sc) else 0,
+            "markets": "points, rebounds, 3s and assists" if set(al.market) >= {"PTS", "REB"} else "3s and assists",
+            "scratches": len(sc), "starters": int(sc.starter.sum()) if len(sc) else 0,
             "starter_games_with_props": int((sc.starter & sc.props.fillna(False).astype(bool)).sum()) if len(sc) else 0,
             "groups": [dict(key=k, label=lab, **stats(sub)) for k, lab, sub in groups(al)]}
     with open(os.path.join(outdir, "summary.json"), "w") as f:
@@ -240,6 +249,7 @@ def groups(al):
     a, b = al[al.case == "A"], al[al.case == "B"]
     out = [("A", "Alerted at the line from before the report", a[a.flagged]),
            ("A_strict", "Same, report came within 30 min of that line", a[a.flagged & a.prev_near_bet]),
+           ("A_strict_nd", "Same, and he wasn't Doubtful before", a[a.flagged & a.prev_near_bet & (a.before != "Doubtful")]),
            ("B", "Alerted 1-3 h after the report (books had the news)", b[b.flagged]),
            ("A_skip", "Teammates the rule skipped (before the report)", a[~a.flagged])]
     for m in MK.values():
