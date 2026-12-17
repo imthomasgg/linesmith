@@ -45,8 +45,11 @@ def fake_get(path, **p):
 S.get = fake_get
 rows = {}
 board = S.fast_poll(rows, now=NOW)
-assert [c[0] for c in calls] == [f"{k}/odds" for k in S.SPORTS], calls  # the 4 main sports only, game lines only
-assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS) and c[1]["markets"] == "h2h,spreads,totals" for c in calls)
+# the 4 main sports' game lines, first; then the props sports' free events lists (no game within 3 h here: no props)
+assert [c[0] for c in calls if c[0].endswith("/odds")] == [f"{k}/odds" for k in S.SPORTS], calls
+assert [c[0] for c in calls if not c[0].endswith("/odds")] == [f"{k}/events" for k in S.PROPS], calls
+assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS) and c[1]["markets"] == "h2h,spreads,totals"
+           for c in calls if c[0].endswith("/odds"))
 assert [(b["book"], b["pick"]) for b in board] == [("fanatics", "Away")], board
 assert list(board[0]["confirm"]) == ["circasports"] and board[0]["confirm"]["circasports"] > 0
 assert [(r["book"], r["pick"]) for r in sent] == [("fanatics", "Away")], sent
@@ -61,11 +64,18 @@ sent.clear()
 S.fast_poll(rows, now=NOW + 60)
 assert not sent and list(rows.values())[0]["polls"] == 2
 
-# the 5-minute poll and the fast loop share the board file: a FanDuel flag from the main poll shows beside Fanatics
+# the 5-minute poll reuses the fast loop's pull of the same game lines (Thomas, 2026-12-17: no second pull) ...
 main = dict(ev, bookmakers=[bk("pinnacle", [ml(-150, 130)]), bk("novig", [ml(-149, 129)]),
                             bk("fanduel", [ml(-185, 160)])])
-S.get = lambda path, **p: [main] if path == "basketball_nba/odds" else []
+calls.clear()
+S.get = lambda path, **p: calls.append(path) or ([main] if path == "basketball_nba/odds" else [])
 S.poll(rows, now=NOW + 120)
+assert not [c for c in calls if c in [f"{k}/odds" for k in S.SPORTS]], calls
+# ... and pulls them itself once the fast loop has been quiet for FAST_STALE seconds. Both loops share the board
+# file: a FanDuel flag from the main poll shows beside the fast loop's Fanatics one
+T = NOW + 60 + S.FAST_STALE + 1
+S.poll(rows, now=T)
+assert "basketball_nba/odds" in calls, calls
 with open(S.BOARD, encoding="utf-8") as f:
     shown = {(b["book"], b["pick"]) for b in json.load(f)["board"]}
 assert shown == {("fanatics", "Away"), ("fanduel", "Away")}, shown
@@ -91,13 +101,14 @@ with open(S.BOARD, encoding="utf-8") as f:
 b["board"].append(dict(b["board"][0], book="betmgm"))  # a board file written before the change
 with open(S.BOARD, "w", encoding="utf-8") as f:
     json.dump(b, f)
-v = S.view(now=NOW + 130)
+v = S.view(now=T + 10)
 assert {x["book"] for x in v["board"]} == {"fanatics", "fanduel"}, v["board"]
 assert {r["book"] for r in v["recent"]} == {"fanatics"} and v["logged"] == 1
 assert [x["book"] for x in v["by_book"]] in ([], ["Fanatics"]), v["by_book"]
 
 # Circa is a second source for the 5-minute poll too (Thomas, 2026-12-16), never the fair price; still 1 region
 assert "circasports" in S.GAME_CONFIRM and S.GAME_SHARP == "pinnacle"
+S.FAST_CACHE.clear()  # the 5-minute poll on its own from here
 seen = []
 only_circa = dict(ev, id="e2", bookmakers=[bk("pinnacle", [ml(-150, 130)]), bk("circasports", [ml(-148, 128)]),
                                            bk("draftkings", [ml(-185, 160)])])
