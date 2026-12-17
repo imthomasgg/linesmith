@@ -27,12 +27,24 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   event id, 2 credits a sport a call); NBA props from ESPN's box score (a player who didn't play = void, stake back).
   Checked every GRADE_EVERY seconds while a flag's game started more than 2.5 hours ago and isn't graded yet.
 
-Runs as one thread inside the dashboard (start()): game lines every 5 minutes all day, props every 5 minutes for
-events that start within PROPS_HOURS. Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
+Runs as two threads inside the dashboard (start()): the 5-minute poll (game lines all day, props for events that
+start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
 3 credits a sport a poll for game lines, 4 credits an event a poll for props (6 books or fewer = 1 region).
-- Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines every FAST_EVERY (60 s) all day, against the
-  same Pinnacle fair and the same confirmation sources. The Odds API refreshes pre-game game lines every 60 s, so
-  polling faster gains nothing. 7 books = 1 region: 3 credits a sport a call, about 520k credits a month.
+- Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
+  the same confirmation sources. 7 books = 1 region: 3 credits a sport a call.
+- Faster polling (Thomas, 2026-12-17): the fast loop runs in its own thread, so the 5-minute poll (props, the Kalshi bot)
+  can't hold it up, and its cadence follows the clock. The Odds API refreshes pre-game lines every 60 s (moving toward
+  40 s from 6 h before the start) and props every 60 s; polling faster than that only cuts the wait for its next
+  refresh. Most stale flags, and the only significant CLV, came in the last hours before the start (research,
+  2026-12-15), so:
+  - game lines of the 4 main sports: every 20 s while the sport has a game within 3 h, 30 s within 12 h, else 60 s
+    (FAST_TIERS; one call covers every game of the sport, so the cost is per sport, not per game);
+  - props and the extra sports' game lines: every 60 s within HOT_HOURS (3 h) of the start, every 5 min before that;
+  - the 5-minute poll reuses what the fast loop pulled (no second pull of the same lines) and takes back anything the
+    fast loop hasn't refreshed in FAST_STALE seconds;
+  - fewer than CREDIT_FLOOR credits left: back to the old cadence (game lines 60 s, the rest every 5 min).
+  About 2.0-2.2M credits a month for everything on the key (was about 1.1-1.3M); STATUS shows the measured rate
+  (credits_day, credits_month) from the Odds API's x-requests-used header, every process on the key counted.
 - Books (Thomas, 2026-12-16): plays are only recommended at FanDuel, DraftKings and Fanatics (TARGETS), in both loops.
   The fast loop first also covered Caesars, BetMGM, Fliff and ESPN BET; plays it logged there are moved out of the
   log into OTHER_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
@@ -93,8 +105,14 @@ PROPS = {
 }
 TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig", "circasports"]  # Circa: Thomas, 2026-12-16
-FAST = True  # 60 s loop for game lines (Thomas, 2026-12-16)
-FAST_EVERY = 60
+FAST = True  # fast loop for game lines (Thomas, 2026-12-16), its own thread with the hot props (2026-12-17)
+FAST_EVERY = 60  # slowest game-line cadence of the fast loop (and its whole cadence with few credits left)
+FAST_TIERS = [(3, 20), (12, 30)]  # hours to a sport's next start -> seconds between its game-line pulls (Thomas, 2026-12-17)
+HOT_HOURS, HOT_EVERY = 3, 60  # props and the extra sports' game lines: every 60 s within 3 h of the start
+FAST_TICK = 2       # the fast loop wakes this often and pulls whatever is due
+FAST_PASS = 10      # a pass stops starting pulls after this long, to refresh the board and status
+FAST_STALE = 180    # the 5-minute poll takes back what the fast loop hasn't refreshed in this long
+CREDIT_FLOOR = 500_000  # fewer credits left than this: the old cadence (game lines 60 s, props and extra sports 5 min)
 FAST_TARGETS = TARGETS  # Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics (was Fanatics + 4 slow books)
 FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM))  # at most 10 = 1 region
@@ -125,8 +143,19 @@ SHADOW_PIN = True  # log Pinnacle-priced prop flags plus random controls (paper 
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
 PROP_SNAP = {}  # NBA props: event id -> (poll time, {home, away, commence}, quotes); late_scratch.py reads it
 STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0,
-          "last_fast": None, "fast_error": None, "credits_used_fast": 0}
+          "last_fast": None, "fast_error": None, "credits_used_fast": 0, "fast_mode": None, "fast_plan": {},
+          "credits_day": None, "credits_month": None, "credits_window_h": None}
 BOARDS = {"main": [], "fast": []}  # the latest flags of each loop; the board file shows both
+LOCK = threading.RLock()  # the two loops share the log, NEW, the boards, PROP_SNAP and the board file
+FAST_CACHE = {}  # ("game", sport key) / ("prop", event id) -> (pulled at, [(event, sport, kind, quotes)]), fast loop
+FAST_LAST = {}   # same keys -> last pull attempt (the fast loop's schedule)
+FAST_BOARD = {}  # same keys -> that pull's flags; BOARDS["fast"] is all of them
+EVENTS = {}      # props sport key -> (read at, the free events list), shared by both loops
+_TL = threading.local()  # credits used by this thread's current poll
+CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] samples, account-wide
+METER = {"samples": None}
+METER_EVERY, METER_KEEP = 300, 2 * 86400
+_MLOCK = threading.Lock()
 
 
 def log(s):
@@ -150,11 +179,14 @@ def get(path, **params):
     for i in range(3):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "linesmith"}), timeout=30) as r:
-                left, last = r.headers.get("x-requests-remaining"), r.headers.get("x-requests-last")
+                left, last, used = (r.headers.get(h) for h in ("x-requests-remaining", "x-requests-last",
+                                                                "x-requests-used"))
                 if left is not None:
                     STATUS["credits_left"] = int(float(left))
                 if last is not None:
-                    STATUS["credits_used_poll"] += int(float(last))
+                    _TL.used = getattr(_TL, "used", 0) + int(float(last))
+                if used is not None:
+                    meter(int(float(used)))
                 return json.load(r)
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
@@ -163,6 +195,44 @@ def get(path, **params):
         except Exception as e:
             log(f"{type(e).__name__}: {e} {path}"); time.sleep(3)
     return None
+
+
+def meter(used, now=None):
+    """Account-wide credit use (x-requests-used counts every process on the key): one sample every METER_EVERY
+    seconds, kept 2 days in CREDITS. STATUS gets the rate over the last 24 h (from 1 h of samples) and x 30.4 days."""
+    now = now or time.time()
+    with _MLOCK:
+        s = METER["samples"]
+        if s is None:
+            try:
+                with open(CREDITS, encoding="utf-8") as f:
+                    s = [tuple(x) for x in json.load(f)]
+            except (OSError, ValueError, TypeError):
+                s = []
+            METER["samples"] = s
+        if s and now - s[-1][0] < METER_EVERY:
+            return
+        s.append((now, used))
+        s[:] = [x for x in s if x[0] >= now - METER_KEEP]
+        w = [x for x in s if x[0] >= now - 86400 - METER_EVERY]
+        span = now - w[0][0]
+        if span >= 3600:
+            n = sum(b[1] - a[1] if b[1] >= a[1] else b[1] for a, b in zip(w, w[1:]))  # a drop = the quota reset
+            day = n * 86400 / span
+            STATUS.update(credits_day=round(day), credits_month=round(day * 30.4), credits_window_h=round(span / 3600, 1))
+        try:
+            os.makedirs(os.path.dirname(CREDITS), exist_ok=True)
+            with open(CREDITS + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(s, f)
+            os.replace(CREDITS + ".tmp", CREDITS)
+        except OSError as e:
+            log(f"credit meter: {e}")
+
+
+def saver():
+    """True with fewer than CREDIT_FLOOR credits left on the key: the fast loop drops back to the old cadence."""
+    left = STATUS.get("credits_left")
+    return left is not None and left < CREDIT_FLOOR
 
 
 # ---------------------------------------------------------------- pricing
@@ -349,14 +419,15 @@ def retire(rows, path=None):
 
 
 def save_log(rows):
-    os.makedirs(TRACK, exist_ok=True)
-    tmp = LOG_CSV + ".tmp"
-    with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=COLS)
-        w.writeheader()
-        for r in sorted(rows.values(), key=lambda r: r["first_seen"]):
-            w.writerow({c: r.get(c, "") for c in COLS})
-    os.replace(tmp, LOG_CSV)
+    with LOCK:  # both loops save; one at a time
+        os.makedirs(TRACK, exist_ok=True)
+        tmp = LOG_CSV + ".tmp"
+        with open(tmp, "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=COLS)
+            w.writeheader()
+            for r in sorted(rows.values(), key=lambda r: r["first_seen"]):
+                w.writerow({c: r.get(c, "") for c in COLS})
+        os.replace(tmp, LOG_CSV)
 
 
 def fid(ev_id, book, key):
@@ -636,57 +707,117 @@ def alert(new):
 
 
 # ---------------------------------------------------------------- polling
+def take_new():
+    """The plays logged for the first time since the last call (both loops add to NEW): they get alerted once."""
+    with LOCK:
+        new = NEW[:]
+        NEW.clear()
+    return new
+
+
+def fast_alive(now):
+    """True if the fast loop is on and finished a pull within FAST_STALE seconds."""
+    return FAST and bool(STATUS.get("last_fast")) and now - ts(STATUS["last_fast"]) <= FAST_STALE
+
+
+def cached(key, now):
+    """The fast loop's latest pull for this key, pre-game events only, if the fast loop is running and the pull is at
+    most FAST_STALE old; else None (the 5-minute poll pulls it itself)."""
+    c = FAST_CACHE.get(key)
+    if c is None or not fast_alive(now) or now - c[0] > FAST_STALE:
+        return None
+    return [x for x in c[1] if ts(x[0]["commence_time"]) > now]
+
+
+def events_list(sk, now, max_age=None):
+    """The free events list of a props sport, read again when older than max_age (None: always)."""
+    t, evs = EVENTS.get(sk, (0, None))
+    if evs is None or max_age is None or now - t > max_age:
+        got = get(f"{sk}/events")
+        if got is not None:
+            EVENTS[sk], evs = (now, got), got
+    return evs
+
+
+def snap_props(ev, sport, q, now, every=0):
+    """late_scratch.py's pre-news baseline: an NBA props pull of each event, at most one every `every` seconds. The
+    fast loop keeps it at the 5-minute pace late_scratch was built on (a baseline taken seconds before the news is
+    detected can already show the books' move)."""
+    if sport == "NBA":
+        with LOCK:
+            old = PROP_SNAP.get(ev["id"])
+            if old is None or now - old[0] >= every:
+                PROP_SNAP[ev["id"]] = (now, {"home": ev["home_team"], "away": ev["away_team"],
+                                             "commence": ev["commence_time"]}, q)
+
+
 def poll(rows=None, now=None):
+    """The 5-minute poll: game lines (the 4 main sports and the extra sports), props within PROPS_HOURS, then the
+    Kalshi paper bot and the shadow test on everything scanned. What the fast loop pulled within FAST_STALE seconds
+    (and already logged) is reused, not pulled again."""
     now = now or time.time()
     rows = load_log() if rows is None else rows
-    STATUS["credits_used_poll"], board, errors, scanned = 0, [], [], []
+    _TL.used, board, errors, scanned = 0, [], [], []
     books = ",".join(TARGETS + [GAME_SHARP] + GAME_CONFIRM)
-    for sk, sport in SPORTS.items():
-        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american",
-                  includeLinks="true")
-        if evs is None:
-            errors.append(f"{sport} game lines"); continue
+
+    def scan(evs, sport, sk):
+        nonlocal board
         for ev in evs:
             if ts(ev["commence_time"]) <= now:
                 continue  # in-play: not this scanner's job
             flags, q = scan_event(ev, "game", now)
-            board += record(rows, ev, sport, "game", flags, q, now, sk)
+            with LOCK:
+                board += record(rows, ev, sport, "game", flags, q, now, sk)
             scanned.append((ev, sport, "game", q))
+
+    for sk, sport in SPORTS.items():
+        got = cached(("game", sk), now)
+        if got is not None:  # the fast loop pulled and logged these a moment ago
+            scanned += got
+            continue
+        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american",
+                  includeLinks="true")
+        if evs is None:
+            errors.append(f"{sport} game lines"); continue
+        scan(evs, sport, sk)
     if MORE_SPORTS:
         for sk, (sport, mkts) in more_sports(now).items():
             if not more_due(sk, now):
                 continue
+            got = cached(("game", sk), now)
+            if got is not None:
+                scanned += got
+                continue
             evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(mkts), oddsFormat="american", includeLinks="true")
             if evs is None:
                 errors.append(f"{sport} game lines"); continue
-            for ev in evs:
-                if ts(ev["commence_time"]) <= now:
-                    continue
-                flags, q = scan_event(ev, "game", now)
-                board += record(rows, ev, sport, "game", flags, q, now, sk)
-                scanned.append((ev, sport, "game", q))
+            scan(evs, sport, sk)
     pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
     for sk, cfg in PROPS.items():
-        events = get(f"{sk}/events")  # free
+        events = events_list(sk, now)  # free
         if events is None:
             errors.append(f"{cfg['sport']} events"); continue
         for e in events:
             start = ts(e["commence_time"])
             if not (now < start <= now + PROPS_HOURS * 3600):
                 continue
+            got = cached(("prop", e["id"]), now)
+            if got is not None:
+                scanned += got
+                continue
             ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(cfg["markets"]),
                      oddsFormat="american", includeLinks="true")
             if ev is None:
                 errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
             flags, q = scan_event(ev, "prop", now)
-            board += record(rows, ev, cfg["sport"], "prop", flags, q, now)
+            with LOCK:
+                board += record(rows, ev, cfg["sport"], "prop", flags, q, now)
             scanned.append((ev, cfg["sport"], "prop", q))
-            if cfg["sport"] == "NBA":
-                PROP_SNAP[ev["id"]] = (now, {"home": ev["home_team"], "away": ev["away_team"],
-                                             "commence": ev["commence_time"]}, q)
-    for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
-        del PROP_SNAP[k]
-    save_log(rows)
+            snap_props(ev, cfg["sport"], q, now)
+    with LOCK:
+        for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
+            del PROP_SNAP[k]
+        save_log(rows)
     if KALSHI_BOT:
         try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)
             import kalshi_bot
@@ -700,58 +831,149 @@ def poll(rows=None, now=None):
             shadow_pin.run(scanned, now)
         except Exception:
             log("shadow crashed: " + traceback.format_exc().replace("\n", " | "))
-    alert(NEW[:])
-    NEW.clear()
+    alert(take_new())
     board.sort(key=lambda b: -b["ev"])
-    STATUS.update(last_poll=iso(now), error="; ".join(errors) or None)
-    BOARDS["main"] = board
-    write_board(now)
+    with LOCK:
+        STATUS.update(last_poll=iso(now), error="; ".join(errors) or None, credits_used_poll=_TL.used)
+        BOARDS["main"] = board
+        write_board(now)
     log(f"poll: {len(board)} flags, {STATUS['credits_used_poll']} credits, {STATUS['credits_left']} left"
         + (f", failed: {STATUS['error']}" if errors else ""))
     return board
 
 
+def game_every(starts, now):
+    """Seconds between the fast loop's game-line pulls of one sport, from its next start (FAST_TIERS)."""
+    nxt = min((s for s in starts if s > now), default=None)
+    if nxt is not None and not saver():
+        for hours, every in FAST_TIERS:
+            if nxt - now <= hours * 3600:
+                return every
+    return FAST_EVERY
+
+
+def hot(start, now):
+    """True within HOT_HOURS of the start (and not short of credits): the fast loop pulls it every HOT_EVERY."""
+    return FAST and not saver() and now < start <= now + HOT_HOURS * 3600
+
+
+def fast_jobs(now):
+    """What the fast loop covers now, game lines of the 4 main sports first:
+    [(key, sport label, kind, seconds between pulls, pull())]."""
+    jobs = []
+    for sk, sport in SPORTS.items():
+        starts = [ts(x[0]["commence_time"]) for x in (FAST_CACHE.get(("game", sk)) or (0, []))[1]]
+        jobs.append((("game", sk), sport, "game", game_every(starts, now),
+                     lambda sk=sk: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS), markets=",".join(GAME_MARKETS),
+                                       oddsFormat="american", includeLinks="true")))
+    if not FAST or saver():
+        return jobs
+    pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
+    for sk, cfg in PROPS.items():
+        for e in (EVENTS.get(sk) or (0, []))[1] or []:  # read every 5 minutes by poll() (fast_poll if it stops)
+            if hot(ts(e["commence_time"]), now):
+                jobs.append((("prop", e["id"]), cfg["sport"], "prop", HOT_EVERY,
+                             lambda sk=sk, e=e, cfg=cfg: get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks,
+                                                             markets=",".join(cfg["markets"]), oddsFormat="american",
+                                                             includeLinks="true")))
+    if MORE_SPORTS:  # leagues the 5-minute poll found with a game soon (its events lists, refreshed every MORE_CHECK)
+        more = {**MORE, **tennis_labels(TENNIS["keys"])}
+        for sk, (sport, mkts) in more.items():
+            if any(hot(t, now) for t in (MORE_EVENTS.get(sk) or (0, None))[1] or []):
+                jobs.append((("game", sk), sport, "game", HOT_EVERY,
+                             lambda sk=sk, mkts=mkts: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
+                                                          markets=",".join(mkts), oddsFormat="american",
+                                                          includeLinks="true")))
+    return jobs
+
+
 def fast_poll(rows=None, now=None):
-    """The 60 s loop: NBA / NFL / NHL / NCAAB game lines at FAST_TARGETS vs Pinnacle, same
-    confirmation sources. Same log, same one-flag-per-play rule, same alerts as poll()."""
+    """One pass of the fast loop: the jobs of fast_jobs() that are due, most urgent first (game lines of the 4 main
+    sports before props), at FAST_TARGETS vs the same sharp fair and the same confirmation sources as poll(). Same log,
+    same one-flag-per-play rule, same alerts; a new play is alerted as soon as its pull is scanned. A pass ends after
+    FAST_PASS seconds so the board and status stay current. Returns the flags found this pass."""
+    fixed = now is not None
     now = now or time.time()
     rows = load_log() if rows is None else rows
-    used, board, errors = STATUS["credits_used_poll"], [], []
-    for sk, sport in SPORTS.items():
-        evs = get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS), markets=",".join(GAME_MARKETS), oddsFormat="american",
-                  includeLinks="true")
-        if evs is None:
-            errors.append(f"{sport} fast game lines"); continue
-        for ev in evs:
-            if ts(ev["commence_time"]) <= now:
+    _TL.used, board, errors, ran = 0, [], [], 0
+    jobs = fast_jobs(now)
+    while True:
+        t = now if fixed else time.time()
+        due = next((j for j in jobs if t - FAST_LAST.get(j[0], -1e18) >= j[3] - 1), None)
+        if due is None or t - now > FAST_PASS:
+            break
+        key, sport, kind, every, pull = due
+        FAST_LAST[key] = t
+        ran += 1
+        data = pull()
+        if data is None:
+            errors.append(f"{sport} fast {'props' if kind == 'prop' else 'game lines'}"); continue
+        got, flags_all = [], []
+        for ev in ([data] if kind == "prop" else data):
+            if not ev or ts(ev["commence_time"]) <= t:
                 continue
-            flags, q = scan_event(ev, "game", now, FAST_TARGETS, FAST_CONFIRM)
-            board += record(rows, ev, sport, "game", flags, q, now, sk)
-    STATUS["credits_used_fast"] = STATUS["credits_used_poll"] - used
-    STATUS["credits_used_poll"] = used
-    save_log(rows)
-    alert(NEW[:])
-    NEW.clear()
-    STATUS.update(last_fast=iso(now), fast_error="; ".join(errors) or None)
-    BOARDS["fast"] = board
-    write_board(now)
+            if kind == "prop":
+                flags, q = scan_event(ev, "prop", t)
+            else:
+                flags, q = scan_event(ev, "game", t, FAST_TARGETS, FAST_CONFIRM)
+            with LOCK:
+                flags_all += record(rows, ev, sport, kind, flags, q, t, key[1] if kind == "game" else "")
+            got.append((ev, sport, kind, q))
+            if kind == "prop":
+                snap_props(ev, sport, q, t, EVERY - 5)
+        with LOCK:
+            FAST_CACHE[key], FAST_BOARD[key] = (t, got), flags_all
+        board += flags_all
+        if NEW:  # a new play: log it and alert now, the rest of the pass can wait
+            save_log(rows)
+            alert(take_new())
+    if FAST and not saver():
+        for sk in PROPS:  # free; normally the 5-minute poll has just read them
+            if now - (EVENTS.get(sk) or (-1e18, None))[0] > 2 * EVERY:
+                events_list(sk, now)
+    if not ran:
+        return board
+    with LOCK:
+        for k in [k for k, (t0, _) in FAST_CACHE.items() if k[0] == "prop" and t0 < now - 6 * 3600]:
+            FAST_CACHE.pop(k, None); FAST_BOARD.pop(k, None); FAST_LAST.pop(k, None)
+        save_log(rows)
+        BOARDS["fast"] = [b for k, v in FAST_BOARD.items()  # a job no longer pulled (or failing) drops off the board
+                          if (now if fixed else time.time()) - FAST_CACHE.get(k, (-1e18,))[0] <= FAST_STALE for b in v]
+        STATUS.update(last_fast=iso(now if fixed else time.time()), fast_error="; ".join(errors) or None,
+                      credits_used_fast=_TL.used, fast_mode="saver" if saver() else "fast", fast_plan=plan(jobs))
+        write_board(now)
+    alert(take_new())
     if board or errors:
-        log(f"fast: {len(board)} flags, {STATUS['credits_used_fast']} credits" + (f", failed: {'; '.join(errors)}" if errors else ""))
+        log(f"fast: {len(board)} flags, {_TL.used} credits" + (f", failed: {'; '.join(errors)}" if errors else ""))
     return board
+
+
+def plan(jobs):
+    """What the fast loop pulls now: seconds between game-line pulls of each main sport, and how many games' props
+    and extra leagues it pulls every HOT_EVERY."""
+    out = {sp: every for (kd, sk), sp, _, every, _ in jobs if kd == "game" and sk in SPORTS}
+    out["props"] = sum(1 for (kd, _), *_ in jobs if kd == "prop")
+    out["extra"] = sum(1 for (kd, sk), *_ in jobs if kd == "game" and sk not in SPORTS)
+    return out
 
 
 def write_board(now):
     """Board file = the latest flags of both loops, pre-game only; the same price at the same book shows once."""
-    seen, board = set(), []
-    for b in sorted(BOARDS["fast"] + BOARDS["main"], key=lambda b: -b["ev"]):
-        k = (b["game"], b["book"], b["market"], b["player"], b["pick"], b["point"])
-        if k in seen or ts(b["commence"]) <= now:
-            continue
-        seen.add(k); board.append(b)
-    os.makedirs(TRACK, exist_ok=True)
-    with open(BOARD + ".tmp", "w", encoding="utf-8") as f:
-        json.dump({"status": STATUS, "board": board}, f)
-    os.replace(BOARD + ".tmp", BOARD)
+    with LOCK:
+        seen, board = set(), []
+        for b in sorted(BOARDS["fast"] + BOARDS["main"], key=lambda b: -b["ev"]):
+            k = (b["game"], b["book"], b["market"], b["player"], b["pick"], b["point"])
+            if k in seen or ts(b["commence"]) <= now:
+                continue
+            seen.add(k); board.append(b)
+        os.makedirs(TRACK, exist_ok=True)
+        with open(BOARD + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"status": STATUS, "board": board}, f)
+        os.replace(BOARD + ".tmp", BOARD)
+
+
+def tennis_labels(keys):
+    return {k: ("ATP" if k.startswith("tennis_atp_") else "WTA", ML) for k in keys}
 
 
 def tennis_keys(now):
@@ -761,7 +983,7 @@ def tennis_keys(now):
         if d is not None:
             TENNIS.update(t=now, keys=[s["key"] for s in d if s.get("active") and not s.get("has_outrights")
                                        and s["key"].startswith(("tennis_atp_", "tennis_wta_"))])
-    return {k: ("ATP" if k.startswith("tennis_atp_") else "WTA", ML) for k in TENNIS["keys"]}
+    return tennis_labels(TENNIS["keys"])
 
 
 def more_sports(now):
@@ -779,37 +1001,55 @@ def more_due(sk, now):
     return any(now < s <= now + MORE_HOURS * 3600 for s in starts or [])
 
 
-def loop():
-    rows, last_grade, last_full = load_log(), 0, 0
+def grade_save(rows, now=None):
+    """Grade on a copy of the log (the fast loop keeps adding to it; grading waits on the network), then save."""
+    with LOCK:
+        snap = dict(rows)
+    g = grade(snap, now)
+    if g:
+        with LOCK:
+            save_log(rows)
+    return g
+
+
+def loop(rows=None):
+    """The 5-minute poll, grading and the 9 AM message. The fast loop runs beside it (fast_loop)."""
+    rows = load_log() if rows is None else rows
+    last_grade = 0
     while True:
         t0 = time.time()
-        if FAST:
-            try:
-                fast_poll(rows)
-            except Exception as e:
-                STATUS["fast_error"] = f"{type(e).__name__}: {e}"
-                log("fast poll crashed: " + traceback.format_exc().replace("\n", " | "))
-        if t0 - last_full >= EVERY - 5 or not FAST:
-            last_full = t0
-            try:
-                poll(rows)
-            except Exception as e:
-                STATUS["error"] = f"{type(e).__name__}: {e}"
-                log("poll crashed: " + traceback.format_exc().replace("\n", " | "))
+        try:
+            poll(rows)
+        except Exception as e:
+            STATUS["error"] = f"{type(e).__name__}: {e}"
+            log("poll crashed: " + traceback.format_exc().replace("\n", " | "))
         if time.time() - last_grade > GRADE_EVERY:
             last_grade = time.time()
             try:
-                g = grade(rows)
+                g = grade_save(rows)
                 if g:
-                    save_log(rows); log(f"graded {g}")
-                save_kelly(rows)
+                    log(f"graded {g}")
+                with LOCK:
+                    save_kelly(rows)
             except Exception:
                 log("grade crashed: " + traceback.format_exc().replace("\n", " | "))
         try:
             daily(rows)
         except Exception:
             log("daily crashed: " + traceback.format_exc().replace("\n", " | "))
-        time.sleep(max(10, FAST_EVERY - (time.time() - t0)) if FAST else max(30, EVERY - (time.time() - t0)))
+        time.sleep(max(30, EVERY - (time.time() - t0)))
+
+
+def fast_loop(rows):
+    """The fast loop: a pass every FAST_TICK seconds; each pass pulls only what is due (fast_jobs)."""
+    while True:
+        try:
+            fast_poll(rows)
+        except Exception as e:
+            STATUS["fast_error"] = f"{type(e).__name__}: {e}"
+            log("fast poll crashed: " + traceback.format_exc().replace("\n", " | "))
+            time.sleep(10)
+        time.sleep(FAST_TICK)
 
 
 # ---------------------------------------------------------------- daily results message (Thomas, 2026-12-15)
@@ -892,9 +1132,10 @@ def daily(rows, now=None):
     url = os.environ.get("STALE_DAILY_WEBHOOK") or webhook_file(DAILY_FILE)
     if not url:
         return False
-    if grade(rows, now):
-        save_log(rows)
-    post(url, daily_payload(rows, d.date() - timedelta(days=1)))
+    grade_save(rows, now)
+    with LOCK:
+        snap = dict(rows)
+    post(url, daily_payload(snap, d.date() - timedelta(days=1)))
     os.makedirs(TRACK, exist_ok=True)
     with open(DAILY_STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": d.date().isoformat()}, f)
@@ -918,7 +1159,10 @@ def start():
     if not os.environ.get("ODDS_API_KEY"):
         print("stale_lines: no ODDS_API_KEY, not started"); return
     log("start")
-    threading.Thread(target=loop, daemon=True, name="stale_lines").start()
+    rows = load_log()  # one log in memory, shared by both loops (LOCK)
+    threading.Thread(target=loop, args=(rows,), daemon=True, name="stale_lines").start()
+    if FAST:
+        threading.Thread(target=fast_loop, args=(rows,), daemon=True, name="stale_lines_fast").start()
 
 
 # ---------------------------------------------------------------- dashboard
@@ -1038,7 +1282,8 @@ def view(now=None):
         except Exception:
             b = {}
     st = b.get("status", {})
-    fresh = bool(st.get("last_poll")) and now - ts(st["last_poll"]) < 2 * EVERY + 120
+    last = max((ts(st[k]) for k in ("last_poll", "last_fast") if st.get(k)), default=None)
+    fresh = last is not None and now - last < 2 * EVERY + 120
     board = [x for x in b.get("board", []) if ts(x["commence"]) > now and x["book"] in ALL_TARGETS] if fresh else []
     rows = list(load_log().values())
     for r in rows:
