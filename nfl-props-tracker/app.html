@@ -225,11 +225,115 @@ tr.click{cursor:pointer}
  .search{max-width:none}
  .kill{padding:12px 14px}.kbtn{width:100%}
 }
+/* ---------- desktop (960px+): Linesmith Bets layout. The phone view above stays as it was. */
+.brand-sub,.foot,.upd small{display:none}
+@media (min-width:960px){
+ body{background-image:repeating-linear-gradient(180deg,transparent 0 31px,color-mix(in srgb,var(--ink) 3.5%,transparent) 31px 32px);background-size:auto;background-attachment:scroll}
+ .app{grid-template-columns:252px 1fr}
+ .side{background:var(--bg);backdrop-filter:none;border-right:0;padding:24px 14px 18px;gap:18px}
+ .main{border-left:1px solid var(--line);padding:30px 36px 40px}
+ .brand{gap:9px;padding:0 6px}.mark{width:24px;height:24px}.word b{font-size:20px}
+ .brand-sub{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);padding:0 6px;margin-top:-8px}
+ #sidenav{gap:16px!important}
+ .nav-h{padding:6px 10px;font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+ .nav-h svg{display:none}.nav-h:hover{color:var(--ink)}.nav-h.on{color:var(--acc)}
+ .nav-s{margin-left:0;padding:8px 10px 8px 12px;border-left:0;border-radius:10px;color:var(--ink2);font-size:14px;font-weight:500}
+ .nav-s:hover{background:var(--s1)}
+ .nav-s.on{background:var(--s2);font-weight:600;padding-left:26px;box-shadow:inset 0 0 0 1px var(--line)}
+ .nav-s.on::before{left:12px;top:50%;bottom:auto;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--acc)}
+ .cnt{background:none;border:1px solid var(--line2);border-radius:4px;padding:0 6px;line-height:18px;min-width:20px;text-align:center}
+ .nav-s.on .cnt{color:#0D0C0B;background:var(--acc);border-color:var(--acc)}
+ .sys{border-radius:16px;padding:14px;gap:9px;box-shadow:none}
+ .sys .cap{font-size:10.5px}
+ .btn{background:transparent;padding:8px 12px;font-weight:600;color:var(--ink)}.btn:hover{border-color:var(--mute)}
+ .crumb{font-family:var(--mono);font-size:12.5px;margin-bottom:9px}.crumb b{font-weight:500}
+ h1{font-size:40px;line-height:.92}
+ .upd{text-align:right;font-size:12px}
+ .upd small{display:block;font-family:var(--sans);font-size:13px;color:var(--ink2);margin-top:4px}
+ .foot{display:flex;justify-content:space-between;gap:10px 24px;flex-wrap:wrap;margin-top:44px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
+ .lede{margin:-2px 0 20px}
+ .pill{border-radius:4px;font-weight:500;font-size:12.5px;background:var(--s1);border-color:var(--line);color:var(--ink2)}
+ .pill.on{color:var(--ink);background:var(--s1);border-color:var(--line)}
+ .pill.off{background:var(--s1)}
+ .pill.paper{font-family:var(--mono);font-weight:700;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--warn);border-color:var(--warn);background:transparent;padding:3px 8px}
+ .kpis{border:0;background:none;box-shadow:none;overflow:visible;gap:10px}
+ .kpi{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:16px;background:var(--s1);margin:0;padding:15px 16px 14px}
+ .kpi .v{font-size:26px;font-weight:500;margin:9px 0 5px;line-height:1.05}.kpi .s{font-size:12px}
+ .kpi.hero{background:var(--s1)}
+ .kpi.hero::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--acc)}
+ .kpi.spark{grid-template-columns:190px 1fr;column-gap:22px}
+ .cap{font-size:11px;letter-spacing:.14em}
+ .grid2{gap:10px}
+ h2{font-size:18px;letter-spacing:-.015em;margin:34px 0 12px}
+ h2::after{background:var(--line)}
+ h2 .aside{order:2;font-family:var(--mono);font-size:11.5px;font-weight:400;letter-spacing:0;color:var(--mute)}
+ h2:has(.aside)::after{order:1}
+ .panel{box-shadow:none}
+ .about{border-radius:10px;background:transparent}
+ .about summary{font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:500;gap:9px}
+ .about summary::before{border-right-color:var(--acc);border-bottom-color:var(--acc)}
+ .tbl+.about,.list+.about{margin-top:14px}
+ .note{font-size:12.5px}
+ .seg{border-radius:10px;background:var(--s1)}.seg button{border-radius:7px;font-weight:600}.seg button.on{background:var(--s3);box-shadow:none}
+ .search input{background:var(--s2);border-color:var(--line)}
+ .chipset button{border-radius:4px;font-family:var(--mono);font-size:11.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+ .chipset button.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+ .tbl{box-shadow:none}
+ table{font-size:13.5px}
+ th{background:var(--s1);letter-spacing:.14em;padding:13px 12px 11px}
+ td{padding:11px 12px}td.n{font-size:13px}
+ tbody tr:hover td,tr.sel td{background:var(--s2)}
+ .sp{background:none;border:1px solid var(--line2);border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.06em;padding:1px 5px;margin-right:7px}
+ .badge{font-family:var(--mono);letter-spacing:.1em;border-radius:4px;padding:2px 7px;background:none;border:1px solid var(--line2)}
+ .badge.win{background:none;border-color:color-mix(in srgb,var(--pos) 45%,transparent)}
+ .badge.loss{background:none;border-color:color-mix(in srgb,var(--neg) 45%,transparent)}
+ .badge.open{background:none;border-color:color-mix(in srgb,var(--info) 45%,transparent)}
+ .badge.hot{background:none;border-color:var(--acc)}
+ .badge.warn{background:none;border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
+ .lnk{border-bottom-color:color-mix(in srgb,var(--info) 55%,transparent)}.lnk:hover{color:var(--info)}.lnk::after{color:var(--info)}
+ .meter{gap:22px;padding:18px 8px}.meter .lab b{font-size:15px}
+ .track .ax{height:1px}.track .band{background:var(--bc)!important;border-radius:2px;opacity:1;height:11px}
+ .track .mean{width:3px;border-radius:1px;transform:translateX(-1.5px)}
+ .prog{height:4px;border-radius:2px;background:var(--s3);margin:10px 0 7px}.prog i{background:var(--acc);border-radius:0}.prog i.full{background:var(--pos)}
+ .verdict{font-family:var(--mono);font-size:15px;font-weight:700}.verdict small{font-family:var(--sans);font-size:12.5px;margin-top:3px}
+ .kill,.kill.on{background:var(--s1);border:1px solid var(--line)}
+ .kill.on{border-color:color-mix(in srgb,var(--neg) 55%,var(--line))}
+ .kbtn{border:1px solid var(--neg);background:transparent;color:var(--neg);font-weight:600;border-radius:10px}
+ .kbtn:hover,.kbtn.arm{background:var(--neg);color:#0D0C0B}
+ .kbtn.arm{background:repeating-linear-gradient(135deg,var(--neg) 0 10px,color-mix(in srgb,var(--neg) 70%,#000) 10px 20px)}
+ .kbtn.safe{background:var(--acc);border-color:var(--acc);color:#0D0C0B}
+ /* heat = EV size on the brand's heat ramp */
+ .heat{display:inline-block;font-family:var(--mono);font-size:12px;font-weight:700;border-radius:4px;padding:2px 7px;min-width:58px;text-align:center}
+ .heat.h1{background:#3B1608;color:#FF8A5C}.heat.h2{background:#9A2E0C;color:#FFE7B0}.heat.h3{background:#FF5A1F;color:#0D0C0B}.heat.h4{background:#FFB224;color:#0D0C0B}
+ /* cooling bar: drains from hot to slag as a line ages toward the typical (median) life */
+ .cool{position:absolute;left:0;right:0;bottom:0;height:3px;background:color-mix(in srgb,var(--dim) 30%,transparent);pointer-events:none}
+ .cool i{display:block;height:100%;width:var(--w);background:linear-gradient(90deg,#9A2E0C,#FF5A1F 65%,#FFB224)}
+ .cool.cold i{background:var(--dim)}
+ tr.strike{position:relative}
+ .legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:10px 2px 0;font-size:12px;color:var(--mute)}
+ .legend .heat{min-width:0;font-size:11px;padding:1px 6px}
+ .legend .cl{display:inline-block;width:64px;height:3px;background:linear-gradient(90deg,var(--dim),#9A2E0C,#FF5A1F 65%,#FFB224);vertical-align:middle;margin:0 6px}
+ /* hottest strike panel on the live board */
+ .hot1{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 36px;align-items:center;border:1px solid var(--line);border-radius:16px;background:var(--s1);padding:22px 26px 25px;margin:0 0 26px}
+ .hot1 .k{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+ .hot1 .k span{color:var(--mute)}
+ .hot1 .n{font-family:var(--display);font-weight:800;font-stretch:125%;text-transform:uppercase;font-size:30px;line-height:1;letter-spacing:-.01em;margin:12px 0 9px}
+ .hot1 .n .lnk::after{font-size:.6em}
+ .hot1 .g{font-size:14px;color:var(--ink2)}
+ .hot1 .t{margin-top:14px;font-family:var(--mono);font-size:12px;color:var(--mute)}.hot1 .t b{color:var(--acc2);font-weight:500}
+ .hot1 .r{display:flex;align-items:center;gap:34px}
+ .hot1 .px{font-family:var(--mono);font-size:60px;font-weight:500;letter-spacing:-.04em;line-height:.9;margin-top:8px}
+ .hot1 .sts{display:grid;grid-template-columns:repeat(2,auto);gap:14px 30px}
+ .hot1 .sts div div{font-family:var(--mono);font-size:15px;margin-top:6px;white-space:nowrap}
+ .hot1 .sts .cap{font-size:10px}
+ .hot1 .cool{height:4px}
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <div class="app">
  <aside class="side">
   <div class="brand"><div class="mark"><svg viewBox="0 0 64 64" role="img" aria-label="Linesmith Bets"><path d="M10 0H54L64 10V54L54 64H10L0 54V10Z" fill="#FF5A1F"/><g transform="translate(13 13) scale(.6)" fill="none" stroke-width="11"><path d="M10 4V46Q10 54 18 54H46Q54 54 54 46V40Q54 32 46 32H34Q26 32 26 24V18Q26 10 34 10H44" stroke="#0D0C0B"/><path d="M44 10H60" stroke="#FFF3E6"/></g></svg></div><div class="word"><b>LINESMITH</b><i>BETS</i></div></div>
+  <div class="brand-sub">The Forge · Dashboard</div>
   <div id="sidenav" style="display:flex;flex-direction:column;gap:14px"></div>
   <div class="sys" id="sys"></div>
   <div class="tools"><button class="btn" id="rf1" onclick="refresh(true)"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Refresh</button><button class="btn" onclick="cycleTheme()" id="th1"></button></div>
@@ -237,9 +341,10 @@ tr.click{cursor:pointer}
  <div class="main">
   <div class="mtop"><div class="t"><div class="mark"><svg viewBox="0 0 64 64" role="img" aria-label="Linesmith Bets"><path d="M10 0H54L64 10V54L54 64H10L0 54V10Z" fill="#FF5A1F"/><g transform="translate(13 13) scale(.6)" fill="none" stroke-width="11"><path d="M10 4V46Q10 54 18 54H46Q54 54 54 46V40Q54 32 46 32H34Q26 32 26 24V18Q26 10 34 10H44" stroke="#0D0C0B"/><path d="M44 10H60" stroke="#FFF3E6"/></g></svg></div><div style="min-width:0"><h1 id="mtitle">NBA</h1><div class="upd" id="mupd"></div></div></div>
    <div class="tools"><button class="btn icon" onclick="cycleTheme()" id="th2" aria-label="Theme"></button><button class="btn icon" id="rf2" onclick="refresh(true)" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div></div>
-  <div class="top"><div><div class="crumb" id="crumb"></div><h1 id="title"></h1></div><div class="upd" id="upd"></div></div>
+  <div class="top"><div><div class="crumb" id="crumb"></div><h1 id="title"></h1></div><div class="upd"><span id="upd"></span><small>Strike while the line is hot.</small></div></div>
   <nav class="subnav" id="subnav"></nav>
   <main id="view"><div class="skel"></div><div class="skel" style="height:300px"></div></main>
+  <footer class="foot"><span>Paper-tracked. Every play graded against the close, win or lose.</span><span>21+ · Gambling problem? Call 1-800-GAMBLER.</span></footer>
  </div>
  <nav class="tabbar" id="tabbar"></nav>
 </div>
@@ -315,6 +420,10 @@ function slip(x){return `<div class="slip ${x.c||''}"><div class="hd"><div class
  <div class="main2"><div class="who">${x.who}</div><div class="px">${x.px??''}</div></div>${(x.sub||[]).filter(Boolean).map(s=>`<div class="sub">${s}</div>`).join('')}</div>
  ${x.chips&&x.chips.filter(Boolean).length?`<div class="ft">${x.chips.filter(Boolean).join('')}</div>`:''}</div>`}
 const chip=(t,c)=>`<span class="chip ${c||''}">${t}</span>`;
+/* desktop live board: heat = EV size on the heat ramp; cooling bar = share of a typical line's life (median) still left */
+const heat=ev=>{const v=+ev,c=v>=5.5?'h4':v>=4.5?'h3':v>=3?'h2':'h1';return `<span class="heat ${c}">+${v.toFixed(1)}%</span>`};
+const life=(r,L)=>{const age=(Date.now()-new Date(r.first_seen))/60000;return {f:Math.max(0,Math.min(1,1-age/(L||27))),left:Math.max(0,Math.round((L||27)-age))}};
+const cool=f=>`<div class="cool${f<.3?' cold':''}" style="--w:${(f*100).toFixed(1)}%"><i></i></div>`;
 const chipv=(l,v)=>chip(`${l} ${v}`,+v>0?'g':+v<0?'r':'');
 /* cumulative P/L sparkline */
 function spark(vals,none,cur){
@@ -331,7 +440,7 @@ function meter(label,note,x,vd,target,showN){
  const [t,c]=V[vd]||['',''],n=x?x.n:0;
  let tr='<div class="track"><div class="ax"></div></div>';
  if(x){const m=Math.max(Math.abs(x.lo),Math.abs(x.hi),.5)*1.15,P=v=>(50+50*v/m).toFixed(2)+'%',bc=x.lo>0?'var(--pos)':x.hi<0?'var(--neg)':'var(--warn)';
-  tr=`<div class="track"><div class="ax"></div><div class="zero" style="left:50%"></div><div class="band" style="left:${P(x.lo)};width:calc(${P(x.hi)} - ${P(x.lo)});background:linear-gradient(90deg,color-mix(in srgb,${bc} 45%,transparent),${bc},color-mix(in srgb,${bc} 45%,transparent))"></div><div class="mean" style="left:${P(x.mean)}"></div><div class="lo" style="left:${P(x.lo)}">${x.lo.toFixed(2)}</div><div class="hi" style="left:${P(x.hi)}">${x.hi.toFixed(2)}</div></div>`}
+  tr=`<div class="track"><div class="ax"></div><div class="zero" style="left:50%"></div><div class="band" style="--bc:${bc};left:${P(x.lo)};width:calc(${P(x.hi)} - ${P(x.lo)});background:linear-gradient(90deg,color-mix(in srgb,${bc} 45%,transparent),${bc},color-mix(in srgb,${bc} 45%,transparent))"></div><div class="mean" style="left:${P(x.mean)}"></div><div class="lo" style="left:${P(x.lo)}">${x.lo.toFixed(2)}</div><div class="hi" style="left:${P(x.hi)}">${x.hi.toFixed(2)}</div></div>`}
  return `<div class="meter"><div class="lab"><b>${label}</b><span>${note}</span>${showN?`<div class="prog"><i class="${n>=target?'full':''}" style="width:${Math.min(100,100*n/target)}%"></i></div><span class="num" style="font-size:11px">${n} / ${target} flags</span>`:`<span class="num" style="display:block;font-size:11px;margin-top:4px">${n} graded flags</span>`}</div>
  ${tr}<div class="verdict ${c}">${x?sg(x.mean,2,'%')+' mean':'–'}<small>${t}</small></div></div>`}
 
@@ -438,13 +547,18 @@ function board(){
  const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[],g=v.signal,pc=x=>E(x)?'–':(x>0?'+':'')+(+x).toFixed(1)+'%';
  const head=lede(paper(),pill(v.running,'Scanner running','Scanner not running'),st.last_poll?`<span>Last poll ${wd(st.last_poll)} <span class="mute">(${ago(st.last_poll)})</span></span>`:'<span>No poll yet</span>',st.credits_used_poll!=null?`<span class="num">${st.credits_used_poll} credits that poll</span>`:'',st.credits_left!=null?`<span class="num">${st.credits_left.toLocaleString()} credits left</span>`:'',st.error?`<span class="err">Failed: ${st.error}</span>`:'');
  const sig=g?`<h2>Is it a real edge yet?</h2><div class="panel" style="padding:4px 16px">${meter('CLV vs sharp close','The main test.',g.clv,g.clv_verdict,g.target,1)}${meter('P/L per flag (ROI)','Much noisier: expect 1,000+ graded flags.',g.pl,g.pl_verdict,g.target,0)}</div><div class="note">The band is the mean ± 1.96 standard errors, in %. The scanner is a reliable signal once the CLV band's lower bound is above 0 with ${g.target}+ flags.</div>`:'';
- const live=wide()?table([['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Game',r=>spt(r.sport)+r.game],['Market',r=>SLM[r.market]||r.market],['Pick',r=>`<b>${slA(r)}</b>`],['Book',r=>(N[r.book]||r.book)+(r.repeat?' '+badge('logged'):'')],['Price',r=>`<b>${odds(r.price)}</b>`,'n'],['Playable to',r=>odds(r.playable_to),'n','Worst price that still clears the flag bar'],['Fair',r=>`${odds(r.fair_odds)} <span class="mute">${r.fair}%</span>`,'n'],['EV',r=>badge('+'+(+r.ev).toFixed(1)+'%','hot'),'n'],['Second source',r=>slAgree(r.confirm,N)],['Book / sharp',r=>`<span class="mute">${r.book_age} / ${r.sharp_age}m</span>`,'n'],['Flagged',r=>`<span class="mute num">${wd(r.first_seen)}</span>`]],b,{empty:'No stale lines right now. The scanner polls every 5 minutes.'})
+ const ML=s.median_life||27;
+ const live=wide()?table([['Pick',r=>`<b>${slA(r)}</b>${r.repeat?' '+badge('logged'):''}<span class="t2">${spt(r.sport)}${r.game} · ${SLM[r.market]||r.market}</span>${cool(life(r,ML).f)}`],['EV',r=>heat(r.ev),'n'],['Price',r=>`<b>${odds(r.price)}</b>`,'n'],['Playable to',r=>odds(r.playable_to),'n','Worst price that still clears the flag bar'],['Fair',r=>`${odds(r.fair_odds)} <span class="mute">${r.fair}%</span>`,'n'],['Book',r=>N[r.book]||r.book],['Start',r=>`<span class="num">${wd(r.commence)}</span><span class="t2 num" style="color:var(--acc)" title="Flagged ${wd(r.first_seen)}">struck ${ago(r.first_seen)}</span>`],['Second source',r=>slAgree(r.confirm,N)],['Book / sharp',r=>`<span class="mute">${r.book_age} / ${r.sharp_age}m</span>`,'n','Minutes since each price last changed']],b,{row:()=>' class="strike"',empty:'No stale lines right now. The scanner polls every 60 seconds.'})
   :b.length?`<div class="slips">${b.map(r=>slip({c:'hot',meta:`${r.sport} · ${wd(r.commence)} · ${SLM[r.market]||r.market}`,badge:badge('+'+(+r.ev).toFixed(1)+'% EV','hot'),who:slA(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book}${r.repeat?' · already logged':''} · ${r.game}</div>`,px:odds(r.price),
    chips:[chip('to '+odds(r.playable_to)),chip(`fair ${odds(r.fair_odds)} (${r.fair}%)`),chip(slAgree(r.confirm,N,1)),chip(`upd ${r.book_age}m`)]})).join('')}</div>`:empty('No stale lines right now.');
  const grp=(first,rows,f)=>rows.length?(wide()?`<h2>By ${first.toLowerCase()}</h2>`:'')+(wide()?table([[first,f],['Flags',r=>r.n,'n'],['Avg EV',r=>pc(r.avg_ev),'n'],['Avg CLV',r=>E(r.avg_clv)?'–':sg(r.avg_clv,2,'%'),'n'],['Beat close',r=>E(r.beat_close)?'–':r.beat_close+'%','n'],['Record',r=>r.graded?r.record:'–','n'],['Units',r=>r.graded?sg(r.units,2):'–','n'],['ROI',r=>E(r.roi)?'–':sg(r.roi,1,'%'),'n'],['Median life',r=>r.median_life!=null?r.median_life+'m':'–','n']],rows)
   :`<div class="list">${rows.map(r=>`<div class="li"><div class="l"><b>${f(r)}</b><div>${r.n} flags · EV ${pc(r.avg_ev)} · lasted ${r.median_life??'–'}m</div><div>${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${E(r.avg_clv)?'–':sg(r.avg_clv,2,'%')}</b><div>${r.beat_close!=null?r.beat_close+'% beat':''}</div></div></div>`).join('')}</div>`):'';
- return head+`<h2>Live now <span class="cnt">${b.length}</span></h2>`+live+sig
-  +`<h2>CLV and P/L</h2>`+kpis([['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),`vs sharp close · ${s.beat_close!=null?s.beat_close+'% beat it':'–'}`],['Units (1u a flag)',s.graded?sg(s.units,2,'u'):'–',s.graded?`${s.record} · ${s.graded} graded`:'none graded'],['ROI',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Flags',`${s.n||0}`,`on started games · ${v.open||0} not started`],['Avg EV at flag',pc(s.avg_ev),null],['Median life',s.median_life!=null?s.median_life+'m':'–','how long a flag lasted']])
+ const top=wide()&&b.length?b.reduce((a,r)=>+r.ev>+a.ev?r:a):null,TL=top&&life(top,ML);
+ const hot=top?`<div class="hot1"><div><div class="k">Hottest right now <span>· ${top.sport} · ${SLM[top.market]||top.market}</span></div><div class="n">${(t=>top.link?`<a class="lnk" href="${top.link}" target="_blank" rel="noopener">${t}</a>`:t)(slPick(top)+(top.market==='h2h'?' ML':''))}</div><div class="g">${top.game} · ${wd(top.commence)} · ${N[top.book]||top.book}${top.repeat?' · already logged':''}</div><div class="t">struck ${ago(top.first_seen)} · <b>${TL.f<.3?'cooling':'about '+TL.left+'m left'}</b> of a typical ${ML}m line</div></div>
+  <div class="r"><div><div class="cap">Price</div><div class="px">${odds(top.price)}</div></div><div class="sts"><div><span class="cap">EV</span><div>${heat(top.ev)}</div></div><div><span class="cap">Fair</span><div>${odds(top.fair_odds)} <span class="mute">${top.fair}%</span></div></div><div><span class="cap">Playable to</span><div>${odds(top.playable_to)}</div></div><div><span class="cap">Second source</span><div>${slAgree(top.confirm,N,1)}</div></div></div></div>${cool(TL.f)}</div>`:'';
+ const legend=wide()&&b.length?`<div class="legend"><span>EV</span>${heat(2.5).replace('+2.5%','2–3%')}${heat(3.5).replace('+3.5%','3–4.5%')}${heat(5).replace('+5.0%','4.5–5.5%')}${heat(6).replace('+6.0%','5.5%+')}<span style="margin-left:8px">Cooling<i class="cl"></i>time left of a typical ${ML}m line</span><span>Playable to = worst price that still clears the bar.</span></div>`:'';
+ return head+hot+`<h2>Live now <span class="cnt">${b.length}</span>${wide()?'<span class="aside">bar = time left before the book moves</span>':''}</h2>`+live+legend+sig
+  +`<h2>CLV and P/L${wide()?' <span class="aside">paper · 1u a flag</span>':''}</h2>`+kpis([['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),`vs sharp close · ${s.beat_close!=null?s.beat_close+'% beat it':'–'}`],['Units (1u a flag)',s.graded?sg(s.units,2,'u'):'–',s.graded?`${s.record} · ${s.graded} graded`:'none graded'],['ROI',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Flags',`${s.n||0}`,`on started games · ${v.open||0} not started`],['Avg EV at flag',pc(s.avg_ev),null],['Median life',s.median_life!=null?s.median_life+'m':'–','how long a flag lasted']])
   +(!wide()&&[v.by_agree,v.by_market,v.by_book].some(x=>x&&x.length)?'<h2>Breakdown</h2>':'')+grp('Second sharp source',v.by_agree||[],r=>r.group)+grp('Market',v.by_market||[],r=>spt(r.sport)+(SLM[r.market]||r.market))+grp('Book',v.by_book||[],r=>N[r.book]||r.book)
   +about(`Pinnacle (game lines: NBA, NFL, NHL, NCAAB, college football; soccer and tennis moneylines, soccer's draw priced in) and FanDuel (NBA 3s, assists, points, rebounds) with the vig taken out, against FanDuel, DraftKings and Fanatics at the same line. A flag needs a second sharp source quoting the same line (game lines: Betfair, Novig or Circa). Flags a price at least ${v.min_ev.game}% (game lines) or ${v.min_ev.prop}% (props) better than fair. <b>Playable to</b> is the worst price that still clears that bar. Polls every 5 minutes; props from 8 hours before tip. NBA, NFL, NHL and college basketball game lines are also checked every 60 seconds at the same three books. Plays are only recommended at FanDuel, DraftKings and Fanatics.<br><b>CLV</b> = the sharp book's last fair price before the start, times the price first flagged, minus 1. Positive means the flag was a real edge, whatever the result. <b>P/L</b> = 1 unit a flag at the price first flagged, graded on the final score (game lines) or ESPN box score (props; a player who sits is void).`,'How the scanner works')}
 
@@ -499,7 +613,7 @@ function kalshi(){
  const k=v.risk||{},s=v.summary||{},R2=v.rules||{},st=v.state||{},o=v.orders||[],N=(D.stale&&D.stale.names)||{};
  const settled=o.filter(r=>r.profit!==''&&r.profit!=null).slice().sort((a,b)=>a.placed_at<b.placed_at?-1:1).map(r=>+r.profit);
  const stat=r=>r.status==='blocked'?badge('blocked','warn')+` <span class="mute">${r.note}</span>`:r.status==='cancelled'?badge('cancelled')+` <span class="mute">${r.note}</span>`:badge(r.status,r.status==='resting'?'open':'');
- const head=lede(`<span class="pill paper">Paper only · no real orders, no Kalshi credentials</span>`,st.last_run?`<span>Last ran ${wd(st.last_run)} <span class="mute">(${ago(st.last_run)})</span></span>`:'<span>Not run yet</span>',`<span class="num">${st.matched_events??'–'} games matched</span>`,st.error?`<span class="err">${st.error}</span>`:'');
+ const head=lede(wide()?paper()+'<span>No real orders, no Kalshi credentials</span>':`<span class="pill paper">Paper only · no real orders, no Kalshi credentials</span>`,st.last_run?`<span>Last ran ${wd(st.last_run)} <span class="mute">(${ago(st.last_run)})</span></span>`:'<span>Not run yet</span>',`<span class="num">${st.matched_events??'–'} games matched</span>`,st.error?`<span class="err">${st.error}</span>`:'');
  const kill=`<div class="kill ${k.killed?'on':''}"><div><b>${k.killed?'Kill switch ON':'Bot is live (paper)'}</b><span>${k.killed?'No new orders, resting orders cancelled.':'Kill switch off. Stopping cancels resting orders and blocks new ones.'}${k.daily_stop?' <span class="err">Daily loss limit hit: no new orders.</span>':''}</span></div>
   ${k.killed?`<button class="kbtn safe" onclick="kkill(false)">Turn kill switch off</button>`:`<button class="kbtn ${KARM?'arm':''}" onclick="kkill(true)">${KARM?'Tap again to stop all orders':'Stop all orders'}</button>`}</div>`;
  const list=wide()?table([['Placed',r=>`<span class="num mute">${wd(r.placed_at)}</span>`],['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Game',r=>spt(r.sport)+r.game],['Pick (Kalshi side)',r=>`<b>${slPick(r)}${r.market==='h2h'?' ML':''}</b><span class="t2">${r.side.toUpperCase()} on "${r.kalshi_title}"</span>`],['Fair',r=>(100*r.fair).toFixed(1)+'%','n'],['Ask',r=>ct(r.ask),'n'],['EV at ask',r=>sg(+r.ask_ev,1,'%'),'n'],['Limit',r=>ct(r.limit),'n'],['Qty',r=>r.qty,'n'],['Filled',r=>r.filled+(+r.maker_qty?` <span class="mute">(${r.maker_qty} resting)</span>`:''),'n'],['Avg cost',r=>ct(r.avg_cost),'n'],['Cost',r=>r.cost!==''?'$'+(+r.cost).toFixed(2):'–','n'],['Status',stat],['CLV',r=>E(r.clv)?'–':sg(+r.clv,2,'%'),'n'],['Result',r=>r.result?badge(r.result,resCls(r.result)):badge('Open','open')],['P/L',r=>usd(r.profit),'n']],o,{empty:'No paper orders yet.'})
