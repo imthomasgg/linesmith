@@ -15,8 +15,10 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   props (pass / rush / rec yards, receptions, pass attempts, completions, pass TDs, rush+rec yards), main lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
   vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
-- A flag needs at least one confirmation source quoting the same line (Thomas, 2026-12-15); it is shown with a check
-  or a cross for whether that source also sees an edge.
+- A flag needs at least one confirmation source quoting the same line (Thomas, 2026-12-15) and, since 2026-12-17,
+  at least one of them showing +EV at the flagged price too (Thomas: "drop the disagree plays"). Each source is still
+  shown with a check or a cross. Plays logged before that where every source disagreed are moved out of the log into
+  DISAGREE_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
 - Flag when EV = fair % x decimal price - 1 is at least MIN_EV (2% game lines, 3% props) and at most MAX_EV
   (bigger gaps are almost always a bad quote or a suspended market). Pre-game only.
 - Every poll the fair price of each logged flag is refreshed until the start, so the last one is the sharp close.
@@ -42,6 +44,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TRACK = os.path.join(HERE, "tracking")
 LOG_CSV = os.path.join(TRACK, "stale_flags.csv")
 OTHER_CSV = os.path.join(TRACK, "stale_flags_other_books.csv")  # plays at books no longer recommended
+DISAGREE_CSV = os.path.join(TRACK, "stale_flags_disagree.csv")  # plays every second sharp source disagreed with
 BOARD = os.path.join(TRACK, "stale_board.json")
 LOG = os.path.join(TRACK, "stale_lines.log")
 KELLY = os.path.join(TRACK, "stale_kelly.json")
@@ -286,8 +289,8 @@ def scan_event(ev, kind, now, targets=None, conf=None):
                 cf = fair(q.get(cb), key)
                 if cf is not None:
                     c[cb] = round(100 * (cf * dec(price) - 1), 1)
-            if not c:  # Thomas, 2026-12-15: needs a second sharp source quoting the same line
-                continue
+            if agree(c) != "yes":  # needs a second sharp source quoting the same line (2026-12-15) that also
+                continue            # shows +EV at this price (Thomas, 2026-12-17: drop the disagree plays)
             mkt, player, name, pt = key
             flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
                           "book_age": now - up, "sharp_age": now - q[sharp][key][1],
@@ -317,28 +320,32 @@ def load_log():
     with open(LOG_CSV, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     retire([r for r in rows if r["book"] not in ALL_TARGETS])
-    return dedupe({r["id"]: r for r in rows
-                   if r["book"] in ALL_TARGETS and json.loads(r.get("confirm") or "{}")})  # no second source: dropped
+    rows = [r for r in rows if r["book"] in ALL_TARGETS]
+    ag = {r["id"]: agree(json.loads(r.get("confirm") or "{}")) for r in rows}
+    retire([r for r in rows if ag[r["id"]] == "no"], DISAGREE_CSV)
+    return dedupe({r["id"]: r for r in rows if ag[r["id"]] == "yes"})  # no second source: dropped
 
 
-def retire(rows):
-    """Plays at books no longer recommended go to OTHER_CSV (merged by id), so the next save_log can't lose them."""
+def retire(rows, path=None):
+    """Plays at books no longer recommended go to OTHER_CSV, plays every second sharp source disagreed with to
+    DISAGREE_CSV (merged by id), so the next save_log can't lose them."""
+    path = path or OTHER_CSV
     if not rows:
         return
     old = {}
-    if os.path.exists(OTHER_CSV):
-        with open(OTHER_CSV, newline="", encoding="utf-8") as f:
+    if os.path.exists(path):
+        with open(path, newline="", encoding="utf-8") as f:
             old = {r["id"]: r for r in csv.DictReader(f)}
     if all(r["id"] in old for r in rows):
         return
     old.update({r["id"]: r for r in rows})
-    tmp = OTHER_CSV + f".{threading.get_ident()}.tmp"
+    tmp = path + f".{threading.get_ident()}.tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=COLS)
         w.writeheader()
         for r in sorted(old.values(), key=lambda r: r["first_seen"]):
             w.writerow({c: r.get(c, "") for c in COLS})
-    os.replace(tmp, OTHER_CSV)
+    os.replace(tmp, path)
 
 
 def save_log(rows):
@@ -614,8 +621,8 @@ def alert(new):
     """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
     Webhook: STALE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be
     set without root or a restart), else the server's DISCORD_WEBHOOK.
-    Only plays where a second sharp source agrees (shows +EV at this price) are sent (Thomas, 2026-12-16);
-    the others are still logged, graded and shown on the dashboard."""
+    Only plays where a second sharp source agrees (shows +EV at this price) are sent (Thomas, 2026-12-16); since
+    2026-12-17 the scanner doesn't flag the others at all, so this filter is only a guard."""
     url = os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
     new = [r for r in new or [] if agree(r.get("confirm")) == "yes"]
     if not url or not new:
@@ -1036,10 +1043,7 @@ def view(now=None):
     rows = list(load_log().values())
     for r in rows:
         r["confirm"] = json.loads(r["confirm"] or "{}") if isinstance(r.get("confirm"), str) else r.get("confirm")
-        r["agree"] = agree(r["confirm"])
         r["playable_to"] = playable(float(r["fair"]), r["kind"]) if _f(r.get("fair")) else None
-    for x in board:
-        x["agree"] = agree(x["confirm"])
     done = [r for r in rows if ts(r["commence"]) <= now]  # started: close is final
     groups = {}
     for r in done:
@@ -1054,14 +1058,11 @@ def view(now=None):
              "units": round(sum(_f(r["profit"]) for r in mrows), 2), "graded": len(mrows)}
     day = et(now).strftime("%Y-%m-%d")  # today, Eastern; a play counts on the day its game started
     today = dict(label=et(now).strftime("%a %b %-d"), **summarise([r for r in rows if et(ts(r["commence"])).strftime("%Y-%m-%d") == day]))
-    lab = {"yes": "A second sharp source agrees", "no": "Second sharp sources disagree", "": "No second source"}
-    by_agree = [dict(group=lab[k], **summarise([r for r in done if r["agree"] == k])) for k in ("yes", "no", "")]
     return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
             "min_ev": {k: 100 * v for k, v in MIN_EV.items()},
             "summary": summarise(done), "logged_summary": summarise(rows), "signal": signal(done), "open": len(rows) - len(done),
             "by_market": sorted([dict(sport=s, market=m, **summarise(g)) for (s, m), g in groups.items()],
                                 key=lambda x: -x["n"]),
-            "by_agree": [x for x in by_agree if x["n"]],
             "by_book": sorted([dict(book=k, **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
             "logged": len(rows), "month": month, "today": today, "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
 
