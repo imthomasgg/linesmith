@@ -861,11 +861,55 @@ def ndx_loop():
         time.sleep(max(5, NDX_EVERY - (time.time() - t0)))
 
 
+SCALED = os.path.join(S.TRACK, "kalshi_maker_scaled.json")
+CUTOVER = "2026-12-17T18:53"  # orders placed before this were sized for the $30,000 bankroll (100 contracts)
+MAKER_SIZE = ("filled", "cost", "fees", "opt_filled", "opt_cost", "payout", "profit", "opt_profit")
+NDX_SIZE = ("qty", "fees", "cost", "payout", "profit")
+
+
+def migrate_scale(now=None):
+    """Once (marker file SCALED): every order placed before CUTOVER at the old 100-contract size is scaled by QTY / 100
+    (3/100 at $1,000), fills, cost, fees and P/L alike, so the whole paper record reads at the $1,000 bankroll (Thomas,
+    2026-12-17: "scale everything on the paper track to match"). ROI and win rates don't change. Resting orders end
+    at QTY contracts. Runs before the threads start, so nothing else writes the files meanwhile."""
+    if QTY >= 100 or os.path.exists(SCALED):
+        return None
+    f, now, fx = QTY / 100, now or clock(), lambda v: round(num(v) * QTY / 100, 4) if v not in ("", None) else v
+    rows, nrows, n, nn = load(), load(NDX_ORDERS), 0, 0
+    for r in rows.values():
+        if r["placed_at"] >= CUTOVER:
+            continue
+        for c in MAKER_SIZE:
+            r[c] = fx(r.get(c))
+        r["qty"] = QTY if r["status"] == "resting" else fx(r["qty"])
+        n += 1
+    for r in nrows.values():
+        if r["placed_at"] >= CUTOVER:
+            continue
+        for c in NDX_SIZE:
+            r[c] = fx(r.get(c))
+        nn += 1
+    if rows:
+        save(rows)
+    if nrows:
+        save(nrows, NDX_ORDERS, NDX_COLS)
+    act(now, "all", "scale", factor=f, maker_orders=n, ndx_entries=nn, why=f"bankroll ${BANKROLL:,.0f}")
+    with open(SCALED, "w", encoding="utf-8") as fo:
+        json.dump({"t": S.iso(now), "factor": f, "maker_orders": n, "ndx_entries": nn}, fo)
+    return n, nn
+
+
 def start():
     """Starts both threads, only when KALSHI_MAKER_ON=1. Returns whether it started them."""
     if not on():
         S.log("kalshi maker paper: off (KALSHI_MAKER_ON is not 1), not started")
         return False
+    try:
+        m = migrate_scale()
+        if m:
+            S.log(f"kalshi maker paper: scaled {m[0]} orders and {m[1]} Nasdaq entries to the ${BANKROLL:,.0f} bankroll")
+    except Exception as e:
+        S.log(f"kalshi maker paper: scale migration failed: {e}")
     S.log("kalshi maker paper: start")
     threading.Thread(target=loop, daemon=True, name="kalshi_maker").start()
     threading.Thread(target=ndx_loop, daemon=True, name="kalshi_ndx").start()

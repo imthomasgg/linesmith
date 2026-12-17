@@ -447,3 +447,24 @@ assert M.rescale(rs, 0) == 2
 assert (rs["a"]["qty"], rs["b"]["qty"], rs["c"]["qty"], rs["d"]["qty"]) == (3, 7, "100", "3"), rs
 assert M.rescale(rs, 0) == 0
 print("rescale ok")
+
+# ---- one-time scale of the old 100-contract record to $1,000 (x 3/100): fills, cost, P/L; resting ends at QTY; once only
+M.ORDERS, M.NDX_ORDERS, M.SCALED = (os.path.join(tmp, f) for f in ("so.csv", "sn.csv", "scaled.json"))
+M.QTY = 3
+old = {"w": dict(id="w", strategy="fav_maker_no", placed_at="2026-12-17T14:09:00Z", status="filled", qty="100", filled="100",
+                 cost="96.0", fees="0", opt_filled="100", opt_cost="96.0", payout="100", profit="4.0", opt_profit="4.0", result="win"),
+       "p": dict(id="p", strategy="fav_maker_no", placed_at="2026-12-17T15:00:00Z", status="resting", qty="28", filled="27.35",
+                 cost="26.0", fees="0", opt_filled="", opt_cost="", payout="", profit="", opt_profit=""),
+       "n": dict(id="n", strategy="fav_maker_no", placed_at="2026-12-17T19:10:00Z", status="resting", qty="3", filled="0",
+                 cost="0", fees="0", opt_filled="0", opt_cost="0", payout="", profit="", opt_profit="")}
+M.save(old)
+M.save({"x": dict(id="x", strategy="ndx_hourly", placed_at="2026-12-17T16:00:00Z", qty="100", shown="400", fees="1.68",
+                  cost="41.68", payout="0", profit="-41.68", result="loss")}, M.NDX_ORDERS, M.NDX_COLS)
+assert M.migrate_scale(0) == (2, 1)
+o, nx = M.load(), M.load(M.NDX_ORDERS)
+assert (float(o["w"]["qty"]), float(o["w"]["filled"]), float(o["w"]["cost"]), float(o["w"]["profit"])) == (3, 3, 2.88, 0.12), o["w"]
+assert (float(o["p"]["qty"]), float(o["p"]["filled"]), o["p"]["profit"]) == (3, 0.8205, ""), o["p"]
+assert (o["n"]["qty"], o["n"]["filled"]) == ("3", "0"), o["n"]  # placed after the cutover: untouched
+assert (float(nx["x"]["qty"]), float(nx["x"]["cost"]), float(nx["x"]["profit"]), nx["x"]["shown"]) == (3, 1.2504, -1.2504, "400")
+assert M.migrate_scale(0) is None and float(M.load()["w"]["qty"]) == 3  # marker: never twice
+print("scale ok")
