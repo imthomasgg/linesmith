@@ -825,12 +825,12 @@ def tick(state, rows, ctx, now=None):
 
 def prewarm(ctx, now):
     """Cache box scores for teams playing today (and tomorrow) so a scratch is evaluated in seconds."""
-    teams = ctx.setdefault("teams", {})
+    teams, warm = ctx.setdefault("teams", {}), ctx.setdefault("warm_at", {})
     for g in list(ctx.get("games", [])):
         for tid in (g["home_id"], g["away_id"]):
-            if tid not in teams or now - ctx.setdefault("warm_at", {}).get(tid, 0) > 6 * 3600:
+            if tid not in teams or now - warm.get(tid, 0) > 6 * 3600:
                 teams[tid] = team_games(tid, now)
-                ctx["warm_at"][tid] = now
+                warm[tid] = now
     ST["prewarm"] = {"teams": len(teams), "at": S.iso(now)}
 
 
@@ -911,7 +911,7 @@ def signal(rs):
         if x["lo"] > 0:
             return "positive" if x["n"] >= SIGNAL_N else "positive_early"
         if x["hi"] < 0:
-            return "negative"
+            return "negative" if x["n"] >= SIGNAL_N else "negative_early"
         return "not_yet"
     return {"target": SIGNAL_N, "clv": c, "pl": p, "clv_verdict": verdict(c), "pl_verdict": verdict(p)}
 
