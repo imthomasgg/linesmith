@@ -2,20 +2,24 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Linesmith"><meta name="theme-color" content="#0b0c0f">
-<title>Linesmith</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ffc53d'/%3E%3Cstop offset='1' stop-color='%23ff5f2e'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='32' height='32' rx='8' fill='url(%23g)'/%3E%3Cpath d='M7 21l6-6 4 4 8-9' fill='none' stroke='%23140d05' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="apple-mobile-web-app-title" content="Linesmith"><meta name="theme-color" content="#0D0C0B">
+<title>Linesmith Bets</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M5 0H27L32 5V27L27 32H5L0 27V5Z' fill='%23FF5A1F'/%3E%3Cpath d='M9.5 8V19Q9.5 21.5 12 21.5H20Q22.5 21.5 22.5 19V18Q22.5 15.5 20 15.5H17Q14.5 15.5 14.5 13V12Q14.5 9.5 17 9.5H20' fill='none' stroke='%230D0C0B' stroke-width='3'/%3E%3Cpath d='M20 9.5H24' fill='none' stroke='%23FFF3E6' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
 <style>
-/* Linesmith: "forge" theme. Dark by default; light follows the system or the toggle. No external files, so it loads instantly. */
-:root{--bg:#0b0c0f;--s1:#131519;--s2:#191c21;--s3:#20232a;--line:#23262d;--line2:#30343c;--ink:#f2f0ea;--ink2:#c8c5bc;--mute:#8a8e97;--dim:#5b5f68;
- --acc:#ffb224;--acc2:#ff6236;--pos:#3ddc8c;--neg:#ff5b6b;--warn:#ffc857;--info:#7fa8ff;--glow:rgba(255,150,40,.10);--dot:rgba(255,255,255,.035);
+/* Linesmith Bets brand: colours and fonts from the brand kit. Dark by default; light follows the system or the toggle.
+   Fonts: Archivo (titles), Inter Tight (text), JetBrains Mono (numbers, labels); system fonts stand in until they load. */
+:root{--bg:#0D0C0B;--s1:#171513;--s2:#1E1B18;--s3:#26221F;--line:#2B2723;--line2:#3A342F;--ink:#EDE8DF;--ink2:#CFC8BD;--mute:#A39C92;--dim:#6E675F;
+ --acc:#FF5A1F;--acc2:#FFB224;--pos:#4FE3A8;--neg:#FF6B7A;--warn:#FFB224;--info:#8FB3FF;--glow:rgba(255,90,31,.09);--dot:rgba(237,232,223,.035);
  --sh:0 1px 0 rgba(255,255,255,.03) inset,0 10px 30px -12px rgba(0,0,0,.6);
- --sans:"Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;color-scheme:dark}
-:root[data-theme=light]{--bg:#f4f1ea;--s1:#fffdf8;--s2:#f3efe6;--s3:#ebe6db;--line:#e6e0d3;--line2:#d8d1c2;--ink:#1a1915;--ink2:#3d3a33;--mute:#77726a;--dim:#a39d92;
- --acc:#e48a00;--acc2:#e0501c;--pos:#0e9a5e;--neg:#d6364a;--warn:#b7791f;--info:#2f62d8;--glow:rgba(255,160,40,.16);--dot:rgba(0,0,0,.045);
+ --sans:"Inter Tight","Inter",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+ --display:"Archivo","Arial Black",Impact,sans-serif;color-scheme:dark}
+:root[data-theme=light]{--bg:#EDE8DF;--s1:#F7F4EE;--s2:#EFEAE2;--s3:#E4DED3;--line:#DDD6CB;--line2:#C9C1B4;--ink:#0D0C0B;--ink2:#2E2A26;--mute:#5E5850;--dim:#948C81;
+ --acc:#E8480C;--acc2:#E39400;--pos:#0E8A5F;--neg:#C4283E;--warn:#A86A00;--info:#2F5FC4;--glow:rgba(255,90,31,.10);--dot:rgba(13,12,11,.045);
  --sh:0 1px 2px rgba(40,30,10,.05),0 8px 24px -12px rgba(40,30,10,.18);color-scheme:light}
-@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#f4f1ea;--s1:#fffdf8;--s2:#f3efe6;--s3:#ebe6db;--line:#e6e0d3;--line2:#d8d1c2;--ink:#1a1915;--ink2:#3d3a33;--mute:#77726a;--dim:#a39d92;
- --acc:#e48a00;--acc2:#e0501c;--pos:#0e9a5e;--neg:#d6364a;--warn:#b7791f;--info:#2f62d8;--glow:rgba(255,160,40,.16);--dot:rgba(0,0,0,.045);
+@media (prefers-color-scheme:light){:root:not([data-theme=dark]){--bg:#EDE8DF;--s1:#F7F4EE;--s2:#EFEAE2;--s3:#E4DED3;--line:#DDD6CB;--line2:#C9C1B4;--ink:#0D0C0B;--ink2:#2E2A26;--mute:#5E5850;--dim:#948C81;
+ --acc:#E8480C;--acc2:#E39400;--pos:#0E8A5F;--neg:#C4283E;--warn:#A86A00;--info:#2F5FC4;--glow:rgba(255,90,31,.10);--dot:rgba(13,12,11,.045);
  --sh:0 1px 2px rgba(40,30,10,.05),0 8px 24px -12px rgba(40,30,10,.18);color-scheme:light}}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--sans);-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
@@ -23,15 +27,17 @@ body{background-image:radial-gradient(700px 380px at 0% 0%,var(--glow),transpare
 a{color:inherit}button{font:inherit;color:inherit}
 .num,.mono{font-family:var(--mono);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
 .pos{color:var(--pos)}.neg{color:var(--neg)}.warn{color:var(--warn)}.mute{color:var(--mute)}.err{color:var(--neg)}
-.cap{font-size:10.5px;font-weight:650;letter-spacing:.13em;text-transform:uppercase;color:var(--mute)}
+.cap{font-family:var(--mono);font-size:10.5px;font-weight:500;letter-spacing:.13em;text-transform:uppercase;color:var(--mute)}
 
 /* ---------- shell */
 .app{display:grid;grid-template-columns:248px 1fr;min-height:100vh}
 .side{position:sticky;top:0;height:100vh;overflow:auto;padding:22px 14px 18px;border-right:1px solid var(--line);background:color-mix(in srgb,var(--s1) 70%,transparent);backdrop-filter:blur(10px);display:flex;flex-direction:column;gap:18px}
 .brand{display:flex;align-items:center;gap:10px;padding:0 8px}
-.mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,#ffc53d,var(--acc2));display:grid;place-items:center;box-shadow:0 6px 18px -6px color-mix(in srgb,var(--acc2) 70%,transparent);flex:none}
-.mark svg{width:18px;height:18px;fill:none;stroke:#160d03;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
-.word{font-weight:800;font-size:17px;letter-spacing:-.02em}.word i{font-style:normal;font-family:var(--mono);font-weight:500;font-size:11px;color:var(--mute);margin-left:4px;letter-spacing:0}
+.mark{width:30px;height:30px;flex:none}
+.mark svg{width:100%;height:100%;display:block}
+.word{display:flex;flex-direction:column;align-items:flex-end;line-height:1}
+.word b{font-family:var(--display);font-weight:800;font-stretch:125%;font-size:19px;letter-spacing:-.01em}
+.word i{font-style:normal;font-family:var(--mono);font-weight:700;font-size:9px;letter-spacing:.42em;margin:3px -.42em 0 0;color:var(--acc)}
 .nav-g{display:flex;flex-direction:column;gap:2px}
 .nav-h{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:10px;font-weight:650;color:var(--ink2);cursor:pointer;border:0;background:none;text-align:left;width:100%}
 .nav-h svg{width:17px;height:17px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;color:var(--mute)}
@@ -59,7 +65,7 @@ a{color:inherit}button{font:inherit;color:inherit}
 .top{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px}
 .crumb{font-size:12px;color:var(--mute);margin-bottom:4px}
 .crumb b{color:var(--acc);font-weight:650}
-h1{margin:0;font-size:30px;line-height:1.1;font-weight:800;letter-spacing:-.03em}
+h1{margin:0;font-family:var(--display);font-size:30px;line-height:1.05;font-weight:800;font-stretch:125%;text-transform:uppercase;letter-spacing:-.01em}
 .upd{font-family:var(--mono);font-size:11.5px;color:var(--mute);white-space:nowrap}
 .subnav,.tabbar,.mtop{display:none}
 
@@ -69,7 +75,7 @@ h1{margin:0;font-size:30px;line-height:1.1;font-weight:800;letter-spacing:-.03em
 .pill .dot{margin-right:7px}
 .pill.on{color:var(--pos);border-color:color-mix(in srgb,var(--pos) 30%,transparent);background:color-mix(in srgb,var(--pos) 9%,transparent)}
 .pill.off{color:var(--neg);border-color:color-mix(in srgb,var(--neg) 30%,transparent);background:color-mix(in srgb,var(--neg) 9%,transparent)}
-.pill.paper{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 30%,transparent);background:color-mix(in srgb,var(--acc) 8%,transparent)}
+.pill.paper{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 35%,transparent);background:color-mix(in srgb,var(--warn) 8%,transparent)}
 .sep{width:3px;height:3px;border-radius:50%;background:var(--dim)}
 .kpis{display:grid;grid-template-columns:repeat(var(--c,4),minmax(0,1fr));border:1px solid var(--line);border-radius:16px;background:var(--s1);box-shadow:var(--sh);overflow:hidden;margin-bottom:18px}
 .kpi{padding:14px 16px 13px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);margin:0 -1px -1px 0;min-width:0}
@@ -113,7 +119,7 @@ h2::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--li
 /* tables */
 .tbl{border:1px solid var(--line);border-radius:16px;background:var(--s1);box-shadow:var(--sh);overflow:auto;max-height:78vh}
 table{width:100%;border-collapse:separate;border-spacing:0;font-size:13px}
-th{position:sticky;top:0;z-index:1;background:var(--s2);text-align:left;font-size:10.5px;font-weight:650;letter-spacing:.11em;text-transform:uppercase;color:var(--mute);padding:10px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th{position:sticky;top:0;z-index:1;background:var(--s2);text-align:left;font-family:var(--mono);font-size:10.5px;font-weight:500;letter-spacing:.11em;text-transform:uppercase;color:var(--mute);padding:10px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:9px 10px;border-bottom:1px solid var(--line);white-space:nowrap;vertical-align:middle}
 tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:color-mix(in srgb,var(--acc) 4%,transparent)}
@@ -191,8 +197,8 @@ tr.click{cursor:pointer}
  .mtop{display:flex;position:sticky;top:0;z-index:20;margin:0 -12px;padding:calc(env(safe-area-inset-top) + 10px) 14px 8px;align-items:center;justify-content:space-between;gap:10px;
   background:color-mix(in srgb,var(--bg) 78%,transparent);backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4)}
  .mtop .t{display:flex;align-items:center;gap:10px;min-width:0}
- .mtop .mark{width:28px;height:28px;border-radius:8px}
- .mtop h1{font-size:24px}
+ .mtop .mark{width:28px;height:28px}
+ .mtop h1{font-size:21px}
  .mtop .upd{font-size:10.5px;margin-top:1px}
  .subnav{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;position:sticky;top:calc(env(safe-area-inset-top) + 58px);z-index:19;margin:0 -12px 12px;padding:4px 12px 10px;
   background:linear-gradient(var(--bg) 70%,transparent)}
@@ -219,21 +225,126 @@ tr.click{cursor:pointer}
  .search{max-width:none}
  .kill{padding:12px 14px}.kbtn{width:100%}
 }
+/* ---------- desktop (960px+): Linesmith Bets layout. The phone view above stays as it was. */
+.brand-sub,.foot,.upd small{display:none}
+@media (min-width:960px){
+ body{background-image:repeating-linear-gradient(180deg,transparent 0 31px,color-mix(in srgb,var(--ink) 3.5%,transparent) 31px 32px);background-size:auto;background-attachment:scroll}
+ .app{grid-template-columns:252px 1fr}
+ .side{background:var(--bg);backdrop-filter:none;border-right:0;padding:24px 14px 18px;gap:18px}
+ .main{border-left:1px solid var(--line);padding:30px 36px 40px}
+ .brand{gap:9px;padding:0 6px}.mark{width:24px;height:24px}.word b{font-size:20px}
+ .brand-sub{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);padding:0 6px;margin-top:-8px}
+ #sidenav{gap:16px!important}
+ .nav-h{padding:6px 10px;font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--mute)}
+ .nav-h svg{display:none}.nav-h:hover{color:var(--ink)}.nav-h.on{color:var(--acc)}
+ .nav-s{margin-left:0;padding:8px 10px 8px 12px;border-left:0;border-radius:10px;color:var(--ink2);font-size:14px;font-weight:500}
+ .nav-s:hover{background:var(--s1)}
+ .nav-s.on{background:var(--s2);font-weight:600;padding-left:26px;box-shadow:inset 0 0 0 1px var(--line)}
+ .nav-s.on::before{left:12px;top:50%;bottom:auto;width:6px;height:6px;margin-top:-3px;border-radius:50%;background:var(--acc)}
+ .cnt{background:none;border:1px solid var(--line2);border-radius:4px;padding:0 6px;line-height:18px;min-width:20px;text-align:center}
+ .nav-s.on .cnt{color:#0D0C0B;background:var(--acc);border-color:var(--acc)}
+ .sys{border-radius:16px;padding:14px;gap:9px;box-shadow:none}
+ .sys .cap{font-size:10.5px}
+ .btn{background:transparent;padding:8px 12px;font-weight:600;color:var(--ink)}.btn:hover{border-color:var(--mute)}
+ .crumb{font-family:var(--mono);font-size:12.5px;margin-bottom:9px}.crumb b{font-weight:500}
+ h1{font-size:40px;line-height:.92}
+ .upd{text-align:right;font-size:12px}
+ .upd small{display:block;font-family:var(--sans);font-size:13px;color:var(--ink2);margin-top:4px}
+ .foot{display:flex;justify-content:space-between;gap:10px 24px;flex-wrap:wrap;margin-top:44px;padding-top:16px;border-top:1px solid var(--line);font-size:12px;color:var(--mute)}
+ .lede{margin:-2px 0 20px}
+ .pill{border-radius:4px;font-weight:500;font-size:12.5px;background:var(--s1);border-color:var(--line);color:var(--ink2)}
+ .pill.on{color:var(--ink);background:var(--s1);border-color:var(--line)}
+ .pill.off{background:var(--s1)}
+ .pill.paper{font-family:var(--mono);font-weight:700;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--warn);border-color:var(--warn);background:transparent;padding:3px 8px}
+ .kpis{border:0;background:none;box-shadow:none;overflow:visible;gap:10px}
+ .kpi{position:relative;overflow:hidden;border:1px solid var(--line);border-radius:16px;background:var(--s1);margin:0;padding:15px 16px 14px}
+ .kpi .v{font-size:26px;font-weight:500;margin:9px 0 5px;line-height:1.05}.kpi .s{font-size:12px}
+ .kpi.hero{background:var(--s1)}
+ .kpi.hero::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--acc)}
+ .kpi.spark{grid-template-columns:190px 1fr;column-gap:22px}
+ .cap{font-size:11px;letter-spacing:.14em}
+ .grid2{gap:10px}
+ h2{font-size:18px;letter-spacing:-.015em;margin:34px 0 12px}
+ h2::after{background:var(--line)}
+ h2 .aside{order:2;font-family:var(--mono);font-size:11.5px;font-weight:400;letter-spacing:0;color:var(--mute)}
+ h2:has(.aside)::after{order:1}
+ .panel{box-shadow:none}
+ .about{border-radius:10px;background:transparent}
+ .about summary{font-family:var(--mono);font-size:11.5px;letter-spacing:.1em;text-transform:uppercase;font-weight:500;gap:9px}
+ .about summary::before{border-right-color:var(--acc);border-bottom-color:var(--acc)}
+ .tbl+.about,.list+.about{margin-top:14px}
+ .note{font-size:12.5px}
+ .seg{border-radius:10px;background:var(--s1)}.seg button{border-radius:7px;font-weight:600}.seg button.on{background:var(--s3);box-shadow:none}
+ .search input{background:var(--s2);border-color:var(--line)}
+ .chipset button{border-radius:4px;font-family:var(--mono);font-size:11.5px;font-weight:500;letter-spacing:.06em;text-transform:uppercase;color:var(--ink2)}
+ .chipset button.on{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+ .tbl{box-shadow:none}
+ table{font-size:13.5px}
+ th{background:var(--s1);letter-spacing:.14em;padding:13px 12px 11px}
+ td{padding:11px 12px}td.n{font-size:13px}
+ tbody tr:hover td,tr.sel td{background:var(--s2)}
+ .sp{background:none;border:1px solid var(--line2);border-radius:4px;font-size:10px;font-weight:700;letter-spacing:.06em;padding:1px 5px;margin-right:7px}
+ .badge{font-family:var(--mono);letter-spacing:.1em;border-radius:4px;padding:2px 7px;background:none;border:1px solid var(--line2)}
+ .badge.win{background:none;border-color:color-mix(in srgb,var(--pos) 45%,transparent)}
+ .badge.loss{background:none;border-color:color-mix(in srgb,var(--neg) 45%,transparent)}
+ .badge.open{background:none;border-color:color-mix(in srgb,var(--info) 45%,transparent)}
+ .badge.hot{background:none;border-color:var(--acc)}
+ .badge.warn{background:none;border-color:color-mix(in srgb,var(--warn) 50%,transparent)}
+ .lnk{border-bottom-color:color-mix(in srgb,var(--info) 55%,transparent)}.lnk:hover{color:var(--info)}.lnk::after{color:var(--info)}
+ .meter{gap:22px;padding:18px 8px}.meter .lab b{font-size:15px}
+ .track .ax{height:1px}.track .band{background:var(--bc)!important;border-radius:2px;opacity:1;height:11px}
+ .track .mean{width:3px;border-radius:1px;transform:translateX(-1.5px)}
+ .prog{height:4px;border-radius:2px;background:var(--s3);margin:10px 0 7px}.prog i{background:var(--acc);border-radius:0}.prog i.full{background:var(--pos)}
+ .verdict{font-family:var(--mono);font-size:15px;font-weight:700}.verdict small{font-family:var(--sans);font-size:12.5px;margin-top:3px}
+ .kill,.kill.on{background:var(--s1);border:1px solid var(--line)}
+ .kill.on{border-color:color-mix(in srgb,var(--neg) 55%,var(--line))}
+ .kbtn{border:1px solid var(--neg);background:transparent;color:var(--neg);font-weight:600;border-radius:10px}
+ .kbtn:hover,.kbtn.arm{background:var(--neg);color:#0D0C0B}
+ .kbtn.arm{background:repeating-linear-gradient(135deg,var(--neg) 0 10px,color-mix(in srgb,var(--neg) 70%,#000) 10px 20px)}
+ .kbtn.safe{background:var(--acc);border-color:var(--acc);color:#0D0C0B}
+ /* heat = EV size on the brand's heat ramp */
+ .heat{display:inline-block;font-family:var(--mono);font-size:12px;font-weight:700;border-radius:4px;padding:2px 7px;min-width:58px;text-align:center}
+ .heat.h1{background:#3B1608;color:#FF8A5C}.heat.h2{background:#9A2E0C;color:#FFE7B0}.heat.h3{background:#FF5A1F;color:#0D0C0B}.heat.h4{background:#FFB224;color:#0D0C0B}
+ /* cooling bar: drains from hot to slag as a line ages toward the typical (median) life */
+ .cool{position:absolute;left:0;right:0;bottom:0;height:3px;background:color-mix(in srgb,var(--dim) 30%,transparent);pointer-events:none}
+ .cool i{display:block;height:100%;width:var(--w);background:linear-gradient(90deg,#9A2E0C,#FF5A1F 65%,#FFB224)}
+ .cool.cold i{background:var(--dim)}
+ tr.strike{position:relative}
+ .legend{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:10px 2px 0;font-size:12px;color:var(--mute)}
+ .legend .heat{min-width:0;font-size:11px;padding:1px 6px}
+ .legend .cl{display:inline-block;width:64px;height:3px;background:linear-gradient(90deg,var(--dim),#9A2E0C,#FF5A1F 65%,#FFB224);vertical-align:middle;margin:0 6px}
+ /* hottest strike panel on the live board */
+ .hot1{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 36px;align-items:center;border:1px solid var(--line);border-radius:16px;background:var(--s1);padding:22px 26px 25px;margin:0 0 26px}
+ .hot1 .k{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--acc)}
+ .hot1 .k span{color:var(--mute)}
+ .hot1 .n{font-family:var(--display);font-weight:800;font-stretch:125%;text-transform:uppercase;font-size:30px;line-height:1;letter-spacing:-.01em;margin:12px 0 9px}
+ .hot1 .n .lnk::after{font-size:.6em}
+ .hot1 .g{font-size:14px;color:var(--ink2)}
+ .hot1 .t{margin-top:14px;font-family:var(--mono);font-size:12px;color:var(--mute)}.hot1 .t b{color:var(--acc2);font-weight:500}
+ .hot1 .r{display:flex;align-items:center;gap:34px}
+ .hot1 .px{font-family:var(--mono);font-size:60px;font-weight:500;letter-spacing:-.04em;line-height:.9;margin-top:8px}
+ .hot1 .sts{display:grid;grid-template-columns:repeat(2,auto);gap:14px 30px}
+ .hot1 .sts div div{font-family:var(--mono);font-size:15px;margin-top:6px;white-space:nowrap}
+ .hot1 .sts .cap{font-size:10px}
+ .hot1 .cool{height:4px}
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
 <div class="app">
  <aside class="side">
-  <div class="brand"><div class="mark"><svg viewBox="0 0 24 24"><path d="M4 16l5-5 3.5 3.5L20 7"/></svg></div><div class="word">linesmith<i>/model</i></div></div>
+  <div class="brand"><div class="mark"><svg viewBox="0 0 64 64" role="img" aria-label="Linesmith Bets"><path d="M10 0H54L64 10V54L54 64H10L0 54V10Z" fill="#FF5A1F"/><g transform="translate(13 13) scale(.6)" fill="none" stroke-width="11"><path d="M10 4V46Q10 54 18 54H46Q54 54 54 46V40Q54 32 46 32H34Q26 32 26 24V18Q26 10 34 10H44" stroke="#0D0C0B"/><path d="M44 10H60" stroke="#FFF3E6"/></g></svg></div><div class="word"><b>LINESMITH</b><i>BETS</i></div></div>
+  <div class="brand-sub">The Forge · Dashboard</div>
   <div id="sidenav" style="display:flex;flex-direction:column;gap:14px"></div>
   <div class="sys" id="sys"></div>
   <div class="tools"><button class="btn" id="rf1" onclick="refresh(true)"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>Refresh</button><button class="btn" onclick="cycleTheme()" id="th1"></button></div>
  </aside>
  <div class="main">
-  <div class="mtop"><div class="t"><div class="mark"><svg viewBox="0 0 24 24"><path d="M4 16l5-5 3.5 3.5L20 7"/></svg></div><div style="min-width:0"><h1 id="mtitle">NBA</h1><div class="upd" id="mupd"></div></div></div>
+  <div class="mtop"><div class="t"><div class="mark"><svg viewBox="0 0 64 64" role="img" aria-label="Linesmith Bets"><path d="M10 0H54L64 10V54L54 64H10L0 54V10Z" fill="#FF5A1F"/><g transform="translate(13 13) scale(.6)" fill="none" stroke-width="11"><path d="M10 4V46Q10 54 18 54H46Q54 54 54 46V40Q54 32 46 32H34Q26 32 26 24V18Q26 10 34 10H44" stroke="#0D0C0B"/><path d="M44 10H60" stroke="#FFF3E6"/></g></svg></div><div style="min-width:0"><h1 id="mtitle">NBA</h1><div class="upd" id="mupd"></div></div></div>
    <div class="tools"><button class="btn icon" onclick="cycleTheme()" id="th2" aria-label="Theme"></button><button class="btn icon" id="rf2" onclick="refresh(true)" aria-label="Refresh"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div></div>
-  <div class="top"><div><div class="crumb" id="crumb"></div><h1 id="title"></h1></div><div class="upd" id="upd"></div></div>
+  <div class="top"><div><div class="crumb" id="crumb"></div><h1 id="title"></h1></div><div class="upd"><span id="upd"></span><small>Strike while the line is hot.</small></div></div>
   <nav class="subnav" id="subnav"></nav>
   <main id="view"><div class="skel"></div><div class="skel" style="height:300px"></div></main>
+  <footer class="foot"><span>Paper-tracked. Every play graded against the close, win or lose.</span><span>21+ · Gambling problem? Call 1-800-GAMBLER.</span></footer>
  </div>
  <nav class="tabbar" id="tabbar"></nav>
 </div>
@@ -245,7 +356,7 @@ const IC={
  stale:'<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M14 7h6v6"/></svg>'};
 const ROUTES={
  nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['fade','Spread fade']]},
- stale:{label:'Stale lines',subs:[['board','Live board'],['log','Logged'],['scratch','Late scratch'],['kalshi','Kalshi bot']]}};
+ stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['scratch','Late scratch'],['kalshi','Kalshi bot']]}};
 const SUBTITLE={threes:'3-pointer model',live:'Live favourites',fade:'Kalshi spread fade',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',kalshi:'Kalshi paper bot'};
 let R=parseRoute();
 function parseRoute(){
@@ -309,14 +420,18 @@ function slip(x){return `<div class="slip ${x.c||''}"><div class="hd"><div class
  <div class="main2"><div class="who">${x.who}</div><div class="px">${x.px??''}</div></div>${(x.sub||[]).filter(Boolean).map(s=>`<div class="sub">${s}</div>`).join('')}</div>
  ${x.chips&&x.chips.filter(Boolean).length?`<div class="ft">${x.chips.filter(Boolean).join('')}</div>`:''}</div>`}
 const chip=(t,c)=>`<span class="chip ${c||''}">${t}</span>`;
+/* desktop live board: heat = EV size on the heat ramp; cooling bar = share of a typical line's life (median) still left */
+const heat=ev=>{const v=+ev,c=v>=5.5?'h4':v>=4.5?'h3':v>=3?'h2':'h1';return `<span class="heat ${c}">+${v.toFixed(1)}%</span>`};
+const life=(r,L)=>{const age=(Date.now()-new Date(r.first_seen))/60000;return {f:Math.max(0,Math.min(1,1-age/(L||27))),left:Math.max(0,Math.round((L||27)-age))}};
+const cool=f=>`<div class="cool${f<.3?' cold':''}" style="--w:${(f*100).toFixed(1)}%"><i></i></div>`;
 const chipv=(l,v)=>chip(`${l} ${v}`,+v>0?'g':+v<0?'r':'');
 /* cumulative P/L sparkline */
-function spark(vals,none){
+function spark(vals,none,cur){
  if(vals.length<2)return `<div class="s" style="margin-top:auto">${none||'Needs 2+ settled results'}</div>`;
  let c=0;const pts=[0,...vals.map(v=>c+=v)],mn=Math.min(0,...pts),mx=Math.max(0,...pts),rg=mx-mn||1,W=300,H=46;
  const X=i=>(i/(pts.length-1)*W).toFixed(1),Y=v=>(H-3-(v-mn)/rg*(H-6)).toFixed(1);
  const d=pts.map((v,i)=>(i?'L':'M')+X(i)+' '+Y(v)).join(''),col=c>=0?'var(--pos)':'var(--neg)',id='g'+Math.random().toString(36).slice(2,7);
- return `<div class="v" style="font-size:18px">${sg(c,2,'u')}</div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
+ return `<div class="v" style="font-size:18px">${cur?usd(c):sg(c,2,'u')}</div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".28"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>
  <line x1="0" x2="${W}" y1="${Y(0)}" y2="${Y(0)}" stroke="var(--line2)" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>
  <path d="${d}L${W} ${H}L0 ${H}Z" fill="url(#${id})"/><path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`}
 /* confidence-band meter */
@@ -325,7 +440,7 @@ function meter(label,note,x,vd,target,showN){
  const [t,c]=V[vd]||['',''],n=x?x.n:0;
  let tr='<div class="track"><div class="ax"></div></div>';
  if(x){const m=Math.max(Math.abs(x.lo),Math.abs(x.hi),.5)*1.15,P=v=>(50+50*v/m).toFixed(2)+'%',bc=x.lo>0?'var(--pos)':x.hi<0?'var(--neg)':'var(--warn)';
-  tr=`<div class="track"><div class="ax"></div><div class="zero" style="left:50%"></div><div class="band" style="left:${P(x.lo)};width:calc(${P(x.hi)} - ${P(x.lo)});background:linear-gradient(90deg,color-mix(in srgb,${bc} 45%,transparent),${bc},color-mix(in srgb,${bc} 45%,transparent))"></div><div class="mean" style="left:${P(x.mean)}"></div><div class="lo" style="left:${P(x.lo)}">${x.lo.toFixed(2)}</div><div class="hi" style="left:${P(x.hi)}">${x.hi.toFixed(2)}</div></div>`}
+  tr=`<div class="track"><div class="ax"></div><div class="zero" style="left:50%"></div><div class="band" style="--bc:${bc};left:${P(x.lo)};width:calc(${P(x.hi)} - ${P(x.lo)});background:linear-gradient(90deg,color-mix(in srgb,${bc} 45%,transparent),${bc},color-mix(in srgb,${bc} 45%,transparent))"></div><div class="mean" style="left:${P(x.mean)}"></div><div class="lo" style="left:${P(x.lo)}">${x.lo.toFixed(2)}</div><div class="hi" style="left:${P(x.hi)}">${x.hi.toFixed(2)}</div></div>`}
  return `<div class="meter"><div class="lab"><b>${label}</b><span>${note}</span>${showN?`<div class="prog"><i class="${n>=target?'full':''}" style="width:${Math.min(100,100*n/target)}%"></i></div><span class="num" style="font-size:11px">${n} / ${target} flags</span>`:`<span class="num" style="display:block;font-size:11px;margin-top:4px">${n} graded flags</span>`}</div>
  ${tr}<div class="verdict ${c}">${x?sg(x.mean,2,'%')+' mean':'–'}<small>${t}</small></div></div>`}
 
@@ -338,6 +453,7 @@ function chrome(){
  $('sidenav').innerHTML=Object.entries(ROUTES).map(([s,v])=>`<div class="nav-g"><button class="nav-h ${R.s===s?'on':''}" onclick="go('${s}')">${IC[s]}${v.label}</button>${v.subs.map(([k,l])=>`<button class="nav-s ${R.s===s&&R.sub===k?'on':''}" onclick="go('${s}','${k}')">${l}${cnt(k)}</button>`).join('')}</div>`).join('');
  $('tabbar').innerHTML=Object.entries(ROUTES).map(([s,v])=>`<button class="${R.s===s?'on':''}" onclick="go('${s}')">${IC[s]}${v.label}</button>`).join('');
  $('subnav').innerHTML=ROUTES[R.s].subs.map(([k,l])=>`<button class="${R.sub===k?'on':''}" onclick="go('${R.s}','${k}')">${l}${cnt(k)}</button>`).join('');
+ const sn=$('subnav'),son=sn.querySelector('.on');if(son&&(son.offsetLeft<sn.scrollLeft||son.offsetLeft+son.offsetWidth>sn.scrollLeft+sn.clientWidth))sn.scrollLeft=son.offsetLeft-(sn.clientWidth-son.offsetWidth)/2;
  $('crumb').innerHTML=`<b>${ROUTES[R.s].label}</b> / ${ROUTES[R.s].subs.find(x=>x[0]===R.sub)[1]}`;
  $('title').textContent=SUBTITLE[R.sub];$('mtitle').textContent=ROUTES[R.s].label;
  const at=Math.max(0,...NEED[R.sub].map(k=>AT[k]||0));
@@ -356,7 +472,7 @@ function chrome(){
  const th=localStorage.ls_theme||'auto',ti={auto:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg>',dark:'<svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg>',light:'<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>'}[th];
  $('th1').innerHTML=ti+({auto:'Auto',dark:'Dark',light:'Light'}[th]);$('th2').innerHTML=ti}
 function applyTheme(){const t=localStorage.ls_theme||'auto';if(t==='auto')document.documentElement.removeAttribute('data-theme');else document.documentElement.dataset.theme=t;
- const dark=t==='dark'||(t==='auto'&&!matchMedia('(prefers-color-scheme:light)').matches);document.querySelector('meta[name=theme-color]').content=dark?'#0b0c0f':'#f4f1ea'}
+ const dark=t==='dark'||(t==='auto'&&!matchMedia('(prefers-color-scheme:light)').matches);document.querySelector('meta[name=theme-color]').content=dark?'#0D0C0B':'#EDE8DF'}
 function cycleTheme(){const o=['auto','dark','light'];localStorage.ls_theme=o[(o.indexOf(localStorage.ls_theme||'auto')+1)%3];applyTheme();chrome()}
 applyTheme();
 
@@ -431,15 +547,20 @@ function board(){
  const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[],g=v.signal,pc=x=>E(x)?'–':(x>0?'+':'')+(+x).toFixed(1)+'%';
  const head=lede(paper(),pill(v.running,'Scanner running','Scanner not running'),st.last_poll?`<span>Last poll ${wd(st.last_poll)} <span class="mute">(${ago(st.last_poll)})</span></span>`:'<span>No poll yet</span>',st.credits_used_poll!=null?`<span class="num">${st.credits_used_poll} credits that poll</span>`:'',st.credits_left!=null?`<span class="num">${st.credits_left.toLocaleString()} credits left</span>`:'',st.error?`<span class="err">Failed: ${st.error}</span>`:'');
  const sig=g?`<h2>Is it a real edge yet?</h2><div class="panel" style="padding:4px 16px">${meter('CLV vs sharp close','The main test.',g.clv,g.clv_verdict,g.target,1)}${meter('P/L per flag (ROI)','Much noisier: expect 1,000+ graded flags.',g.pl,g.pl_verdict,g.target,0)}</div><div class="note">The band is the mean ± 1.96 standard errors, in %. The scanner is a reliable signal once the CLV band's lower bound is above 0 with ${g.target}+ flags.</div>`:'';
- const live=wide()?table([['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Game',r=>spt(r.sport)+r.game],['Market',r=>SLM[r.market]||r.market],['Pick',r=>`<b>${slA(r)}</b>`],['Book',r=>(N[r.book]||r.book)+(r.repeat?' '+badge('logged'):'')],['Price',r=>`<b>${odds(r.price)}</b>`,'n'],['Playable to',r=>odds(r.playable_to),'n','Worst price that still clears the flag bar'],['Fair',r=>`${odds(r.fair_odds)} <span class="mute">${r.fair}%</span>`,'n'],['EV',r=>badge('+'+(+r.ev).toFixed(1)+'%','hot'),'n'],['Second source',r=>slAgree(r.confirm,N)],['Book / sharp',r=>`<span class="mute">${r.book_age} / ${r.sharp_age}m</span>`,'n'],['Flagged',r=>`<span class="mute num">${wd(r.first_seen)}</span>`]],b,{empty:'No stale lines right now. The scanner polls every 5 minutes.'})
+ const ML=s.median_life||27;
+ const live=wide()?table([['Pick',r=>`<b>${slA(r)}</b>${r.repeat?' '+badge('logged'):''}<span class="t2">${spt(r.sport)}${r.game} · ${SLM[r.market]||r.market}</span>${cool(life(r,ML).f)}`],['EV',r=>heat(r.ev),'n'],['Price',r=>`<b>${odds(r.price)}</b>`,'n'],['Playable to',r=>odds(r.playable_to),'n','Worst price that still clears the flag bar'],['Fair',r=>`${odds(r.fair_odds)} <span class="mute">${r.fair}%</span>`,'n'],['Book',r=>N[r.book]||r.book],['Start',r=>`<span class="num">${wd(r.commence)}</span><span class="t2 num" style="color:var(--acc)" title="Flagged ${wd(r.first_seen)}">struck ${ago(r.first_seen)}</span>`],['Second source',r=>slAgree(r.confirm,N)],['Book / sharp',r=>`<span class="mute">${r.book_age} / ${r.sharp_age}m</span>`,'n','Minutes since each price last changed']],b,{row:()=>' class="strike"',empty:'No stale lines right now. The scanner polls every 60 seconds.'})
   :b.length?`<div class="slips">${b.map(r=>slip({c:'hot',meta:`${r.sport} · ${wd(r.commence)} · ${SLM[r.market]||r.market}`,badge:badge('+'+(+r.ev).toFixed(1)+'% EV','hot'),who:slA(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book}${r.repeat?' · already logged':''} · ${r.game}</div>`,px:odds(r.price),
    chips:[chip('to '+odds(r.playable_to)),chip(`fair ${odds(r.fair_odds)} (${r.fair}%)`),chip(slAgree(r.confirm,N,1)),chip(`upd ${r.book_age}m`)]})).join('')}</div>`:empty('No stale lines right now.');
  const grp=(first,rows,f)=>rows.length?(wide()?`<h2>By ${first.toLowerCase()}</h2>`:'')+(wide()?table([[first,f],['Flags',r=>r.n,'n'],['Avg EV',r=>pc(r.avg_ev),'n'],['Avg CLV',r=>E(r.avg_clv)?'–':sg(r.avg_clv,2,'%'),'n'],['Beat close',r=>E(r.beat_close)?'–':r.beat_close+'%','n'],['Record',r=>r.graded?r.record:'–','n'],['Units',r=>r.graded?sg(r.units,2):'–','n'],['ROI',r=>E(r.roi)?'–':sg(r.roi,1,'%'),'n'],['Median life',r=>r.median_life!=null?r.median_life+'m':'–','n']],rows)
   :`<div class="list">${rows.map(r=>`<div class="li"><div class="l"><b>${f(r)}</b><div>${r.n} flags · EV ${pc(r.avg_ev)} · lasted ${r.median_life??'–'}m</div><div>${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${E(r.avg_clv)?'–':sg(r.avg_clv,2,'%')}</b><div>${r.beat_close!=null?r.beat_close+'% beat':''}</div></div></div>`).join('')}</div>`):'';
- return head+`<h2>Live now <span class="cnt">${b.length}</span></h2>`+live+sig
-  +`<h2>CLV and P/L</h2>`+kpis([['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),`vs sharp close · ${s.beat_close!=null?s.beat_close+'% beat it':'–'}`],['Units (1u a flag)',s.graded?sg(s.units,2,'u'):'–',s.graded?`${s.record} · ${s.graded} graded`:'none graded'],['ROI',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Flags',`${s.n||0}`,`on started games · ${v.open||0} not started`],['Avg EV at flag',pc(s.avg_ev),null],['Median life',s.median_life!=null?s.median_life+'m':'–','how long a flag lasted']])
-  +(!wide()&&[v.by_market,v.by_book].some(x=>x&&x.length)?'<h2>Breakdown</h2>':'')+grp('Market',v.by_market||[],r=>spt(r.sport)+(SLM[r.market]||r.market))+grp('Book',v.by_book||[],r=>N[r.book]||r.book)
-  +about(`Pinnacle (game lines: NBA, NFL, NHL, NCAAB, college football; soccer and tennis moneylines, soccer's draw priced in) and FanDuel (NBA 3s, assists, points, rebounds) with the vig taken out, against FanDuel, DraftKings and Fanatics at the same line. A flag needs a second sharp source quoting the same line (game lines: Betfair, Novig or Circa; props: Pinnacle or Novig) that also sees an edge at that price. Flags a price at least ${v.min_ev.game}% (game lines) or ${v.min_ev.prop}% (props) better than fair. <b>Playable to</b> is the worst price that still clears that bar. Polls every 5 minutes; props from 8 hours before tip. NBA, NFL, NHL and college basketball game lines are also checked every 60 seconds at the same three books. Plays are only recommended at FanDuel, DraftKings and Fanatics.<br><b>CLV</b> = the sharp book's last fair price before the start, times the price first flagged, minus 1. Positive means the flag was a real edge, whatever the result. <b>P/L</b> = 1 unit a flag at the price first flagged, graded on the final score (game lines) or ESPN box score (props; a player who sits is void).`,'How the scanner works')}
+ const top=wide()&&b.length?b.reduce((a,r)=>+r.ev>+a.ev?r:a):null,TL=top&&life(top,ML);
+ const hot=top?`<div class="hot1"><div><div class="k">Hottest right now <span>· ${top.sport} · ${SLM[top.market]||top.market}</span></div><div class="n">${(t=>top.link?`<a class="lnk" href="${top.link}" target="_blank" rel="noopener">${t}</a>`:t)(slPick(top)+(top.market==='h2h'?' ML':''))}</div><div class="g">${top.game} · ${wd(top.commence)} · ${N[top.book]||top.book}${top.repeat?' · already logged':''}</div><div class="t">struck ${ago(top.first_seen)} · <b>${TL.f<.3?'cooling':'about '+TL.left+'m left'}</b> of a typical ${ML}m line</div></div>
+  <div class="r"><div><div class="cap">Price</div><div class="px">${odds(top.price)}</div></div><div class="sts"><div><span class="cap">EV</span><div>${heat(top.ev)}</div></div><div><span class="cap">Fair</span><div>${odds(top.fair_odds)} <span class="mute">${top.fair}%</span></div></div><div><span class="cap">Playable to</span><div>${odds(top.playable_to)}</div></div><div><span class="cap">Second source</span><div>${slAgree(top.confirm,N,1)}</div></div></div></div>${cool(TL.f)}</div>`:'';
+ const legend=wide()&&b.length?`<div class="legend"><span>EV</span>${heat(2.5).replace('+2.5%','2–3%')}${heat(3.5).replace('+3.5%','3–4.5%')}${heat(5).replace('+5.0%','4.5–5.5%')}${heat(6).replace('+6.0%','5.5%+')}<span style="margin-left:8px">Cooling<i class="cl"></i>time left of a typical ${ML}m line</span><span>Playable to = worst price that still clears the bar.</span></div>`:'';
+ return head+hot+`<h2>Live now <span class="cnt">${b.length}</span>${wide()?'<span class="aside">bar = time left before the book moves</span>':''}</h2>`+live+legend+sig
+  +`<h2>CLV and P/L${wide()?' <span class="aside">paper · 1u a flag</span>':''}</h2>`+kpis([['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),`vs sharp close · ${s.beat_close!=null?s.beat_close+'% beat it':'–'}`],['Units (1u a flag)',s.graded?sg(s.units,2,'u'):'–',s.graded?`${s.record} · ${s.graded} graded`:'none graded'],['ROI',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Flags',`${s.n||0}`,`on started games · ${v.open||0} not started`],['Avg EV at flag',pc(s.avg_ev),null],['Median life',s.median_life!=null?s.median_life+'m':'–','how long a flag lasted']])
+  +(!wide()&&[v.by_agree,v.by_market,v.by_book].some(x=>x&&x.length)?'<h2>Breakdown</h2>':'')+grp('Second sharp source',v.by_agree||[],r=>r.group)+grp('Market',v.by_market||[],r=>spt(r.sport)+(SLM[r.market]||r.market))+grp('Book',v.by_book||[],r=>N[r.book]||r.book)
+  +about(`Pinnacle (game lines: NBA, NFL, NHL, NCAAB, college football; soccer and tennis moneylines, soccer's draw priced in) and FanDuel (NBA 3s, assists, points, rebounds) with the vig taken out, against FanDuel, DraftKings and Fanatics at the same line. A flag needs a second sharp source quoting the same line (game lines: Betfair, Novig or Circa). Flags a price at least ${v.min_ev.game}% (game lines) or ${v.min_ev.prop}% (props) better than fair. <b>Playable to</b> is the worst price that still clears that bar. Polls every 5 minutes; props from 8 hours before tip. NBA, NFL, NHL and college basketball game lines are also checked every 60 seconds at the same three books. Plays are only recommended at FanDuel, DraftKings and Fanatics.<br><b>CLV</b> = the sharp book's last fair price before the start, times the price first flagged, minus 1. Positive means the flag was a real edge, whatever the result. <b>P/L</b> = 1 unit a flag at the price first flagged, graded on the final score (game lines) or ESPN box score (props; a player who sits is void).`,'How the scanner works')}
 
 let LQ='',LS='All',LN=150;
 function logq(v){LQ=v;LN=150;render()}
@@ -492,7 +613,7 @@ function kalshi(){
  const k=v.risk||{},s=v.summary||{},R2=v.rules||{},st=v.state||{},o=v.orders||[],N=(D.stale&&D.stale.names)||{};
  const settled=o.filter(r=>r.profit!==''&&r.profit!=null).slice().sort((a,b)=>a.placed_at<b.placed_at?-1:1).map(r=>+r.profit);
  const stat=r=>r.status==='blocked'?badge('blocked','warn')+` <span class="mute">${r.note}</span>`:r.status==='cancelled'?badge('cancelled')+` <span class="mute">${r.note}</span>`:badge(r.status,r.status==='resting'?'open':'');
- const head=lede(`<span class="pill paper">Paper only · no real orders, no Kalshi credentials</span>`,st.last_run?`<span>Last ran ${wd(st.last_run)} <span class="mute">(${ago(st.last_run)})</span></span>`:'<span>Not run yet</span>',`<span class="num">${st.matched_events??'–'} games matched</span>`,st.error?`<span class="err">${st.error}</span>`:'');
+ const head=lede(wide()?paper()+'<span>No real orders, no Kalshi credentials</span>':`<span class="pill paper">Paper only · no real orders, no Kalshi credentials</span>`,st.last_run?`<span>Last ran ${wd(st.last_run)} <span class="mute">(${ago(st.last_run)})</span></span>`:'<span>Not run yet</span>',`<span class="num">${st.matched_events??'–'} games matched</span>`,st.error?`<span class="err">${st.error}</span>`:'');
  const kill=`<div class="kill ${k.killed?'on':''}"><div><b>${k.killed?'Kill switch ON':'Bot is live (paper)'}</b><span>${k.killed?'No new orders, resting orders cancelled.':'Kill switch off. Stopping cancels resting orders and blocks new ones.'}${k.daily_stop?' <span class="err">Daily loss limit hit: no new orders.</span>':''}</span></div>
   ${k.killed?`<button class="kbtn safe" onclick="kkill(false)">Turn kill switch off</button>`:`<button class="kbtn ${KARM?'arm':''}" onclick="kkill(true)">${KARM?'Tap again to stop all orders':'Stop all orders'}</button>`}</div>`;
  const list=wide()?table([['Placed',r=>`<span class="num mute">${wd(r.placed_at)}</span>`],['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Game',r=>spt(r.sport)+r.game],['Pick (Kalshi side)',r=>`<b>${slPick(r)}${r.market==='h2h'?' ML':''}</b><span class="t2">${r.side.toUpperCase()} on "${r.kalshi_title}"</span>`],['Fair',r=>(100*r.fair).toFixed(1)+'%','n'],['Ask',r=>ct(r.ask),'n'],['EV at ask',r=>sg(+r.ask_ev,1,'%'),'n'],['Limit',r=>ct(r.limit),'n'],['Qty',r=>r.qty,'n'],['Filled',r=>r.filled+(+r.maker_qty?` <span class="mute">(${r.maker_qty} resting)</span>`:''),'n'],['Avg cost',r=>ct(r.avg_cost),'n'],['Cost',r=>r.cost!==''?'$'+(+r.cost).toFixed(2):'–','n'],['Status',stat],['CLV',r=>E(r.clv)?'–':sg(+r.clv,2,'%'),'n'],['Result',r=>r.result?badge(r.result,resCls(r.result)):badge('Open','open')],['P/L',r=>usd(r.profit),'n']],o,{empty:'No paper orders yet.'})
@@ -500,15 +621,10 @@ function kalshi(){
    who:`${slPick(r)}${r.market==='h2h'?' ML':''}<div class="sub" style="font-weight:500">${r.side.toUpperCase()} on "${r.kalshi_title}"</div>`,px:ct(r.avg_cost||r.limit),
    sub:[r.status==='blocked'?'Blocked: '+r.note:`${r.filled} of ${r.qty} filled${+r.maker_qty?' ('+r.maker_qty+' resting)':''} · cost ${r.cost!==''?'$'+(+r.cost).toFixed(2):'–'}${r.note?' · '+r.note:''}`],
    chips:[chip('fair '+(100*r.fair).toFixed(1)+'%'),chip('ask '+ct(r.ask)+' ('+(+r.ask_ev>0?'+':'')+(+r.ask_ev).toFixed(1)+'%)'),chip('limit '+ct(r.limit)),!E(r.clv)?chip('CLV '+(+r.clv>0?'+':'')+(+r.clv).toFixed(2)+'%',+r.clv>0?'g':'r'):'',!E(r.profit)?chip((+r.profit<0?'−':'+')+'$'+Math.abs(+r.profit).toFixed(2),+r.profit>0?'g':+r.profit<0?'r':''):'']})).join('')}</div>`:empty('No paper orders yet.');
- const pc=x=>E(x)?'–':(x>0?'+':'')+(+x).toFixed(1)+'%';
- const grp=(first,rows,f)=>rows.length?(wide()?`<h2>By ${first.toLowerCase()}</h2>`:'')+(wide()?table([[first,f],['Filled',r=>r.n,'n'],['Avg EV',r=>pc(r.avg_ev),'n','EV at the ask when placed'],['Avg CLV',r=>E(r.avg_clv)?'–':sg(r.avg_clv,2,'%'),'n'],['Beat close',r=>E(r.beat_close)?'–':r.beat_close+'%','n'],['Record',r=>r.graded?r.record+(r.void?`-${r.void}v`:''):'–','n'],['Staked',r=>r.graded?'$'+(+r.staked).toFixed(2):'–','n'],['P/L',r=>r.graded?usd(r.pl):'–','n'],['ROI',r=>E(r.roi)?'–':sg(r.roi,1,'%'),'n'],['Open',r=>r.open||'–','n']],rows)
-  :`<div class="list">${rows.map(r=>`<div class="li"><div class="l"><b>${f(r)}</b><div>${r.n} filled · EV ${pc(r.avg_ev)}${r.open?' · '+r.open+' open':''}</div><div>${r.graded?r.record+' · '+usd(r.pl)+' on $'+(+r.staked).toFixed(0)+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${E(r.avg_clv)?'–':sg(r.avg_clv,2,'%')}</b><div>${r.beat_close!=null?r.beat_close+'% beat':''}</div></div></div>`).join('')}</div>`):'';
- const brk=(!wide()&&[v.by_market,v.by_side,v.by_fill,v.by_price].some(x=>x&&x.length)?'<h2>Breakdown</h2>':'')+grp('Market',v.by_market||[],r=>spt(r.sport)+(SLM[r.market]||r.market))+grp('Side',v.by_side||[],r=>r.group)+grp('Fill',v.by_fill||[],r=>r.group)+grp('Price paid',v.by_price||[],r=>r.group);
  const A=(v.actions||[]).slice(0,150),det=a=>Object.entries(a).filter(([x])=>!['t','id','action'].includes(x)).map(([x,y])=>x+' '+y).join(' · ');
  const acts=A.length?(wide()?table([['Time',a=>`<span class="num mute">${wd(a.t)}</span>`],['Action',a=>`<b>${a.action}</b>`],['Order',a=>`<span class="num mute">${a.id}</span>`],['Details',a=>`<span class="mute">${det(a)}</span>`]],A,{h:'420px'})
   :`<details class="about"><summary>Order log (${A.length})</summary><div style="padding-left:14px">${A.map(a=>`<div style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="num mute" style="font-size:11.5px">${wd(a.t)}</span> <b>${a.action}</b> <span class="mute" style="font-size:12px">${a.id} · ${det(a)}</span></div>`).join('')}</div></details>`):empty('Nothing yet.');
- return head+kill+kpis([['Paper bankroll',money(k.bankroll),'started at $'+(+k.start).toLocaleString()],['P/L',usd(s.pl),`${s.record} · ${s.graded} graded`],['ROI on cost',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),`${s.with_close} filled, started${s.beat_close!=null?' · '+s.beat_close+'% beat':''}`],['Orders',s.orders+(s.blocked?` <span class="mute" style="font-size:13px">+${s.blocked} blocked</span>`:''),`${s.resting} resting now`],['Fill rate',s.fill_rate!=null?s.fill_rate+'%':'–',`taker ${s.taker_contracts} / resting ${s.maker_contracts} contracts`],['Last 24 h settled',usd(k.pl_24h),'stops at −$'+k.daily_limit],['Open exposure',money(k.open_exposure),'cap $'+k.game_cap+' a game'],{spark:spark(settled),l:'Cumulative P/L ($)'}])
-  +brk
+ return head+kill+kpis([['Paper bankroll',money(k.bankroll),'started at $'+(+k.start).toLocaleString()],['P/L',usd(s.pl),`${s.record} · ${s.graded} graded`],['ROI on cost',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),`${s.with_close} filled, started${s.beat_close!=null?' · '+s.beat_close+'% beat':''}`],['Orders',s.orders+(s.blocked?` <span class="mute" style="font-size:13px">+${s.blocked} blocked</span>`:''),`${s.resting} resting now`],['Fill rate',s.fill_rate!=null?s.fill_rate+'%':'–',`taker ${s.taker_contracts} / resting ${s.maker_contracts} contracts`],['Last 24 h settled',usd(k.pl_24h),'stops at −$'+k.daily_limit],['Open exposure',money(k.open_exposure),'cap $'+k.game_cap+' a game'],{spark:spark(settled,null,1),l:'Cumulative P/L ($)'}])
   +about(`When a Kalshi game or NBA prop contract is ${R2.min_ev}%+ better than the sharp fair price after Kalshi's fee (Pinnacle for game lines: NBA, NFL, NHL, college basketball and football, 13 soccer leagues with the draw priced in, EuroLeague, UFC, tennis; spread and total ladders priced from Pinnacle's alternate lines at the same number; FanDuel for NBA props), the bot records a limit order at the playable-to price (taking what the book offers up to there, the rest resting), sized at quarter Kelly of a $${(+k.start).toLocaleString()} paper bankroll, and cancels the rest at the start. Graded on Kalshi's settlement.<br><b>Fees:</b> taker ${R2.taker_fee} × P × (1−P), resting ${R2.maker_fee} × P × (1−P), rounded up to the cent. Resting fills come from Kalshi trades that sold at or through the limit (queue position ignored, so a little optimistic). A resting order's limit drops when the fair price falls and is cancelled when nothing clears ${R2.min_ev}%. Per-game cap ${R2.game_cap_pct}% of bankroll; no new orders while settled P/L over 24 h is below −${R2.daily_loss_pct}% of the starting bankroll.`,'How the bot works')
   +`<h2>Orders <span class="cnt">${o.length}</span></h2>`+list+`<h2>Order log</h2>`+acts}
 
