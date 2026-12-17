@@ -130,6 +130,10 @@ v = M.view()
 assert v["on"] is False and v["status"].startswith("off") and v["all"]["orders"] == 0
 os.environ["KALSHI_MAKER_ON"] = "0"
 assert not M.on() and M.start() is False and M.run() == []
+open(M.ON_FILE, "w").close()
+assert M.on() and M.view()["on"] is True
+os.remove(M.ON_FILE)
+assert not M.on()
 os.environ["KALSHI_MAKER_ON"] = "1"
 assert M.on() and M.view()["on"] is True
 started, RealThread = [], threading.Thread

@@ -2,7 +2,8 @@
 place; it places none. It holds no Kalshi credentials and makes no signed or write requests: only public GETs to Kalshi's
 market data (and, for ndx_hourly, Yahoo's public chart API).
 OFF BY DEFAULT: Thomas has stopped all Kalshi trading, paper included, until he picks a direction. Nothing runs unless
-the environment has KALSHI_MAKER_ON=1: start() returns without starting any thread, run() / ndx_run() do nothing, and
+the environment has KALSHI_MAKER_ON=1 or the file tracking/kalshi_maker_ON exists (the switch the server's own user can
+flip without root; the auto-updater's restart or a dashboard restart picks it up): start() returns without starting any thread, run() / ndx_run() do nothing, and
 view() says "on": false. The kill switch (below) still applies on top of that.
 It forward-tests the rules that survived the wave-2 Kalshi research (kalshi-avenues/favourites, leads and finance
 REPORT.md). Each order is tagged with its strategy, so results split:
@@ -88,6 +89,7 @@ YH = "https://query1.finance.yahoo.com/v8/finance/chart/"
 ORDERS = os.path.join(S.TRACK, "kalshi_maker_orders.csv")
 ACTIONS = os.path.join(S.TRACK, "kalshi_maker_actions.jsonl")
 KILL = os.path.join(S.TRACK, "kalshi_maker_KILL")
+ON_FILE = os.path.join(S.TRACK, "kalshi_maker_ON")
 SERIES_FILE = os.path.join(S.TRACK, "kalshi_maker_series.json")
 NDX_ORDERS = os.path.join(S.TRACK, "kalshi_ndx_orders.csv")
 NDX_DAYS = os.path.join(S.TRACK, "kalshi_ndx_days.json")
@@ -127,8 +129,8 @@ clock = time.time
 
 
 def on():
-    """Off unless KALSHI_MAKER_ON=1 (Thomas: all Kalshi trading, paper included, stays stopped until he decides)."""
-    return os.environ.get("KALSHI_MAKER_ON") == "1"
+    """Off unless KALSHI_MAKER_ON=1 or the ON_FILE exists. Thomas started the 4-week paper test on 2026-12-17."""
+    return os.environ.get("KALSHI_MAKER_ON") == "1" or os.path.exists(ON_FILE)
 
 
 # ---------------------------------------------------------------- public data (read-only GETs)
