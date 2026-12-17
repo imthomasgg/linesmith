@@ -32,10 +32,15 @@ More markets (Thomas, 2026-12-16), same rules:
 - Risk: per-game cap (GAME_CAP of bankroll across all orders on one game), daily loss limit (no new orders while
   settled P/L over the last 24 h is below -DAILY_LOSS of bankroll), kill switch (file KILL, env KALSHI_PAPER_OFF=1,
   or the dashboard button): no new orders and every resting order cancelled.
+- Paused (Thomas, 2026-12-17): while the kill switch is on the bot looks for nothing. No Kalshi markets, no Pinnacle
+  pulls (no Odds API credits), no new or blocked rows; it only cancels resting orders and grades filled ones.
+- Reset (Thomas, 2026-12-17): `python kalshi_bot.py reset` (kill switch must be on) moves the order and action logs
+  to tracking/kalshi_paper_archive/<time>/, so the paper bankroll starts again at BANKROLL. Nothing is deleted.
+  `python kalshi_bot.py pause` / `resume` / `status` turn the kill switch on / off and print the state.
 - Graded from Kalshi's own settlement; CLV = sharp fair at the last poll before the start / average cost - 1.
 Files: tracking/kalshi_paper_orders.csv (one row per order), tracking/kalshi_paper_actions.jsonl (every place, fill,
 reprice, cancel, block and grade). view() feeds /api/stale_kalshi."""
-import csv, json, math, os, re, time, urllib.error, urllib.request
+import contextlib, csv, json, math, os, re, shutil, sys, time, urllib.error, urllib.request
 from datetime import datetime, timezone
 
 import stale_lines as S
@@ -44,6 +49,8 @@ KB = "https://api.elections.kalshi.com/trade-api/v2"
 ORDERS = os.path.join(S.TRACK, "kalshi_paper_orders.csv")
 ACTIONS = os.path.join(S.TRACK, "kalshi_paper_actions.jsonl")
 KILL = os.path.join(S.TRACK, "kalshi_paper_KILL")
+LOCK = os.path.join(S.TRACK, "kalshi_paper.lock")  # one writer at a time: the bot's run or a reset
+ARCHIVE = os.path.join(S.TRACK, "kalshi_paper_archive")
 GAME_SERIES = {"NBA": "KXNBA", "NFL": "KXNFL", "NHL": "KXNHL", "NCAAB": "KXNCAAMB", "NCAAF": "KXNCAAF",
                "EPL": "KXEPL", "La Liga": "KXLALIGA", "Serie A": "KXSERIEA", "Bundesliga": "KXBUNDESLIGA",
                "Ligue 1": "KXLIGUE1", "UCL": "KXUCL", "UEL": "KXUEL", "UECL": "KXUECL",
@@ -491,6 +498,39 @@ def set_kill(on):
     return killed()
 
 
+@contextlib.contextmanager
+def locked():
+    """Exclusive lock on the order log across processes (the dashboard's run and a reset from the command line)."""
+    os.makedirs(S.TRACK, exist_ok=True)
+    try:
+        import fcntl
+    except ImportError:  # Windows: no lock (the server is Linux)
+        yield
+        return
+    fd = os.open(LOCK, os.O_RDONLY | os.O_CREAT, 0o644)  # read-only is enough for flock, whoever owns the file
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)  # closing releases the lock
+
+
+def reset(now=None):
+    """Start the paper bankroll again: move the order and action logs into ARCHIVE/<time>/ (kept, not deleted).
+    Only while the kill switch is on, so the bot can't place anything in between. Returns the archive folder."""
+    if not killed():
+        raise RuntimeError("turn the kill switch on first (python kalshi_bot.py pause)")
+    now = now or time.time()
+    with locked():
+        dest = os.path.join(ARCHIVE, datetime.fromtimestamp(now, timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+        os.makedirs(dest, exist_ok=True)
+        for p in (ORDERS, ACTIONS):
+            if os.path.exists(p):
+                shutil.move(p, os.path.join(dest, os.path.basename(p)))
+    STATE.update(matched_events=0, kalshi_events=0)
+    return dest
+
+
 def risk(rows, now):
     settled = [r for r in rows.values() if r.get("result") in ("win", "loss", "void")]
     pl = sum(_f(r["profit"]) for r in settled)
@@ -668,8 +708,22 @@ def grade(rows, now):
 def run(batch, now=None, kalshi=None):
     """Called by stale_lines.poll() with every event it scanned: [(odds event, sport, kind, quotes)]."""
     now = now or time.time()
+    with locked():
+        return _run(batch, now, kalshi)
+
+
+def _run(batch, now, kalshi):
     rows = load()
     kill = killed()
+    if kill:  # paused: no market or odds pulls and no new orders; resting orders are cancelled, filled ones graded
+        manage(rows, {}, now, kill)
+        g = grade(rows, now)
+        if rows:
+            save(rows)
+        STATE.update(last_run=S.iso(now), error=None, matched_events=0, kalshi_events=0)
+        if g:
+            S.log(f"kalshi paper (paused): {g} graded")
+        return []
     if kalshi is None:  # live: pull Kalshi's open markets, the extra sports and Pinnacle's alternate lines
         kalshi = {}
         batch = list(batch) + extra_batch(kalshi, now)
@@ -786,3 +840,21 @@ def view(now=None):
             "rules": {"min_ev": 100 * MIN_EV, "kelly": KELLY_MULT, "game_cap_pct": 100 * GAME_CAP,
                       "daily_loss_pct": 100 * DAILY_LOSS, "taker_fee": TAKER, "maker_fee": MAKER},
             "orders": sorted(rows, key=lambda r: r["placed_at"], reverse=True)[:1000], "actions": acts[::-1]}
+
+
+if __name__ == "__main__":  # python kalshi_bot.py pause | resume | reset | status
+    cmd = sys.argv[1] if len(sys.argv) > 1 else "status"
+    if cmd == "pause":
+        set_kill(True)
+    elif cmd == "resume":
+        set_kill(False)
+    elif cmd == "reset":
+        try:
+            print("archived to", reset())
+        except RuntimeError as e:
+            sys.exit(str(e))
+    elif cmd != "status":
+        sys.exit("usage: python kalshi_bot.py pause | resume | reset | status")
+    rk = risk(load(), time.time())
+    print(json.dumps({k: rk[k] for k in ("killed", "bankroll", "start", "pl", "open_exposure")}),
+          f"orders={len(load())}")

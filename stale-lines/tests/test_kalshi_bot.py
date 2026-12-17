@@ -155,12 +155,26 @@ ev2 = dict(ev, id="o2", commence_time="2026-12-16T00:30:00Z", home_team="Clevela
 k2 = {"KXNBAGAME": [mk("KXNBAGAME", "26DEC15SASCLE", "SAS", "San Antonio", 0.30, 0.71),
                     mk("KXNBAGAME", "26DEC15SASCLE", "CLE", "Cleveland", 0.71, 0.30)]}
 q3 = {"pinnacle": {("h2h", "", "San Antonio Spurs", None): (170, NOW), ("h2h", "", "Cleveland Cavaliers", None): (-190, NOW)}}
+# paused (kill switch on): nothing placed or logged as blocked, no Kalshi calls for new plays, resting order cancelled
+rows = K.load()
+rows["rest"] = dict(rows["KXNBAGAME-26DEC15DENPOR-DEN|yes"], id="rest", event_id="o2", commence="2026-12-16T00:30:00Z",
+                    status="resting", qty=20, filled=0, taker_qty=0, maker_qty=0, cost=0.0, avg_cost="", result="",
+                    profit="", graded_at="", limit=0.30, last_check=S.iso(NOW - 60))
+K.save(rows)
 assert K.set_kill(True)
+calls.clear()
+n0 = len(K.load())
 p = K.run([(ev2, "NBA", "game", q3)], NOW, k2)
-assert len(p) == 1 and p[0]["status"] == "blocked" and p[0]["note"] == "kill switch", p
+rows = K.load()
+assert p == [] and len(rows) == n0 and not [r for r in rows.values() if r["note"] == "kill switch" and r["status"] == "blocked"], p
+assert rows["rest"]["status"] == "cancelled" and rows["rest"]["note"] == "kill switch", rows["rest"]
+assert not [c for c in calls if "orderbook" in c], calls
 assert not K.set_kill(False)
+# live again: the same play is now placed
+p = K.run([(ev2, "NBA", "game", q3)], NOW, k2)
+assert [r for r in p if r["status"] != "blocked"], p
 acts = [json.loads(x) for x in open(K.ACTIONS)]
-assert {a["action"] for a in acts} >= {"place", "fill", "reprice", "cancel", "grade", "block"}, {a["action"] for a in acts}
+assert {a["action"] for a in acts} >= {"place", "fill", "reprice", "cancel", "grade"}, {a["action"] for a in acts}
 
 # daily loss limit: a 1,200 loss settled in the last 24 h (over 10% of 10,000) blocks new orders
 rows = K.load()
@@ -168,6 +182,10 @@ rows["x"] = dict(rows["KXNBAGAME-26DEC15DENPOR-DEN|yes"], id="x", result="loss",
 K.save(rows)
 rk = K.risk(K.load(), NOW + 7200)
 assert rk["daily_stop"] and not K.risk(K.load(), NOW + 3600 + 90000)["daily_stop"]
+c0 = K.candidates([(ev2, "NBA", "game", q3)], k2, NOW)[0]
+b = K.place(K.load(), dict(c0, m=dict(c0["m"], ticker="KXNBAGAME-TEST-BLOCK")), rk, NOW + 7200, book=[])
+assert b["status"] == "blocked" and b["note"] == "daily loss limit", b
+assert json.loads(open(K.ACTIONS).readlines()[-1])["action"] == "block"
 
 # ---- more markets (Thomas, 2026-12-16)
 # soccer: loose one-word names, the draw market is no team, 3-way devig, NO = the other two outcomes
@@ -222,4 +240,25 @@ assert K.fill_type({"taker_qty": "0", "filled": "4"}) == "Resting only"
 assert K.fill_type({"taker_qty": "2", "filled": "5"}) == "Taker + resting"
 assert K.price_band({"avg_cost": "0.55", "limit": "0.5"}) == "40–60¢" and K.price_band({"avg_cost": "", "limit": "0.12"}) == "Under 20¢"
 json.dumps(v)
+
+# reset: only while paused; moves both logs into the archive (nothing deleted), bankroll back to the start
+assert os.path.exists(K.ORDERS) and os.path.exists(K.ACTIONS)
+try:
+    K.reset(NOW)
+    raise AssertionError("reset ran with the kill switch off")
+except RuntimeError:
+    pass
+K.set_kill(True)
+n_before = len(K.load())
+dest = K.reset(NOW)
+assert dest.startswith(K.ARCHIVE) and sorted(os.listdir(dest)) == sorted(os.path.basename(x) for x in (K.ORDERS, K.ACTIONS))
+assert not os.path.exists(K.ORDERS) and not os.path.exists(K.ACTIONS) and K.load() == {}
+rk = K.risk(K.load(), NOW)
+assert rk["bankroll"] == K.BANKROLL and rk["pl"] == 0 and rk["open_exposure"] == 0 and rk["killed"], rk
+assert len(list(K.csv.DictReader(open(os.path.join(dest, os.path.basename(K.ORDERS)), encoding="utf-8")))) == n_before
+# a paused run after the reset writes nothing
+assert K.run([(ev2, "NBA", "game", q3)], NOW, k2) == [] and not os.path.exists(K.ORDERS)
+v = K.view(NOW)
+assert v["summary"]["orders"] == 0 and v["risk"]["bankroll"] == K.BANKROLL and v["risk"]["killed"], v["summary"]
+K.set_kill(False)
 print("ok")

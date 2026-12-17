@@ -28,5 +28,6 @@ Data (`tracking/`, `data/`, `analysis/out`, `analysis/data`, `analysis/ext`, `pr
 
 Useful commands: `systemctl status linesmith kalshi-tracker`, `journalctl -u linesmith -n 100`,
 `cat /var/lib/linesmith/deploy.log`, `cat /var/lib/linesmith/last_test.log`.
+Kalshi paper bot: `cd /srv/linesmith/stale-lines && runuser -u linesmith -- ../.venv/bin/python kalshi_bot.py pause|resume|status|reset` (reset needs the bot paused; it archives the order log to `tracking/kalshi_paper_archive/` so the paper bankroll starts again at $1,000).
 
 `nfl-props-tracker/start_dashboard.ps1` and `SETUP_WINDOWS.md` are the old Windows PC launcher, kept for reference.
