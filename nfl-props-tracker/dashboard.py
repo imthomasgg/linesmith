@@ -307,6 +307,12 @@ if __name__ == "__main__":
             import kalshi_maker_paper; kalshi_maker_paper.start()
         except Exception as e:
             print(f"kalshi_maker_paper not started: {e}")
+        try:  # weekly Discord report (Thomas, 2026-12-17): Mondays 9:30 AM ET, stale lines + CLV + Kalshi paper test
+            if STALE not in sys.path:
+                sys.path.insert(0, STALE)
+            import weekly_report; weekly_report.start()
+        except Exception as e:
+            print(f"weekly_report not started: {e}")
     url = f"http://localhost:{a.port}"
     print(f"Dashboard at {url}  (Ctrl+C to stop)")
     ThreadingHTTPServer(("127.0.0.1", a.port), H).serve_forever()
