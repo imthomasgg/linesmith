@@ -170,6 +170,15 @@ b = next(x for x in state["triggers"] if x["player"] == "Bench Guy")
 assert not b["starter"] and not b["teammates"], b
 assert not any(x["player"] == "Long Term" for x in state["triggers"])
 
+# a starter who was already Doubtful is logged as a scratch but skipped: no teammates, no props fetch, no alerts
+n_calls = len(odds_calls)
+got = L.process_news(state, rows, [{"team": "Boston Celtics", "k": "bigman", "name": "Big Man", "source": "NBA injury report",
+                                    "before": "Doubtful"}], ctx["games"], NOW + 1250, ctx.setdefault("teams", {}))
+assert len(got) == 1 and got[0]["starter"] and got[0]["skipped"].startswith("was Doubtful") and not got[0]["teammates"], got
+assert got[0]["event_id"] is None and len(odds_calls) == n_calls
+L.follow(state, rows, NOW + 1260, [])
+assert len(odds_calls) == n_calls
+
 # official report: a player turning Out fires only if his team was already listed earlier that day
 REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"
         "12/16/2026 07:30 (ET) NYK@BOS Boston Celtics Man, Big Questionable Injury/Illness - Left Ankle; Sprain\n"

@@ -9,6 +9,7 @@ few minutes to move those teammates' prop lines; until they do, the overs are to
    - The NBA's official injury report (PDF every 15 minutes, Injury-Report_YYYY-MM-DD_HH_MMAM.pdf): a player turning
      "Out" on a team that was already listed earlier that day (a team's first submission is the baseline).
    The first look at each source after a start is the baseline, so injuries already known never fire.
+   A player who was already Doubtful is logged but never alerted (SKIP_BEFORE): the market has priced him out.
 2. Is he a starter? From ESPN box scores of his team's games this season: he started 5+ of the team's last 10 games,
    or averaged 26+ minutes in 3+ of them, and he played in at least one of the last 3. Anyone else is ignored.
 3. Who benefits? For each rotation teammate and each market (points, rebounds, assists, 3s): his average in games
@@ -58,6 +59,9 @@ MARKETS = {"player_points": "PTS", "player_rebounds": "REB", "player_assists": "
 MIN_BUMP = {"PTS": 1.5, "REB": 0.8, "AST": 0.8, "3PT": 0.3}
 MIN_EDGE = {"PTS": 1.5, "REB": 1.0, "AST": 0.8, "3PT": 0.4}
 MIN_PRICE = -160
+# No alerts when he was already Doubtful before being ruled out (Thomas, 2026-12-17): in the backtest those lost
+# 4.3% to the close on 218 plays, the vig; the news was priced in. Still logged as a scratch seen.
+SKIP_BEFORE = {"doubtful"}
 SHRINK, PRIOR_SHARE = 6, 0.7      # with/without shrinkage; share of the starter's production the rotation absorbs
 BOOKS = list(dict.fromkeys(S.TARGETS + [S.PROP_SHARP] + S.PROP_CONFIRM))
 REPORT = "https://ak-static.cms.nba.com/referee/injury/Injury-Report_{d}_{h:02d}_{m:02d}{ap}.pdf"
@@ -528,11 +532,13 @@ def process_news(state, rows, news, games, now, team_cache):
              "event_id": None, "alerts": 0, "until": S.iso(now + FOLLOW_MIN * 60)}
         if any(x["k"] == n["k"] and x["game"] == t["game"] for x in state["triggers"]):
             continue
-        if ok:
+        if ok and str(n["before"]).strip().lower() in SKIP_BEFORE:
+            t["skipped"] = f"was {n['before']}: already priced in"
+        elif ok:
             t["teammates"] = beneficiaries(games_t, n["k"], season_of(now))
             t["event_id"] = find_event(g, now)
         log(f"scratch: {n['name']} ({n['team']}) out via {n['source']}, was {n['before']}; starter={ok} ({why}); "
-            f"{len(t['teammates'])} teammates; event {t['event_id']}")
+            f"{len(t['teammates'])} teammates; event {t['event_id']}" + (f"; skipped, {t['skipped']}" if t.get("skipped") else ""))
         state["triggers"].append(t)
         out.append(t)
     return out
