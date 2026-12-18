@@ -405,7 +405,7 @@ const md=s=>s?new Date(s).toLocaleString([],{month:'short',day:'numeric',hour:'n
 const tm=s=>new Date(s).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const ago=s=>{if(!s)return '–';const m=Math.round((Date.now()-new Date(s))/60000);return m<1?'just now':m<60?m+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago'};
 const BK={fanduel:'FanDuel',draftkings:'DraftKings',fanatics:'Fanatics'};
-const SLM={h2h:"Moneyline",spreads:"Spread",totals:"Total",player_threes:"3s made",player_assists:"Assists",player_points:"Points",player_rebounds:"Rebounds"};
+const SLM={h2h:"Moneyline",spreads:"Spread",totals:"Total",alternate_spreads:"Alt spread",alternate_totals:"Alt total",team_totals:"Team total",alternate_team_totals:"Alt team total",player_threes:"3s made",player_assists:"Assists",player_points:"Points",player_rebounds:"Rebounds"};
 const wide=()=>matchMedia('(min-width:960px)').matches;
 matchMedia('(min-width:960px)').addEventListener('change',()=>render());
 
@@ -549,7 +549,7 @@ function fade(){
   +`<h2>Bets <span class="cnt">${rows.length}</span></h2>`+list}
 
 /* Stale lines: shared */
-const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals')return `${r.pick} ${pt}`;return r.pick};
+const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads'||r.market==='alternate_spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals'||r.market==='alternate_totals')return `${r.pick} ${pt}`;return r.pick};
 const slA=r=>r.link?`<a class="lnk" href="${r.link}" target="_blank" rel="noopener">${slPick(r)}</a>`:slPick(r);
 const slAgree=(c,N,short)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'<span class="yes">✓</span>':'<span class="no">✗</span>'}${short?'':` <span class="mute num">${c[b]>0?'+':''}${c[b]}%</span>`}`).join(' · '):'<span class="mute">no second source</span>'};
 const spt=s=>`<span class="sp">${s}</span>`;

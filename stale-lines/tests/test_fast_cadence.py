@@ -18,6 +18,7 @@ S.alert = lambda new: sent.extend(new)
 bot = []  # what the Kalshi paper bot is handed
 sys.modules["kalshi_bot"] = types.SimpleNamespace(run=lambda batch, now: bot.extend(batch))
 S.KALSHI_BOT = True
+S.ALT = False  # alternate lines and team totals: tests/test_alt_lines.py
 
 
 def iso(t):
@@ -98,7 +99,8 @@ assert {r["event_id"] for r in sent} == {"g1", "h1", "p1", "s1"}  # alerted
 assert "p1" in S.PROP_SNAP and S.PROP_SNAP["p1"][0] == NOW  # late_scratch's baseline is the fast loop's pull
 st = S.STATUS
 assert st["last_fast"] == iso(NOW) and st["fast_mode"] == "fast", st
-assert st["fast_plan"] == {"NBA": 60, "NFL": 60, "NHL": 60, "NCAAB": 60, "props": 1, "extra": 1}, st["fast_plan"]
+assert st["fast_plan"] == {"NBA": 60, "NFL": 60, "NHL": 60, "NCAAB": 60, "props": 1, "extra": 1, "alt": 0, "alt_hot": 0}, \
+    st["fast_plan"]
 with open(S.BOARD, encoding="utf-8") as f:
     assert {b["game"] for b in json.load(f)["board"]} == {"Awayg1 @ Homeg1", "Awayh1 @ Homeh1", "Awayp1 @ Homep1",
                                                           "Aways1 @ Homes1"}

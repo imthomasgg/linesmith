@@ -45,6 +45,16 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   - fewer than CREDIT_FLOOR credits left: back to the old cadence (game lines 60 s, the rest every 5 min).
   About 2.0-2.2M credits a month for everything on the key (was about 1.1-1.3M); STATUS shows the measured rate
   (credits_day, credits_month) from the Odds API's x-requests-used header, every process on the key counted.
+- Alternate lines and team totals (Thomas, 2026-12-18): alternate spreads, alternate totals, team totals and alternate
+  team totals for NBA, NCAAB, NFL, NHL and college football (ALT_SPORTS), at the same three books, against Pinnacle's
+  own alternate ladder and team totals, devigged the same way (an alternate line at Pinnacle's main number is priced
+  from its main line). Confirmation: Novig's alternate ladders, Circa's team totals and the sources' main lines at the
+  same number. Only the Odds API's per-event endpoint has these markets (4 credits an event a pull), so only games
+  whose main lines Pinnacle and a target book already quote are pulled: every ALT_EVERY (5 min) from ALT_HOURS (8 h)
+  before the start, every HOT_EVERY (60 s) in the last ALT_HOT_HOURS (1 h), lowest priority in the fast loop. Back to
+  every 5 min when the measured pace passes ALT_CAP credits a month, off below CREDIT_FLOOR. About 0.7-1.1M credits a
+  month on top of the rest (61 games a day with NCAAB). An alternate line is the same play as the main line of that
+  side (one play per side per game), so a side already logged on its main line isn't logged again on an alternate.
 - Books (Thomas, 2026-12-16): plays are only recommended at FanDuel, DraftKings and Fanatics (TARGETS), in both loops.
   The fast loop first also covered Caesars, BetMGM, Fliff and ESPN BET; plays it logged there are moved out of the
   log into OTHER_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
@@ -134,7 +144,9 @@ MKT = {"player_pass_yds": "Pass yds", "player_rush_yds": "Rush yds", "player_rec
        "player_pass_tds": "Pass TDs", "player_rush_reception_yds": "Rush+rec yds",
        "player_shots_on_goal": "Shots on goal", "player_total_saves": "Saves", "player_blocked_shots": "Blocked shots",
        "h2h": "Moneyline", "spreads": "Spread", "totals": "Total", "player_threes": "3s made",
-       "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds"}
+       "player_assists": "Assists", "player_points": "Points", "player_rebounds": "Rebounds",
+       "alternate_spreads": "Alt spread", "alternate_totals": "Alt total", "team_totals": "Team total",
+       "alternate_team_totals": "Alt team total"}
 COLS = ["id", "sport", "sport_key", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
         "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
@@ -151,6 +163,15 @@ FAST_CACHE = {}  # ("game", sport key) / ("prop", event id) -> (pulled at, [(eve
 FAST_LAST = {}   # same keys -> last pull attempt (the fast loop's schedule)
 FAST_BOARD = {}  # same keys -> that pull's flags; BOARDS["fast"] is all of them
 EVENTS = {}      # props sport key -> (read at, the free events list), shared by both loops
+GAMES = {}       # game-line sport key -> (pulled at, [(event, quotes)]): the latest pull of either loop (alt lines use it)
+# Alternate lines and team totals (Thomas, 2026-12-18), per event, from the fast loop
+ALT = True
+ALT_SPORTS = ["basketball_nba", "basketball_ncaab", "americanfootball_nfl", "icehockey_nhl", "americanfootball_ncaaf"]
+ALT_MARKETS = ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]
+ALT_MAIN = {"alternate_spreads": "spreads", "alternate_totals": "totals", "alternate_team_totals": "team_totals"}
+TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the player slot of the key
+ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
+ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
 _TL = threading.local()  # credits used by this thread's current poll
 CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] samples, account-wide
 METER = {"samples": None}
@@ -268,7 +289,7 @@ def quotes(ev, kind):
             for o in m.get("outcomes", []):
                 pt = o.get("point")
                 pt = None if pt is None or m["key"] == "h2h" else round(float(pt), 1)
-                player = o.get("description", "") if kind == "prop" else ""
+                player = o.get("description", "") if kind == "prop" or m["key"] in TEAM_MARKETS else ""
                 if o.get("price") is not None:
                     q[(m["key"], player, o["name"], pt)] = (float(o["price"]), up)
                     if o.get("link"):
@@ -293,15 +314,27 @@ def opposite(q, key):
     if mkt == "h2h":
         others = [k for k in q if k[0] == "h2h" and k[2] != name]
         return others[0] if len(others) == 1 else None
-    if mkt == "spreads":
-        others = [k for k in q if k[0] == "spreads" and k[2] != name and k[3] == (None if pt is None else round(-pt, 1))]
+    if mkt in ("spreads", "alternate_spreads"):
+        others = [k for k in q if k[0] == mkt and k[2] != name and k[3] == (None if pt is None else round(-pt, 1))]
         return others[0] if len(others) == 1 else None
     flip = {"Over": "Under", "Under": "Over"}.get(name)
     return (mkt, player, flip, pt) if flip else None
 
 
 def fair(q, key, now=None):
-    """Devigged probability of `key` from one book's quotes, or None."""
+    """Devigged probability of `key` from one book's quotes, or None. An alternate line the book doesn't quote as an
+    alternate is priced from its main line at the same number."""
+    f = fair1(q, key, now)
+    if f is None and key[0] in ALT_MAIN and q:
+        f = fair1(q, main_key(key), now)
+    return f
+
+
+def main_key(key):
+    return (ALT_MAIN.get(key[0], key[0]),) + tuple(key[1:])
+
+
+def fair1(q, key, now=None):
     if not q or key not in q:
         return None
     if key[0] == "h2h" and any(k[0] == "h2h" and k[2] == "Draw" for k in q):  # soccer: 3-way moneyline
@@ -336,11 +369,16 @@ def devig(a, b):
     return a ** ((lo + hi) / 2)
 
 
-def scan_event(ev, kind, now, targets=None, conf=None):
-    """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more."""
+def scan_event(ev, kind, now, targets=None, conf=None, base=None):
+    """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more.
+    base: the same game's main-line quotes; the sharp and confirmation books' main lines are added where this pull
+    doesn't quote them (alternate lines at a main number)."""
     q = quotes(ev, kind)
     sharp = PROP_SHARP if kind == "prop" else GAME_SHARP
     conf = conf or (PROP_CONFIRM if kind == "prop" else GAME_CONFIRM)
+    for b in ([sharp] + list(conf)) if base else []:
+        for k, v in (base.get(b) or {}).items():
+            q.setdefault(b, {}).setdefault(k, v)
     if sharp not in q:
         return [], q
     flags = []
@@ -363,7 +401,8 @@ def scan_event(ev, kind, now, targets=None, conf=None):
                 continue            # shows +EV at this price (Thomas, 2026-12-17: drop the disagree plays)
             mkt, player, name, pt = key
             flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
-                          "book_age": now - up, "sharp_age": now - q[sharp][key][1],
+                          "book_age": now - up,
+                          "sharp_age": now - (q[sharp].get(key) or q[sharp].get(main_key(key)) or (0, now))[1],
                           "market": mkt, "player": player, "pick": name, "point": pt,
                           "link": q["_links"].get((book, key)) or q["_pages"].get(book) or ""})
     return flags, q
@@ -372,8 +411,9 @@ def scan_event(ev, kind, now, targets=None, conf=None):
 # ---------------------------------------------------------------- log
 def play(r):
     """One play = one side of one market in one game (and one player for props), whatever the book or the number.
-    Only the first time a play hits is logged (Thomas, 2026-12-13)."""
-    return (r["event_id"], r["market"], r.get("player", ""), r["pick"])
+    Only the first time a play hits is logged (Thomas, 2026-12-13). An alternate line is the same play as the main
+    line of that side (2026-12-18)."""
+    return (r["event_id"], ALT_MAIN.get(r["market"], r["market"]), r.get("player", ""), r["pick"])
 
 
 def dedupe(rows):
@@ -444,7 +484,7 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
     for fl in sorted(flags, key=lambda f: -f["ev"]):  # same play at several books in one poll: log the best price
         i = fid(ev["id"], fl["book"], fl["key"])
         r = rows.get(i)
-        first = logged.get((ev["id"], fl["market"], fl["player"], fl["pick"]))
+        first = logged.get(play({"event_id": ev["id"], **fl}))
         if r is None and first is not None:  # play already logged (other book or number): show it live, don't log it
             board.append({**{k: v for k, v in fl.items() if k != "key"}, "sport": sport, "kind": kind, "game": game,
                           "commence": ev["commence_time"], "first_seen": first["first_seen"], "polls": 0,
@@ -559,7 +599,7 @@ def settle(r, actual):
     pt = 0.0 if r["point"] in ("", None) else float(r["point"])
     if r["market"] == "h2h":
         x = actual
-    elif r["market"] == "spreads":
+    elif r["market"] in ("spreads", "alternate_spreads"):
         x = actual + pt
     else:
         x = (actual - pt) * (1 if r["pick"] == "Over" else -1)
@@ -587,8 +627,10 @@ def grade(rows, now=None, sport_scores=None):
                 if sk.startswith("tennis_") and not (len(sc) == 2 and max(sc.values()) in (2, 3)
                                                      and min(sc.values()) < max(sc.values())):
                     sc = {}  # not a set score (or a retirement): no result rather than a guess
-                if r["market"] == "totals":
+                if r["market"] in ("totals", "alternate_totals"):
                     actual = sum(sc.values()) if sc else None
+                elif r["market"] in TEAM_MARKETS:
+                    actual = sc.get(r["player"]) if len(sc) == 2 else None
                 elif r["pick"] == "Draw" and len(sc) == 2:
                     actual = 0.0 if len(set(sc.values())) == 1 else 1.0
                     res = "win" if actual == 0 else "loss"
@@ -632,9 +674,9 @@ def pick_text(r):
     pt = None if r.get("point") in ("", None) else float(r["point"])
     if r.get("player"):
         return f"{r['player']} {r['pick']} {pt:g} {MKT.get(r['market'], r['market'])}"
-    if r["market"] == "spreads":
+    if r["market"] in ("spreads", "alternate_spreads"):
         return f"{r['pick']} {pt:+g}"
-    if r["market"] == "totals":
+    if r["market"] in ("totals", "alternate_totals"):
         return f"{r['pick']} {pt:g}"
     return f"{r['pick']} ML"
 
@@ -762,6 +804,7 @@ def poll(rows=None, now=None):
 
     def scan(evs, sport, sk):
         nonlocal board
+        got = []
         for ev in evs:
             if ts(ev["commence_time"]) <= now:
                 continue  # in-play: not this scanner's job
@@ -769,6 +812,9 @@ def poll(rows=None, now=None):
             with LOCK:
                 board += record(rows, ev, sport, "game", flags, q, now, sk)
             scanned.append((ev, sport, "game", q))
+            got.append((ev, q))
+        with LOCK:
+            GAMES[sk] = (now, got)
 
     for sk, sport in SPORTS.items():
         got = cached(("game", sk), now)
@@ -884,7 +930,40 @@ def fast_jobs(now):
                              lambda sk=sk, mkts=mkts: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
                                                           markets=",".join(mkts), oddsFormat="american",
                                                           includeLinks="true")))
+    if ALT:
+        jobs += alt_jobs(now)
     return jobs
+
+
+def alt_capped():
+    """True when the measured pace (every process on the key) is above ALT_CAP credits a month."""
+    m = STATUS.get("credits_month")
+    return m is not None and m > ALT_CAP
+
+
+def alt_jobs(now):
+    """Alternate lines and team totals (Thomas, 2026-12-18): one per-event pull for each game within ALT_HOURS whose
+    main lines Pinnacle and a target book quote in the latest game-line pull (no Pinnacle main line: no fair price
+    for its alternates either, so no credits spent on it)."""
+    jobs, hot_ok = [], not alt_capped()
+    for sk in ALT_SPORTS:
+        sport = SPORTS.get(sk) or MORE.get(sk, (sk,))[0]
+        for ev, q in (GAMES.get(sk) or (0, []))[1]:
+            start = ts(ev["commence_time"])
+            if not (now < start <= now + ALT_HOURS * 3600) or not q.get(GAME_SHARP) \
+                    or not any(q.get(b) for b in FAST_TARGETS):
+                continue
+            every = HOT_EVERY if hot_ok and start - now <= ALT_HOT_HOURS * 3600 else ALT_EVERY
+            jobs.append((start, (("alt", ev["id"]), sport, "alt", every,
+                                 lambda sk=sk, ev=ev: get(f"{sk}/events/{ev['id']}/odds", bookmakers=",".join(FAST_BOOKS),
+                                                          markets=",".join(ALT_MARKETS), oddsFormat="american",
+                                                          includeLinks="true"))))
+    return [j for _, j in sorted(jobs, key=lambda x: x[0])]  # the soonest start first
+
+
+def main_quotes(sk, ev_id):
+    """The main-line quotes of one game from the latest game-line pull of its sport ({} if none)."""
+    return next((q for ev, q in (GAMES.get(sk) or (0, []))[1] if ev["id"] == ev_id), {})
 
 
 def fast_poll(rows=None, now=None):
@@ -907,22 +986,28 @@ def fast_poll(rows=None, now=None):
         ran += 1
         data = pull()
         if data is None:
-            errors.append(f"{sport} fast {'props' if kind == 'prop' else 'game lines'}"); continue
+            errors.append(f"{sport} fast {({'prop': 'props', 'alt': 'alt lines'}).get(kind, 'game lines')}"); continue
         got, flags_all = [], []
-        for ev in ([data] if kind == "prop" else data):
+        for ev in (data if kind == "game" else [data]):
             if not ev or ts(ev["commence_time"]) <= t:
                 continue
             if kind == "prop":
                 flags, q = scan_event(ev, "prop", t)
+            elif kind == "alt":
+                sk = ev.get("sport_key", "")
+                flags, q = scan_event(ev, "game", t, FAST_TARGETS, FAST_CONFIRM, base=main_quotes(sk, ev["id"]))
             else:
                 flags, q = scan_event(ev, "game", t, FAST_TARGETS, FAST_CONFIRM)
             with LOCK:
-                flags_all += record(rows, ev, sport, kind, flags, q, t, key[1] if kind == "game" else "")
+                flags_all += record(rows, ev, sport, "game" if kind == "alt" else kind, flags, q, t,
+                                    key[1] if kind == "game" else ev.get("sport_key", "") if kind == "alt" else "")
             got.append((ev, sport, kind, q))
             if kind == "prop":
                 snap_props(ev, sport, q, t, EVERY - 5)
         with LOCK:
             FAST_CACHE[key], FAST_BOARD[key] = (t, got), flags_all
+            if kind == "game":
+                GAMES[key[1]] = (t, [(ev, q) for ev, _, _, q in got])
         board += flags_all
         if NEW:  # a new play: log it and alert now, the rest of the pass can wait
             save_log(rows)
@@ -934,11 +1019,12 @@ def fast_poll(rows=None, now=None):
     if not ran:
         return board
     with LOCK:
-        for k in [k for k, (t0, _) in FAST_CACHE.items() if k[0] == "prop" and t0 < now - 6 * 3600]:
+        for k in [k for k, (t0, _) in FAST_CACHE.items() if k[0] in ("prop", "alt") and t0 < now - 6 * 3600]:
             FAST_CACHE.pop(k, None); FAST_BOARD.pop(k, None); FAST_LAST.pop(k, None)
         save_log(rows)
         BOARDS["fast"] = [b for k, v in FAST_BOARD.items()  # a job no longer pulled (or failing) drops off the board
-                          if (now if fixed else time.time()) - FAST_CACHE.get(k, (-1e18,))[0] <= FAST_STALE for b in v]
+                          if (now if fixed else time.time()) - FAST_CACHE.get(k, (-1e18,))[0]
+                          <= (ALT_EVERY + 60 if k[0] == "alt" else FAST_STALE) for b in v]
         STATUS.update(last_fast=iso(now if fixed else time.time()), fast_error="; ".join(errors) or None,
                       credits_used_fast=_TL.used, fast_mode="saver" if saver() else "fast", fast_plan=plan(jobs))
         write_board(now)
@@ -954,6 +1040,8 @@ def plan(jobs):
     out = {sp: every for (kd, sk), sp, _, every, _ in jobs if kd == "game" and sk in SPORTS}
     out["props"] = sum(1 for (kd, _), *_ in jobs if kd == "prop")
     out["extra"] = sum(1 for (kd, sk), *_ in jobs if kd == "game" and sk not in SPORTS)
+    out["alt"] = sum(1 for (kd, _), *_ in jobs if kd == "alt")
+    out["alt_hot"] = sum(1 for (kd, _), _, _, every, _ in jobs if kd == "alt" and every == HOT_EVERY)
     return out
 
 
