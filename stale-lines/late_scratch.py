@@ -19,9 +19,10 @@ few minutes to move those teammates' prop lines; until they do, the overs are to
    average share-weighted by minutes, same position counted 1.5x) by n_without / (n_without + SHRINK).
    Projection = his last 20 games with the starter + that bump.
 4. Check the lines: the event's props are fetched at once and every FOLLOW_EVERY seconds for FOLLOW_MIN minutes. An
-   over at FanDuel, DraftKings or Fanatics is flagged when the bump is at least MIN_BUMP, the projection clears the
-   line by MIN_EDGE, the price is MIN_PRICE or better, and the line has moved less than half the bump since the last
-   snapshot before the news (the stale scanner's 5-minute props poll, or this module's own if that one is off).
+   over at FanDuel, DraftKings, Fanatics or Caesars (stale_lines.TARGETS) is flagged when the bump is at least
+   MIN_BUMP, the projection clears the line by MIN_EDGE, the price is MIN_PRICE or better, and the line has moved
+   less than half the bump since the last snapshot before the news (the stale scanner's 5-minute props poll, or this
+   module's own if that one is off).
 5. Alert: one amber Discord card per play (teammate x market), at the book with the lowest line.
 6. Log and grade: stale-lines/tracking/scratch_alerts.csv, its own category. Close = the same book's over line and
    price at the last snapshot before tip (FanDuel's if that book pulled it). Line CLV = close line - our line (an over

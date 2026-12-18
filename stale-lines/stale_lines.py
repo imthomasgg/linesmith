@@ -12,7 +12,7 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   free events list has a game starting within MORE_HOURS, so quiet leagues cost nothing. Each row keeps its Odds API
   sport key (sport_key) for grading. Tennis is graded on sets from the scores feed; anything else is "no result".
 - NBA props (3s, assists, points, rebounds), NHL props (shots on goal, points, assists, saves, blocked shots) and NFL
-  props (pass / rush / rec yards, receptions, pass attempts, completions, pass TDs, rush+rec yards), main lines: fair = FanDuel, devigged (so props flag DraftKings and Fanatics). Confirmation: Pinnacle and Novig.
+  props (pass / rush / rec yards, receptions, pass attempts, completions, pass TDs, rush+rec yards), main lines: fair = FanDuel, devigged (so props flag DraftKings, Fanatics and Caesars). Confirmation: Pinnacle and Novig.
 - Devig = power method: fair % = implied % ^ k, with k picked so the two sides add up to 100%. It takes more of the
   vig off the longshot than a straight proportional split, which matters on moneylines (longshot bias). Two-way only.
 - A flag needs at least one confirmation source quoting the same line (Thomas, 2026-12-15) and, since 2026-12-17,
@@ -29,9 +29,9 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 
 Runs as two threads inside the dashboard (start()): the 5-minute poll (game lines all day, props for events that
 start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
-3 credits a sport a poll for game lines, 4 credits an event a poll for props (6 books or fewer = 1 region).
+3 credits a sport a poll for game lines (8 books), 4 credits an event a poll for props (6 books; 10 or fewer = 1 region).
 - Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
-  the same confirmation sources. 7 books = 1 region: 3 credits a sport a call.
+  the same confirmation sources. 8 books = 1 region: 3 credits a sport a call.
 - Faster polling (Thomas, 2026-12-17): the fast loop runs in its own thread, so the 5-minute poll (props, the Kalshi bot)
   can't hold it up, and its cadence follows the clock. The Odds API refreshes pre-game lines every 60 s (moving toward
   40 s from 6 h before the start) and props every 60 s; polling faster than that only cuts the wait for its next
@@ -46,7 +46,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   About 2.0-2.2M credits a month for everything on the key (was about 1.1-1.3M); STATUS shows the measured rate
   (credits_day, credits_month) from the Odds API's x-requests-used header, every process on the key counted.
 - Alternate lines and team totals (Thomas, 2026-12-18): alternate spreads, alternate totals, team totals and alternate
-  team totals for NBA, NCAAB, NFL, NHL and college football (ALT_SPORTS), at the same three books, against Pinnacle's
+  team totals for NBA, NCAAB, NFL, NHL and college football (ALT_SPORTS), at the same target books, against Pinnacle's
   own alternate ladder and team totals, devigged the same way (an alternate line at Pinnacle's main number is priced
   from its main line). Confirmation: Novig's alternate ladders, Circa's team totals and the sources' main lines at the
   same number. Only the Odds API's per-event endpoint has these markets (4 credits an event a pull), so only games
@@ -55,9 +55,13 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   every 5 min when the measured pace passes ALT_CAP credits a month (over 12 h or more), off below CREDIT_FLOOR. About 0.7-1.1M credits a
   month on top of the rest (61 games a day with NCAAB). An alternate line is the same play as the main line of that
   side (one play per side per game), so a side already logged on its main line isn't logged again on an alternate.
-- Books (Thomas, 2026-12-16): plays are only recommended at FanDuel, DraftKings and Fanatics (TARGETS), in both loops.
+- Books (Thomas, 2026-12-16): plays are only recommended at the books in TARGETS, in both loops.
   The fast loop first also covered Caesars, BetMGM, Fliff and ESPN BET; plays it logged there are moved out of the
   log into OTHER_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
+  Caesars (Odds API key williamhill_us) is a recommended book again from 2026-12-18 (Thomas has an account there):
+  game lines, alternate lines, props, late-scratch alerts and the dashboard. Its plays from before 2026-12-16 stay
+  in OTHER_CSV. Costs no extra credits: still 1 region in every pull (8 books for game and alternate lines, 6 for
+  props), and on 19 sampled per-event pulls (2026-12-18) Caesars returned no market the other books didn't.
 view() feeds /api/stale."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -113,7 +117,7 @@ PROPS = {
                                       "player_pass_tds": "passing.passingTouchdowns",
                                       "player_rush_reception_yds": "RUSHREC"}},
 }
-TARGETS = ["fanduel", "draftkings", "fanatics"]  # Thomas, 2026-12-13: only these three for now
+TARGETS = ["fanduel", "draftkings", "fanatics", "williamhill_us"]  # Thomas: the first three 2026-12-13, Caesars 2026-12-18
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig", "circasports"]  # Circa: Thomas, 2026-12-16
 FAST = True  # fast loop for game lines (Thomas, 2026-12-16), its own thread with the hot props (2026-12-17)
 FAST_EVERY = 60  # slowest game-line cadence of the fast loop (and its whole cadence with few credits left)
@@ -123,7 +127,7 @@ FAST_TICK = 2       # the fast loop wakes this often and pulls whatever is due
 FAST_PASS = 10      # a pass stops starting pulls after this long, to refresh the board and status
 FAST_STALE = 180    # the 5-minute poll takes back what the fast loop hasn't refreshed in this long
 CREDIT_FLOOR = 500_000  # fewer credits left than this: the old cadence (game lines 60 s, props and extra sports 5 min)
-FAST_TARGETS = TARGETS  # Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics (was Fanatics + 4 slow books)
+FAST_TARGETS = TARGETS  # Thomas, 2026-12-16: the same books as the 5-minute poll (was Fanatics + 4 slow books)
 FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM))  # at most 10 = 1 region
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at

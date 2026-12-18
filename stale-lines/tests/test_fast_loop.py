@@ -21,18 +21,23 @@ def ml(h, a):
     return ("h2h", [{"name": "Home", "price": h}, {"name": "Away", "price": a}])
 
 
-# one region: 7 books, the three recommended books plus Pinnacle and the confirmation sources (Circa included)
-# (Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics are recommended, in both loops)
-assert S.FAST_TARGETS == S.TARGETS == ["fanduel", "draftkings", "fanatics"] and S.ALL_TARGETS == S.TARGETS
-assert len(S.FAST_BOOKS) == 7, S.FAST_BOOKS
-assert set(S.FAST_BOOKS) == {"fanduel", "draftkings", "fanatics", "pinnacle", "circasports", "betfair_ex_eu", "novig"}
+# one region: 8 books, the four recommended books plus Pinnacle and the confirmation sources (Circa included)
+# (Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics are recommended, in both loops; Caesars added 2026-12-18)
+assert S.FAST_TARGETS == S.TARGETS == ["fanduel", "draftkings", "fanatics", "williamhill_us"]
+assert S.ALL_TARGETS == S.TARGETS
+assert len(S.FAST_BOOKS) == 8, S.FAST_BOOKS
+assert set(S.FAST_BOOKS) == {"fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "circasports",
+                             "betfair_ex_eu", "novig"}
+# props: the four books plus Pinnacle and Novig, 6 books = still 1 region
+assert list(dict.fromkeys(S.TARGETS + [S.PROP_SHARP] + S.PROP_CONFIRM)) == \
+    ["fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "novig"]
 assert S.FAST_EVERY == 60 and S.FAST
 
 # Fanatics still +150 on Away after Pinnacle moved to -150 / +130; only Circa quotes it as a second source.
-# Caesars is stale too but is no longer a target: never flagged. A game already started is skipped.
+# BetMGM is stale too but is not a target: never flagged. A game already started is skipped.
 ev = {"id": "e1", "commence_time": "2026-12-17T01:00:00Z", "home_team": "Home", "away_team": "Away",
       "bookmakers": [bk("pinnacle", [ml(-150, 130)]), bk("circasports", [ml(-148, 128)]),
-                     bk("fanatics", [ml(-180, 150)]), bk("williamhill_us", [ml(-185, 160)])]}
+                     bk("fanatics", [ml(-180, 150)]), bk("betmgm", [ml(-185, 160)])]}
 live = dict(ev, id="e0", commence_time="2026-12-16T17:00:00Z")
 calls = []
 
@@ -82,9 +87,9 @@ assert shown == {("fanatics", "Away"), ("fanduel", "Away")}, shown
 # the FanDuel hit is the same play (Away moneyline), already logged at Fanatics: shown, not logged again
 assert len(rows) == 1
 
-# plays logged at the old slow books (Caesars etc.) are moved to OTHER_CSV, not deleted, and hidden everywhere:
-# log, results, board. A play first logged at Caesars no longer blocks the same play at a recommended book.
-old = dict(list(rows.values())[0], id="old1", book="williamhill_us", event_id="e9", first_seen="2026-12-16T15:00:00Z")
+# plays logged at the old slow books (BetMGM etc.) are moved to OTHER_CSV, not deleted, and hidden everywhere:
+# log, results, board. A play first logged at BetMGM no longer blocks the same play at a recommended book.
+old = dict(list(rows.values())[0], id="old1", book="betmgm", event_id="e9", first_seen="2026-12-16T15:00:00Z")
 old2 = dict(old, id="old2", book="fliff", event_id="e8", result="win", profit="1.5")
 S.save_log({**rows, "old1": old, "old2": old2})
 got = S.load_log()
@@ -119,6 +124,20 @@ assert all(len(x.split(",")) <= 10 for x in seen if x), seen
 # without Pinnacle there is no fair price, whatever Circa says
 no_pin = dict(only_circa, id="e3", bookmakers=only_circa["bookmakers"][1:])
 assert S.scan_event(no_pin, "game", NOW)[0] == []
+
+# Caesars is a recommended book (Thomas, 2026-12-18): its stale price is flagged, logged, kept when the log is read
+# back, shown on the board and named "Caesars" in the alert
+czr = dict(ev, id="e4", bookmakers=[bk("pinnacle", [ml(-150, 130)]), bk("novig", [ml(-149, 129)]),
+                                    bk("williamhill_us", [ml(-185, 160)])])
+sent.clear()
+czr_rows = {}
+S.get = lambda path, **p: [czr] if path == "basketball_nba/odds" else []
+got = S.poll(czr_rows, now=NOW)
+assert [(b["book"], b["pick"]) for b in got] == [("williamhill_us", "Away")], got
+assert [(r["book"], r["pick"]) for r in sent] == [("williamhill_us", "Away")], sent
+assert " at Caesars " in S.alert_text(sent[0]), S.alert_text(sent[0])
+assert [r["book"] for r in S.load_log().values()] == ["williamhill_us"]
+assert "williamhill_us" in {x["book"] for x in S.view(now=NOW + 10)["board"]}
 
 # the fast loop (live clock) checks the start against the clock after the pull: a game that tipped off while the pull
 # ran is in-play, so it is not flagged, alerted or taken as the close (it used the time the pull began)
