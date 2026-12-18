@@ -1,6 +1,7 @@
 # Files that decide whether a change is safe to go live, and files the server runs as root. Thomas owns them.
-# A pull request that changes any of them waits in the "protected files" check until Thomas
-# approves its "owner approval" step in GitHub. Claude never approves that step.
+# A pull request that changes any of them is flagged in the "protected files" check. It waits for
+# Thomas's approval only while the owner-approval environment has a required reviewer (off since
+# 2026-12-17, so these merge once their tests pass). Claude never approves that step.
 # The check reads this file from main. Use plain paths, or folders ending in /, no wildcards.
 /deploy/test.sh                            @imthomasgg
 /deploy/update.sh                          @imthomasgg
