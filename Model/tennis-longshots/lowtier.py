@@ -357,7 +357,10 @@ def load_fixtures(api, max_age_h=3, force=False):
             return c["fixtures"]
     fx = api.fixtures(now() - timedelta(days=8), now() + timedelta(days=1, hours=20))
     os.makedirs(TRACK, exist_ok=True)
-    json.dump({"at": iso(now()), "fixtures": fx}, open(FX_CACHE, "w", encoding="utf-8"))
+    tmp = FX_CACHE + ".tmp"  # replaced in one step: a cut-off write would leave a cache no tennis job can read
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"at": iso(now()), "fixtures": fx}, f)
+    os.replace(tmp, FX_CACHE)
     return fx
 
 def fd_prices(entry):
