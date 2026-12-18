@@ -882,9 +882,9 @@ def summary(rs):
     g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
     w, l, p = (sum(r["result"] == k for r in g) for k in ("win", "loss", "push"))
     units = sum(S._f(r.get("profit")) or 0 for r in g)
-    lc = [S._f(r.get("line_clv")) for r in rs]
+    lc = [S._f(r.get("line_clv")) for r in rs if r.get("result") != "void"]  # a void has no close that counts
     lc = [x for x in lc if x is not None]
-    clv = [S._f(r.get("clv")) for r in rs]
+    clv = [S.play_clv(r) for r in rs]
     clv = [x for x in clv if x is not None]
     lag = sorted((S.ts(r["first_seen"]) - S.ts(r["news_at"])) / 60 for r in rs if r.get("news_at") and r.get("first_seen"))
     return {"n": len(rs), "graded": len(g), "open": sum(not r.get("result") for r in rs),
@@ -906,7 +906,7 @@ BACKTEST = os.path.join(os.path.dirname(HERE), "research", "late_scratch", "summ
 
 def signal(rs):
     """Is it beating the close yet? CLV % and P/L per alert with 95% bands, verdicts as the stale scanner's."""
-    clv = [c for c in (S._f(r.get("clv")) for r in rs) if c is not None]
+    clv = [c for c in (S.play_clv(r) for r in rs) if c is not None]
     pl = [100 * S._f(r["profit"]) for r in rs if r.get("result") in ("win", "loss", "push") and S._f(r.get("profit")) is not None]
     c, p = S.ci95(clv), S.ci95(pl)
 
@@ -948,7 +948,7 @@ def view(now=None):
             by_before.setdefault(r["before"], []).append(r)
     started = [r for r in rows if S.ts(r["commence"]) <= now]  # their close is final
     import clv as C  # CLV by market on started games, flagged at C.FLAG_N plays with a close (Thomas, 2026-12-17)
-    cs = lambda g: C.stats([r.get("clv") for r in g if S.ts(r["commence"]) <= now])
+    cs = lambda g: C.stats([S.play_clv(r) for r in g if S.ts(r["commence"]) <= now])
     return {"running": running, "status": ST, "summary": summary(rows), "rows": rows[:1000], "triggers": trig,
             "signal": signal(started), "backtest": backtest(),
             "by_market": sorted([dict(market=k, clv=cs(v), **summary(v)) for k, v in by_mkt.items()],

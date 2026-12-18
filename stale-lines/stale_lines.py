@@ -1352,6 +1352,12 @@ def _f(v):
         return None
 
 
+def play_clv(r):
+    """A play's CLV % for the averages, or None: none before there is a close, and none for a void (the player sat or
+    the game didn't happen: the bet never stood, so its CLV says nothing; Thomas, 2026-12-18)."""
+    return None if r.get("result") == "void" else _f(r.get("clv"))
+
+
 def agree(c):
     """'yes' if any confirmation source also shows +EV at this price, 'no' if they all show -EV, '' if none quote it."""
     if not c:
@@ -1375,7 +1381,7 @@ def ci95(xs):
 
 def signal(rs):
     """Running CLV and P/L tracker for the dashboard: is the edge real yet?"""
-    clv = [c for c in (_f(r.get("clv")) for r in rs) if c is not None]
+    clv = [c for c in (play_clv(r) for r in rs) if c is not None]
     pl = [100 * _f(r["profit"]) for r in rs if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None]
     c, p = ci95(clv), ci95(pl)
     def verdict(x, need):
@@ -1391,7 +1397,7 @@ def signal(rs):
 
 
 def summarise(rs):
-    clv = [_f(r.get("clv")) for r in rs]
+    clv = [play_clv(r) for r in rs]
     clv = [c for c in clv if c is not None]
     life = [(ts(r["last_seen"]) - ts(r["first_seen"])) / 60 + EVERY / 60 for r in rs if r.get("last_seen")]
     life.sort()
@@ -1483,7 +1489,7 @@ def view(now=None):
     day = et(now).strftime("%Y-%m-%d")  # today, Eastern; a play counts on the day its game started
     today = dict(label=et(now).strftime("%a %b %-d"), **summarise([r for r in rows if et(ts(r["commence"])).strftime("%Y-%m-%d") == day]))
     import clv as C  # CLV by market, flagged once a market has C.FLAG_N plays with a close (Thomas, 2026-12-17)
-    cs = lambda g: C.stats([r.get("clv") for r in g])
+    cs = lambda g: C.stats([play_clv(r) for r in g])
     return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
             "min_ev": {k: 100 * v for k, v in MIN_EV.items()}, "flag_n": C.FLAG_N,
             "summary": summarise(done), "logged_summary": summarise(rows), "signal": signal(done), "open": len(rows) - len(done),

@@ -47,12 +47,14 @@ for k in range(110):
 for k in range(30):
     i += 1; r = flag(i, "NBA", "player_points", "prop", 2.0); rows[r["id"]] = r
 i += 1; r = flag(i, "NBA", "player_points", "prop", -9.0, commence=LATER); rows[r["id"]] = r
+i += 1; r = flag(i, "NBA", "player_points", "prop", 50.0, result="void", profit=0.0); rows[r["id"]] = r  # sat: no CLV
 S.save_log(rows)
 
 # ---- late scratch: two points overs (one with no FanDuel line at the close), one not started
 with open(L.CSV, "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=L.COLS); w.writeheader()
-    for j, (clv, com, res, pr) in enumerate([(3.0, PAST, "win", 0.9), ("", PAST, "loss", -1), (5.0, LATER, "", "")]):
+    for j, (clv, com, res, pr) in enumerate([(3.0, PAST, "win", 0.9), ("", PAST, "loss", -1), (5.0, LATER, "", ""),
+                                             (40.0, PAST, "void", 0.0)]):  # the last one sat: no CLV
         w.writerow({"id": f"s{j}", "market": "player_points", "commence": com, "clv": clv, "result": res, "profit": pr,
                     "edge": 2.0, "first_seen": PAST})
 
@@ -84,10 +86,11 @@ assert nhl["close"] == "Pinnacle devigged"
 nba = M[("Stale lines", "NBA Spread")]
 assert nba["clv"]["status"] == "beating" and nba["clv"]["n"] == 110 and nba["graded"] == 0 and nba["roi"] is None, nba
 pts = M[("Stale lines", "NBA Points")]
-assert pts["clv"]["status"] == "early" and pts["plays"] == 30 and pts["clv"]["need"] == 70, pts
+assert pts["clv"]["status"] == "early" and pts["plays"] == 31 and pts["clv"]["need"] == 70, pts
+assert pts["clv"]["n"] == 30 and pts["clv"]["mean"] == 2.0, pts  # the void's +50% is left out
 assert pts["close"] == "FanDuel devigged"
 sc = M[("Late scratch", "NBA Points overs")]
-assert sc["plays"] == 2 and sc["clv"]["n"] == 1 and sc["clv"]["mean"] == 3.0 and sc["units"] == -0.1, sc
+assert sc["plays"] == 3 and sc["clv"]["n"] == 1 and sc["clv"]["mean"] == 3.0 and sc["units"] == -0.1, sc
 th = M[("NBA 3PT model", "3s, 25% model blend")]
 assert th["clv"]["n"] == 2 and th["clv"]["mean"] == 1.5 and th["units"] == 0.2 and th["tab"] == "nba/threes", th
 assert not any(m["market"].startswith("3s, calibration") for m in v["markets"])
@@ -104,7 +107,14 @@ bm = {(x["sport"], x["market"]): x for x in sv["by_market"]}
 assert sv["by_market"][0]["market"] == "Moneyline" and bm[("NHL", "Moneyline")]["clv"]["status"] == "losing", sv["by_market"]
 assert bm[("NBA", "Points")]["clv"]["n"] == 30 and sv["flag_n"] == 100
 lv = L.view(now=NOW)
-assert lv["by_market"][0]["clv"]["n"] == 1 and lv["by_market"][0]["n"] == 3, lv["by_market"]
+assert lv["by_market"][0]["clv"]["n"] == 1 and lv["by_market"][0]["n"] == 4, lv["by_market"]
+# voids leave every CLV average: the stale-lines summary and signal, late scratch's summary (CLV and line CLV)
+vd = [flag(900, "NBA", "player_points", "prop", 50.0, result="void", profit=0.0), flag(901, "NBA", "h2h", "game", 2.0),
+      flag(902, "NBA", "h2h", "game", 4.0)]
+assert S.summarise(vd)["with_close"] == 2 and S.summarise(vd)["avg_clv"] == 3.0 and S.summarise(vd)["void"] == 1
+assert S.signal(vd)["clv"]["n"] == 2
+ls = L.summary([{"result": "void", "clv": "40", "line_clv": "2", "edge": "2"}, {"result": "", "clv": "3", "line_clv": "1", "edge": "2"}])
+assert ls["with_clv"] == 1 and ls["avg_clv"] == 3.0 and ls["with_close"] == 1 and ls["avg_line_clv"] == 1.0, ls
 
 # one broken tracker doesn't hide the others
 F.load_rows = lambda: 1 / 0
