@@ -25,8 +25,14 @@ REPORT.md). Each order is tagged with its strategy, so results split:
   enough markets that close that soon, recurring series (daily, weekly, monthly...) count too, except hourly /
   15-minute ones; the Crypto, Financials and Commodities categories are skipped altogether (one-off "custom" price
   ladders included), since within 48 h they are price-vs-strike bets where the research found fast professional makers
-  and no edge. NOTE: the research's edge was measured on one-off markets at any horizon; this short-dated,
-  recurring-included version is untested, so the paper results are the test.
+  and no edge. The research's edge was measured on one-off markets at any horizon, not on this version.
+  BACKTEST of this rule (2026-12-18, kalshi-avenues/short-dated/REPORT.md: a year of settled markets replayed on
+  hourly candles, fills = a later trade through our price, Crypto / Financials / Commodities left out): +4.4%
+  [3.1, 5.5] per fill from 2025-12-18 to 2026-03, then about break-even: +0.2% [-0.9, 1.3] since April 2026 and
+  -0.6% [-1.5, 0.2] over 2026-10-17..12-15 (every market, 2,950 fills; +0.5% with optimistic fills). Since April
+  5.6% of fills lost (6.2% in the last two months) against a break-even of 5.6-5.8%, so the 5% stop below will
+  probably trip. It does not beat the longer-dated version (+1.2% since July 2026). No variant (tomorrow-only
+  bids, no 99c bids) held up across the months.
   Cancel: when the YES mid rises above NO_CANCEL (12c). The research's cancel test (tape subset) was neutral (+2.50% ->
   +2.57% hourly, +2.57% minute-checked): it neither helps nor hurts much; kept to cap stale exposure.
   At most EVENT_MAX orders per event. Candidates are taken in Kalshi's own listing order.
