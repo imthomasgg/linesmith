@@ -2,6 +2,7 @@
 A check that stops getting pings alerts Discord (set up on healthchecks.io).
 HC_NFL, HC_TENNIS, HC_KALSHI are ping URLs in /etc/linesmith.env; a missing one is skipped."""
 import json, os, time, urllib.request
+from datetime import datetime, timedelta
 
 R = "/srv/linesmith"
 
@@ -20,10 +21,20 @@ def ping(var, ok, note=""):
     except Exception as e:
         print(var, "ping failed:", e)
 
-# NFL: dashboard answers and the last scan did not error
+def minutes_ago(clock):
+    """Age of a time of day like '09:45 PM' (the dashboard's last_scan, server time), taken as within the last 24 h."""
+    now = datetime.now()
+    t = datetime.combine(now.date(), datetime.strptime(clock, "%I:%M %p").time())
+    if t > now + timedelta(minutes=1):
+        t -= timedelta(days=1)
+    return (now - t).total_seconds() / 60
+
+# NFL: dashboard answers, the last scan did not error, and it finished in the last hour (scans run every 15 min;
+# a scan stuck behind a hung download keeps the old last_scan and no error)
 try:
     s = get("http://127.0.0.1:8050/api")["state"]
-    ping("HC_NFL", s.get("last_scan") and not s.get("last_error"), f"last scan {s.get('last_scan')}")
+    ping("HC_NFL", s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60,
+         f"last scan {s.get('last_scan')}")
 except Exception as e:
     ping("HC_NFL", False, str(e))
 
@@ -41,3 +52,4 @@ try:
     ping("HC_KALSHI", age < 10, f"log {age:.0f} min old")
 except Exception as e:
     ping("HC_KALSHI", False, str(e))
+
