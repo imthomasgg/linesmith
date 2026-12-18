@@ -25,7 +25,7 @@ Run of 2026-12-18 (212 props since 2026-12-13, 1,130 credits): 30 closes frozen 
 average props CLV +2.64% stored, +2.74% with the fix (26 plays change, +3.01% to +3.89%); the same plays against
 Pinnacle's close +2.61%, Novig's +2.90%; stored closes within 0.3 points of the history where FanDuel kept our
 number; 178 graded props re-graded, no wrong results."""
-import csv, hashlib, json, os, sys, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
+import csv, hashlib, json, os, sys, time, traceback, urllib.error, urllib.request, zlib
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -35,6 +35,8 @@ ROOT = os.path.dirname(os.path.dirname(HERE))  # the checkout this script sits i
 R = os.environ.get("LINESMITH") or (ROOT if os.path.isdir(os.path.join(ROOT, "stale-lines")) else "/srv/linesmith")
 sys.path.insert(0, os.path.join(R, "stale-lines"))
 import stale_lines as S
+sys.path.insert(0, os.path.dirname(HERE))  # research/: the credit rules every research pull goes through
+from odds_budget import Budget, Stop
 
 MAX_CREDITS = 4000
 CACHE = "/tmp/props_review_cache"
@@ -89,6 +91,7 @@ def api_key():
 
 
 USED = [0]
+BUD = []  # this run's research budget (odds_budget.py), made at the first pull
 
 
 def hist(sk, eid, markets, at):
@@ -99,13 +102,16 @@ def hist(sk, eid, markets, at):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
     key = api_key()
-    u = (f"https://api.the-odds-api.com/v4/historical/sports/{sk}/events/{eid}/odds?" + urllib.parse.urlencode(
-        {"apiKey": key, "bookmakers": BOOKS, "markets": ",".join(sorted(markets)), "oddsFormat": "american",
-         "date": datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}))
+    if not BUD:
+        BUD.append(Budget(cap=MAX_CREDITS, key=key or ""))
     try:
-        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "linesmith-server"}), timeout=30) as r:
-            d = json.loads(r.read())
-            USED[0] += int(float(r.headers.get("x-requests-last") or 0))
+        d, _ = BUD[0].fetch(f"/historical/sports/{sk}/events/{eid}/odds", cost=10 * len(markets), timeout=30,
+                            bookmakers=BOOKS, markets=",".join(sorted(markets)), oddsFormat="american",
+                            date=datetime.fromtimestamp(at, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        USED[0] = BUD[0].spent
+    except Stop as e:
+        print("  not pulled:", e)
+        return None
     except Exception as e:
         print("  pull failed", sk, eid[:8], type(e).__name__, str(e)[:100].replace(key or "-", "KEY"))
         return None

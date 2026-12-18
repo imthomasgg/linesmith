@@ -338,16 +338,9 @@ if __name__ == "__main__":
             import paper_view; paper_view.start()
         except Exception as e:
             print(f"nba 3s paper test not started: {e}")
-        try:  # stale-line scanner (Thomas, 2026-12-13): Pinnacle / FanDuel devigged vs US books every 5 min
-            if STALE not in sys.path:
-                sys.path.insert(0, STALE)
-            import stale_lines; stale_lines.start()
-        except Exception as e:
-            print(f"stale_lines not started: {e}")
-        try:  # NBA late-scratch prop alerts (Thomas, 2026-12-16): injury news -> teammates' overs, Discord alert
-            import late_scratch; late_scratch.start()
-        except Exception as e:
-            print(f"late_scratch not started: {e}")
+        # The stale-line scanner and the late-scratch alerts do NOT start here any more (Thomas, 2026-12-18): they run
+        # in their own service (linesmith-scanner, stale-lines/scanner.py), so a dashboard restart no longer stops the
+        # alerts. This process only reads what they write (/api/stale, /api/scratch).
         try:  # Kalshi paper tracker (Thomas, 2026-12-17): paper only, OFF unless KALSHI_MAKER_ON=1 (start() checks)
             if STALE not in sys.path:
                 sys.path.insert(0, STALE)

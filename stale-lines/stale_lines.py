@@ -27,7 +27,8 @@ that fair price has a stale line. Same line only (a spread or total at the same 
   event id, 2 credits a sport a call); NBA props from ESPN's box score (a player who didn't play = void, stake back).
   Checked every GRADE_EVERY seconds while a flag's game started more than 2.5 hours ago and isn't graded yet.
 
-Runs as two threads inside the dashboard (start()): the 5-minute poll (game lines all day, props for events that
+Runs as two threads (start()) in the alert scanner's own service (scanner.py, linesmith-scanner; inside the
+dashboard until 2026-12-18, where every dashboard restart stopped the alerts): the 5-minute poll (game lines all day, props for events that
 start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
 3 credits a sport a poll for game lines (8 books), 4 credits an event a poll for props (6 books; 10 or fewer = 1 region).
 - Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
@@ -523,7 +524,7 @@ def retire(rows, path=None):
     if all(r["id"] in old for r in rows):
         return
     old.update({r["id"]: r for r in rows})
-    tmp = path + f".{threading.get_ident()}.tmp"
+    tmp = path + f".{os.getpid()}.{threading.get_ident()}.tmp"  # the dashboard's process reads the log too (view)
     with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=COLS)
         w.writeheader()

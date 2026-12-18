@@ -32,7 +32,8 @@ few minutes to move those teammates' prop lines; until they do, the overs are to
    "shifted"; otherwise the alert book's own close the same way. FanDuel's close line and fair chance are kept too, so
    CLV can be recomputed later. Graded from ESPN's box score like the stale-line props (didn't play = void).
 
-Runs as one thread inside the dashboard (start()); view() feeds /api/scratch. Odds API cost: 4 credits per fetch of
+Runs as one thread (start()) in the alert scanner's service (scanner.py), beside the stale scanner whose props polls it
+reads from memory; view() feeds /api/scratch from the dashboard's process (status through STATUS). Odds API cost: 4 credits per fetch of
 one game's props, about 60 per scratch followed; the injury and box score feeds are free.
 """
 import csv, io, json, os, re, statistics, sys, threading, time, traceback, urllib.error, urllib.request
@@ -49,6 +50,7 @@ STATE = os.path.join(TRACK, "scratch_state.json")
 BOXDIR = os.path.join(TRACK, "scratch_box")
 LOG = os.path.join(TRACK, "late_scratch.log")
 DAILY_STATE = os.path.join(TRACK, "scratch_daily_state.json")
+STATUS = os.path.join(TRACK, "late_scratch_status.json")  # ST, written by the loop for the dashboard (another process)
 WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/scratch_webhook")  # optional own channel; else the stale one
 
 TICK, IDLE = 45, 600              # seconds between injury checks: games soon / no game within WATCH_HOURS
@@ -78,6 +80,7 @@ COLS = ["id", "trigger_id", "event_id", "game", "commence", "team", "out_player"
 # player-seasons): points are overdispersed, the count stats nearly Poisson. Used to move a fair chance between lines.
 NB_DISP = {"PTS": 2.7, "REB": 1.2, "AST": 1.15, "3PT": 1.1}
 ST = {"last_check": None, "espn": None, "nba_report": None, "error": None, "watching": [], "prewarm": None}
+LOOP_HERE = False  # True in the process that runs loop() (the scanner service); elsewhere status() reads STATUS
 HIST = {}      # odds event id -> [(t, {(book, pkey, market): (point, price, link)})], newest last
 EVENTS = {}    # odds event id -> {"home", "away", "commence"}
 _lock = threading.Lock()
@@ -129,6 +132,26 @@ def save_state(s):
     with open(STATE + ".tmp", "w", encoding="utf-8") as f:
         json.dump(s, f)
     os.replace(STATE + ".tmp", STATE)
+
+
+def save_status():
+    """Write ST for the dashboard: the loop runs in the scanner's process (scanner.py), the page in the dashboard's."""
+    os.makedirs(TRACK, exist_ok=True)
+    with open(STATUS + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(ST, f)
+    os.replace(STATUS + ".tmp", STATUS)
+
+
+def status():
+    """The loop's status: this process's ST when the loop runs here, else the copy it last wrote."""
+    if LOOP_HERE:
+        return ST
+    try:
+        with open(STATUS, encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    return {**ST, **st} if isinstance(st, dict) else dict(ST)
 
 
 def load_rows():
@@ -860,6 +883,10 @@ def loop():
         except Exception as e:
             ST["error"] = f"{type(e).__name__}: {e}"
             log("tick crashed: " + traceback.format_exc().replace("\n", " | "))
+        try:
+            save_status()
+        except Exception as e:
+            log(f"status not saved: {type(e).__name__}: {e}")
         if time.time() - last_grade > GRADE_EVERY:
             last_grade = time.time()
             try:
@@ -874,6 +901,8 @@ def loop():
 def start():
     if not os.environ.get("ODDS_API_KEY"):
         print("late_scratch: no ODDS_API_KEY, not started"); return
+    global LOOP_HERE
+    LOOP_HERE = True
     log("start")
     threading.Thread(target=loop, daemon=True, name="late_scratch").start()
 
@@ -941,7 +970,8 @@ def view(now=None):
                            "min_without": x["min_without"],
                            "bumps": {m: x["stats"][s]["bump"] for m, s in MARKETS.items() if s in x["stats"]}}
                           for x in t.get("teammates", [])[:6]]
-    running = bool(ST.get("last_check")) and now - S.ts(ST["last_check"]) < IDLE + 300
+    stat = status()
+    running = bool(stat.get("last_check")) and now - S.ts(stat["last_check"]) < IDLE + 300
     by_mkt, by_before = {}, {}
     for r in rows:
         by_mkt.setdefault(MKT[r["market"]], []).append(r)
@@ -950,7 +980,7 @@ def view(now=None):
     started = [r for r in rows if S.ts(r["commence"]) <= now]  # their close is final
     import clv as C  # CLV by market on started games, flagged at C.FLAG_N plays with a close (Thomas, 2026-12-17)
     cs = lambda g: C.stats([S.play_clv(r) for r in g if S.ts(r["commence"]) <= now])
-    return {"running": running, "status": ST, "summary": summary(rows), "rows": rows[:1000], "triggers": trig,
+    return {"running": running, "status": stat, "summary": summary(rows), "rows": rows[:1000], "triggers": trig,
             "signal": signal(started), "backtest": backtest(),
             "by_market": sorted([dict(market=k, clv=cs(v), **summary(v)) for k, v in by_mkt.items()],
                                 key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),

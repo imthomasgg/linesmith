@@ -3,21 +3,24 @@ about 45k credits). Same two snapshots and books as nba-props' full_pull.py (60 
 line up with the saved 3s and assists. Main lines only.
 
 Usage: python pull_pts_reb.py <events.json> <outdir>   (events: [{id, commence_time, home_team, away_team, slate}])
-Key: ODDS_API_KEY. Resumable; stops at CREDIT_CAP (cumulative in <outdir>/spent.txt). Writes props_ptsreb.csv.gz in
+Key: ODDS_API_KEY. Resumable; stops at CREDIT_CAP (cumulative in <outdir>/spent.txt) and at the research credit
+rules (research/odds_budget.py: 25,000 a run unless RESEARCH_CREDITS says otherwise). Writes props_ptsreb.csv.gz in
 the props_<season>_r1 format (event_id, slate, commence, home, away, snap, snap_time, book, market, player, side,
 point, price).
 """
-import csv, datetime as dt, gzip, json, os, sys, time, urllib.error, urllib.parse, urllib.request
+import csv, datetime as dt, gzip, json, os, sys
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/
+from odds_budget import Budget, Stop
 
 MARKETS = "player_points,player_rebounds"
 BOOKS = "draftkings,fanduel,betmgm,williamhill_us,betrivers,espnbet,fanatics,pinnacle,bovada,betonlineag"
 SNAPS = {"bet": 60, "close": 5}
 CREDIT_CAP = 45000
-BASE = "https://api.the-odds-api.com/v4"
 
 
 def main(events_path, out):
-    key = os.environ["ODDS_API_KEY"]
+    B = Budget()
     os.makedirs(out, exist_ok=True)
     sp = os.path.join(out, "spent.txt")
     spent = int(open(sp).read()) if os.path.exists(sp) else 0
@@ -39,23 +42,14 @@ def main(events_path, out):
                     continue
                 if spent + 20 > CREDIT_CAP:
                     print(f"STOP: credit cap ({spent})", flush=True); return
-                q = urllib.parse.urlencode({"apiKey": key, "date": (tip - dt.timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M:%SZ"),
-                                            "bookmakers": BOOKS, "markets": MARKETS, "oddsFormat": "american"})
-                data = None
-                for attempt in range(6):
-                    try:
-                        with urllib.request.urlopen(f"{BASE}/historical/sports/basketball_nba/events/{e['id']}/odds?{q}", timeout=60) as r:
-                            spent += int(r.headers.get("x-requests-last") or 0)
-                            data = json.load(r)
-                        break
-                    except urllib.error.HTTPError as x:
-                        if x.code in (404, 422):
-                            break
-                        if x.code == 429 or x.code >= 500:
-                            time.sleep(3 * (attempt + 1)); continue
-                        raise
-                    except (urllib.error.URLError, TimeoutError, ConnectionError):
-                        time.sleep(5 * (attempt + 1))
+                before = B.spent
+                try:
+                    data = B.get(f"/historical/sports/basketball_nba/events/{e['id']}/odds", cost=20,
+                                 date=(tip - dt.timedelta(minutes=mins)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                 bookmakers=BOOKS, markets=MARKETS, oddsFormat="american")
+                except Stop as x:
+                    print(f"STOP: {x}", flush=True); return
+                spent += B.spent - before
                 ev = (data or {}).get("data") or {}
                 for b in ev.get("bookmakers", []):
                     for m in b.get("markets", []):
@@ -68,7 +62,7 @@ def main(events_path, out):
                 open(sp, "w").write(str(spent))
             if i % 50 == 0:
                 print(f"{i}/{len(events)} games, {spent} credits", flush=True)
-    print(f"DONE {len(events)} games, {spent} credits", flush=True)
+    print(f"DONE {len(events)} games, {spent} credits. {B.note()}", flush=True)
 
 
 if __name__ == "__main__":

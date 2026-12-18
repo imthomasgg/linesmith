@@ -38,9 +38,9 @@ chown root:linesmith /etc/linesmith.env; chmod 640 /etc/linesmith.env
 install_units
 runuser -u linesmith -- "$R/deploy/test.sh" "$R" "$R/.venv/bin/python"
 systemctl enable --now linesmith-update.timer linesmith-health.timer linesmith-backup.timer
-# The dashboard and Kalshi tracker are enabled but NOT started here: they start at cutover,
+# The dashboard, the alert scanner and the Kalshi tracker are enabled but NOT started here: they start at cutover,
 # after the data is copied from the PC (so the PC and server never run the same scans at once).
-systemctl enable linesmith kalshi-tracker
+systemctl enable linesmith linesmith-scanner kalshi-tracker
 
 # Phone access over Tailscale only (https://<server>.<tailnet>.ts.net), nothing open to the internet
 tailscale serve --bg 8050 || echo "tailscale serve: run again once Tailscale is up"
