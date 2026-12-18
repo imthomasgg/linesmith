@@ -175,19 +175,21 @@ class Tracker:
         os.replace(tmp, CSV)
 
     def list_open(self):
-        out = {}
+        """(open markets, tiers whose list request failed): a partial list must not make open markets look closed."""
+        out, failed = {}, set()
         for s, tier in SERIES.items():
             cur = ""
             for _ in range(5):
                 d = get(f"/markets?series_ticker={s}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
                 if not d:
+                    failed.add(tier); log(f"{s}: market list incomplete, its markets keep their open/closed state")
                     break
                 for m in d.get("markets") or []:
                     out[m["ticker"]] = m | {"tier": tier}
                 cur = d.get("cursor")
                 if not cur:
                     break
-        return out
+        return out, failed
 
     def trades(self, ticker, min_ts=None, pages=20):
         out, cur = [], ""
@@ -421,9 +423,10 @@ class Tracker:
         self.rows = [r for r in self.rows if id(r) not in ids]
 
     def cycle(self):
-        opn = self.list_open()
+        opn, failed = self.list_open()
         for t in self.mk.values():
-            t["open"] = t["info"]["ticker"] in opn
+            if t["info"]["tier"] not in failed:
+                t["open"] = t["info"]["ticker"] in opn
         for t, m in opn.items():
             if t not in self.mk:
                 self.mk[t] = {"info": m, "last_ts": 0, "seen": set(), "sizes": [], "trades": [], "vol": None, "open": True}

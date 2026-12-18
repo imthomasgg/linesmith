@@ -30,6 +30,8 @@ def market(t, name):
 
 def fake_get(path):
     if path.startswith("/markets?series_ticker=KXITFMATCH"):
+        if STATE.get("list_fails"):
+            return None  # get() gave up after its retries
         return {"markets": [market("EV1-A", "Alpha"), market("EV1-B", "Beta")] if STATE["open"] else [], "cursor": ""}
     if path.startswith("/markets?"):
         return {"markets": [], "cursor": ""}
@@ -46,6 +48,12 @@ K.get = fake_get
 T = K.Tracker()
 T.cycle()
 assert T.rows == [], T.rows  # seeding flags nothing
+# one cycle where the market list request fails: the markets must not be treated as closed and forgotten
+# (they would be seeded again next cycle, and an order placed meanwhile would be seeded, not flagged)
+STATE["list_fails"] = True
+T.cycle()
+STATE["list_fails"] = False
+assert set(T.mk) == {"EV1-A", "EV1-B"} and all(m["open"] for m in T.mk.values()), T.mk.keys()
 # in-play: a $1,200 order buying "no" on B (= backing Alpha, the dog), then a dog buy 40 s later at 0.33 on A
 STATE["B"].append(tr("big", now - 100, "no", 0.70, 4000))  # paid 0.30 * 4000 = $1,200
 STATE["A"].append(tr("nxt", now - 60, "yes", 0.33, 10))
