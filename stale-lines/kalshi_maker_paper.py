@@ -23,8 +23,9 @@ REPORT.md). Each order is tagged with its strategy, so results split:
   locked the $1,000 paper bankroll until 2027): the market's scheduled close_time must be within CLOSE_CAP (48 h), and
   a resting bid whose market closes later than that is cancelled (its fills, if any, are kept and graded). To have
   enough markets that close that soon, recurring series (daily, weekly, monthly...) count too, except hourly /
-  15-minute ones and the Crypto, Financials and Commodities categories, where the research found fast professional
-  makers and no edge. NOTE: the research's edge was measured on one-off markets at any horizon; this short-dated,
+  15-minute ones; the Crypto, Financials and Commodities categories are skipped altogether (one-off "custom" price
+  ladders included), since within 48 h they are price-vs-strike bets where the research found fast professional makers
+  and no edge. NOTE: the research's edge was measured on one-off markets at any horizon; this short-dated,
   recurring-included version is untested, so the paper results are the test.
   Cancel: when the YES mid rises above NO_CANCEL (12c). The research's cancel test (tape subset) was neutral (+2.50% ->
   +2.57% hourly, +2.57% minute-checked): it neither helps nor hurts much; kept to cap stale exposure.
@@ -343,7 +344,7 @@ def fav_side(e, m, now):
     """'fav_maker_no' or None from the listing alone (cheap: run before any series lookup). The research's rule: YES mid
     <= 10c on a real book (0 <= YES bid < YES ask, NO bid 0.5-99.5c), no spread filter; plus the 1-year close cap."""
     if e.get("category") in SKIP_CATS or (e.get("frequency") in FAST) \
-            or (e.get("category") in RECUR_SKIP and e.get("frequency") and e.get("frequency") not in ONE_OFF) \
+            or e.get("category") in RECUR_SKIP \
             or m.get("status") not in ("active", "open") \
             or m.get("market_type", "binary") != "binary" or m.get("mve_collection_ticker"):
         return None
@@ -362,7 +363,7 @@ def one_off(m, s):
     ones that aren't hourly / 15-minute or in RECUR_SKIP (since 2026-12-18, for today-and-tomorrow markets)."""
     return (bool(s) and s.get("category") not in SKIP_CATS and s["volume"] >= SERIES_MIN_VOL
             and num(m.get("volume_fp")) >= MIN_VOL
-            and (s["frequency"] in ONE_OFF or (s["frequency"] not in FAST and s.get("category") not in RECUR_SKIP)))
+            and s.get("category") not in RECUR_SKIP and (s["frequency"] in ONE_OFF or s["frequency"] not in FAST))
 
 
 def gas_side(m, now):
