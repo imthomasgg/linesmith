@@ -308,7 +308,7 @@ def main():
     # the constants to ship: the tracker's forecasts are hours old, between the two vintages. Zero-lead sigma from the
     # latest vintage, the day-old vintage's level at 18 h, a straight line between; biases the mean of the two.
     p1, p0 = fits[1], fits[0]
-    top = min(p1[2], p1[0] + p1[1] * 18)
+    top = max(p0[0], min(p1[2], p1[0] + p1[1] * 18))
     ship = [p0[0], round(max(0.0, top - p0[0]) / 18, 3), round(top, 2), round((p1[3] + p0[3]) / 2, 2)]
     T.BIAS_SEED = {k: round((seed.get(k, 0.0) + seed0.get(k, 0.0)) / 2, 2) for k in sorted(set(seed) | set(seed0))}
     T.SIG0, T.SIG_SLOPE, T.SIG_MAX, T.LOW_MULT = ship
