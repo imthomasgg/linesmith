@@ -226,6 +226,24 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}", "markets": []}
             body, ctype = _json(v), "application/json"
+        elif self.path.startswith("/api/kalshi_temp"):
+            try:  # paper market-making test on Kalshi's international temperature markets (paper only)
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_temp_mm
+                v = kalshi_temp_mm.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
+            body, ctype = _json(v), "application/json"
+        elif self.path.startswith("/api/kalshi_new"):
+            try:  # Kalshi new-series watcher and its paper taker rule (paper only)
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_new_series
+                v = kalshi_new_series.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/kalshi_maker"):
             try:  # Kalshi maker paper tracker (paper only; view says whether it is on)
                 if STALE not in sys.path:
@@ -336,6 +354,13 @@ if __name__ == "__main__":
             import kalshi_maker_paper; kalshi_maker_paper.start()
         except Exception as e:
             print(f"kalshi_maker_paper not started: {e}")
+        try:  # paper market making on Kalshi's temperature ladders + new-series watcher (Thomas, 2026-12-18): paper only
+            if STALE not in sys.path:
+                sys.path.insert(0, STALE)
+            import kalshi_temp_mm; kalshi_temp_mm.start()
+            import kalshi_new_series; kalshi_new_series.start()
+        except Exception as e:
+            print(f"kalshi temperature paper tests not started: {e}")
         try:  # weekly Discord report (Thomas, 2026-12-17): Mondays 9:30 AM ET, stale lines + CLV + Kalshi paper test
             if STALE not in sys.path:
                 sys.path.insert(0, STALE)

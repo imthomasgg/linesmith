@@ -9,7 +9,7 @@ The Weather Company's daily maximum / minimum at the named airport (weather.com/
 whole degrees, so a band is a set of whole degrees: band().
 
 MODEL (fair()), in whole degrees C:
-- Forecast: Open-Meteo hourly 2 m temperature at the airport from MODELS (its own best match, ECMWF IFS, GFS, ICON).
+- Forecast: Open-Meteo hourly 2 m temperature at the airport from MODELS (its own best match, ECMWF IFS, ICON).
   For each model, the extreme (max for a high, min for a low) over what is left of the station's local day; each hour
   is first moved by that model's gap to the airport's readings of the last NOWCAST_WINDOW (2 h), faded with
   exp(-lead / FADE). mu = the models' mean extreme + the station's bias (the far part of it only, 1 - exp(-lead /
@@ -18,9 +18,13 @@ MODEL (fair()), in whole degrees C:
   (research/kalshi_temp/REPORT.md): what is still to come is Normal(mu, sigma), rounded to a whole degree.
 - Readings: the airport's METARs (whole degrees, every 30 or 60 min). M = the day's extreme so far. The METAR day
   = max(M, what is still to come) for a high (min for a low).
-- The official value can differ from the METAR extreme by a degree (the true extreme falls between two reports, and
-  The Weather Company rounds its own data): official = METAR day + d, d in {-1, 0, +1} with weights MISMATCH,
-  updated from every settled day (learned()).
+- The official value could differ from the METAR extreme by a degree (an extreme between two reports): official =
+  METAR day + d, d in {-1, 0, +1} with weights MISMATCH, updated from every settled day (learned()). On the first
+  settled day (2026-12-17) the two were equal on all 20 events.
+CALIBRATION (research/kalshi_temp/REPORT.md, 2026-12-18): 45 days of readings at the ten airports against the
+forecasts as they stood. SIG0 / SIG_SLOPE / SIG_MAX / LOW_MULT, BIAS_SEED, FADE and MODELS come from it by a rule fixed
+before the result; with them, bands the model put at 20-35% happened 23-26% of the time and bands at 65-80% happened
+69-76% (day-old forecasts, held-out days).
 - No price when the forecast is over FC_MAX_AGE old, or, once the local day is OBS_GRACE in, when the last reading is
   over OBS_MAX_AGE old or the readings have a hole of more than GAP_MAX (the day's extreme could be in the hole).
 
@@ -39,7 +43,7 @@ KB = "https://api.elections.kalshi.com/trade-api/v2"
 OM = "https://api.open-meteo.com/v1/forecast"
 AW = "https://aviationweather.gov/api/data/metar"
 UA = "Mozilla/5.0 (paper research; read-only)"  # nothing that names the project goes to outside sites
-MODELS = ["best_match", "ecmwf_ifs025", "gfs_seamless", "icon_seamless"]
+MODELS = ["best_match", "ecmwf_ifs025", "icon_seamless"]  # GFS was the worst of four here and is left out
 # ICAO -> (latitude, longitude, city). A station not listed here gets its position from its first METAR.
 STATIONS = {"EBBR": (50.9014, 4.4844, "Brussels"), "EDDB": (52.3667, 13.5033, "Berlin"),
             "EGLL": (51.4775, -0.4614, "London"), "EHAM": (52.3086, 4.7639, "Amsterdam"),
@@ -54,9 +58,14 @@ OBS_BATCH, OBS_ROWS = 3, 400  # the METAR feed answers 400 rows at most: 3 stati
 OBS_GRACE, OBS_MAX_AGE, GAP_MAX = 2 * 3600, 100 * 60, 3.1 * 3600
 NOWCAST_WINDOW, FADE = 2 * 3600, 6 * 3600.0
 # base sigma (degrees C) of what is still to come, by hours until the forecast extreme: calibration, REPORT.md
-SIG0, SIG_SLOPE, SIG_MAX, LOW_MULT = 0.7, 0.035, 1.8, 1.15
-BIAS_SEED = {}  # "ICAO|high" -> degrees C added to the models' mean, from the calibration
-MISMATCH = {"high": {-1: 0.03, 0: 0.85, 1: 0.12}, "low": {-1: 0.12, 0: 0.85, 1: 0.03}}  # official - METAR extreme
+SIG0, SIG_SLOPE, SIG_MAX, LOW_MULT = 0.45, 0.019, 0.8, 1.15
+# "ICAO|high" -> degrees C added to the models' mean: the airport's readings minus the models over 45 days
+BIAS_SEED = {"EBBR|high": -0.03, "EBBR|low": -0.37, "EDDB|high": 0.32, "EDDB|low": -0.36, "EGLL|high": 0.45,
+             "EGLL|low": 0.06, "EHAM|high": 0.12, "EHAM|low": -0.49, "LSGG|high": -0.01, "LSGG|low": -0.06,
+             "LTFM|high": 0.09, "LTFM|low": -0.03, "RJTT|high": 0.7, "RJTT|low": 1.12, "RKSI|high": 0.49,
+             "RKSI|low": 0.02, "SBGR|high": 0.43, "SBGR|low": 0.22, "VHHH|high": 0.64, "VHHH|low": 1.01}
+# official value minus the readings' extreme: equal on all 20 settled events of 2026-12-17, hence 96% as the prior
+MISMATCH = {"high": {-1: 0.02, 0: 0.96, 1: 0.02}, "low": {-1: 0.02, 0: 0.96, 1: 0.02}}
 W_N, BIAS_N, BIAS_CAP = 20, 4, 1.0
 CAL_FILE = os.path.join(S.TRACK, "kalshi_temp_cal.json")
 N = NormalDist()
@@ -64,12 +73,12 @@ FC = {"t": 0.0, "by": {}, "error": None}       # ICAO -> {"t": [epoch], "m": {mo
 OBS = {"t": 0.0, "full": 0.0, "by": {}, "error": None}  # ICAO -> {epoch: C}
 COORD = {k: v[:2] for k, v in STATIONS.items()}
 CALLS = {"kalshi": 0, "om": 0, "aw": 0}
-_LAST, _PLOCK = {}, threading.Lock()
+_LAST, _PLOCK, _DLOCK = {}, threading.Lock(), threading.RLock()
 clock = time.time
 
 
 # ---------------------------------------------------------------- public data (read-only GETs)
-def fetch(url, lane):
+def fetch(url, lane, timeout=40):
     """One GET, JSON back, None if it can't be read. Calls to one site keep PACE seconds apart across threads;
     429 and 5xx are tried again."""
     for i in range(4):
@@ -82,7 +91,7 @@ def fetch(url, lane):
         try:
             req = urllib.request.Request(url, headers={"Accept": "application/json", "Accept-Encoding": "gzip",
                                                        "User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=40) as r:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
                 b = r.read()
                 return json.loads(gzip.decompress(b) if (r.headers.get("Content-Encoding") or "").lower() == "gzip" else b)
         except urllib.error.HTTPError as e:
@@ -160,6 +169,11 @@ def parse_forecast(d):
 def forecasts(icaos, now, force=False):
     """Hourly forecasts for these stations (FC["by"]), read again every FC_EVERY in one call. A failed read keeps
     the last good ones; fair() refuses a forecast older than FC_MAX_AGE."""
+    with _DLOCK:
+        return _forecasts(icaos, now, force)
+
+
+def _forecasts(icaos, now, force):
     want = [i for i in sorted(set(icaos)) if i in COORD]
     if not force and now - FC["t"] < FC_EVERY and all(i in FC["by"] for i in want):
         return FC["by"]
@@ -199,6 +213,11 @@ def observations(icaos, now, force=False):
     """The stations' METAR temperatures of the last OBS_HOURS (OBS["by"]). Every OBS_FULL_EVERY (and for a station
     seen for the first time) the whole window, OBS_BATCH stations a call; in between, one call for the last 3 h of
     every station, every OBS_EVERY. Readings are kept OBS_KEEP."""
+    with _DLOCK:
+        return _observations(icaos, now, force)
+
+
+def _observations(icaos, now, force):
     want = sorted(set(icaos))
     new = [i for i in want if i not in OBS["by"]]
     full = force or now - OBS["full"] >= OBS_FULL_EVERY
