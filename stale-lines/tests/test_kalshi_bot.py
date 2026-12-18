@@ -261,4 +261,15 @@ assert K.run([(ev2, "NBA", "game", q3)], NOW, k2) == [] and not os.path.exists(K
 v = K.view(NOW)
 assert v["summary"]["orders"] == 0 and v["risk"]["bankroll"] == K.BANKROLL and v["risk"]["killed"], v["summary"]
 K.set_kill(False)
+
+# resting fills count each trade once: only trades after the last check and up to now. Kalshi's min_ts / max_ts are
+# whole seconds, so a trade can come back in two windows (the fake here ignores them: it returns every trade)
+TRADES["KXT-1"] = [{"created_time": S.iso(NOW - 30), "count_fp": "10.00", "yes_price_dollars": "0.4500", "taker_side": "no"},
+                   {"created_time": S.iso(NOW + 100), "count_fp": "10.00", "yes_price_dollars": "0.4500", "taker_side": "no"}]
+rt = {"id": "t", "ticker": "KXT-1", "side": "yes", "limit": 0.46, "qty": 50, "filled": 0, "maker_qty": 0, "cost": 0.0,
+      "fees": 0.0, "last_check": S.iso(NOW)}
+assert K.fill_resting(rt, NOW + 300.7, NOW + 300.7) and rt["filled"] == 10 and rt["last_check"] == S.iso(NOW + 300), rt
+assert f"max_ts={int(NOW) + 301}" in calls[-1], calls[-1]  # asks Kalshi for everything through the window's last second
+assert K.fill_resting(rt, NOW + 600, NOW + 600) and rt["filled"] == 10, rt  # the same trade is not counted again
+
 print("ok")
