@@ -67,8 +67,11 @@ def load():
     return pd.DataFrame(columns=COLS)
 
 def save(df):
+    # write a temp file and swap it in: the dashboard reads the log while the scan / grader write it, and a
+    # restart mid-write must not leave a cut-off log
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    df[COLS].to_csv(LOG, index=False)
+    df[COLS].to_csv(LOG + ".tmp", index=False)
+    os.replace(LOG + ".tmp", LOG)
 
 def scan(hours, sc=None):
     with LOCK:
