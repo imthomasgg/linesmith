@@ -21,14 +21,38 @@ except Exception as e: print("discord:", e)
 PY
 }
 
-as git -C "$R" fetch -q origin main || exit 0
+# A fetch that hangs would hold the lock and stop every later run; one that keeps failing would stop deploys silently.
+if ! as timeout 120 git -C "$R" fetch -q origin main; then
+  N=$(( $(cat "$STATE/fetch_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/fetch_fails"
+  [ "$N" = 30 ] && notify "Linesmith: the server hasn't reached GitHub for an hour (30 tries), so no new code can go live. It keeps trying."
+  exit 0
+fi
+rm -f "$STATE/fetch_fails"
 OLD=$(as git -C "$R" rev-parse HEAD); NEW=$(as git -C "$R" rev-parse origin/main)
 [ "$OLD" = "$NEW" ] && exit 0
 [ "$(cat "$STATE/bad_commit" 2>/dev/null)" = "$NEW" ] && exit 0   # already failed, wait for a newer push
+CHANGED=$(as git -C "$R" diff --name-only "$OLD" "$NEW")
 
 T=$(mktemp -d); chown linesmith: "$T"
-as git -C "$R" worktree add -q --detach "$T/w" "$NEW"
-if as "$T/w/deploy/test.sh" "$T/w" "$PY" > "$STATE/last_test.log" 2>&1; then OK=1; else OK=0; fi
+if ! as git -C "$R" worktree add -q --detach "$T/w" "$NEW" > "$STATE/last_test.log" 2>&1; then
+  # the scratch copy couldn't be made (disk full, git trouble): not the commit's fault, so try again next run
+  as git -C "$R" worktree prune; rm -rf "$T"
+  echo "$(date -Is) could not set up the test copy of ${NEW:0:7}, will retry" >> "$STATE/deploy.log"
+  exit 1
+fi
+TPY=$PY
+if echo "$CHANGED" | grep -qx requirements.txt; then
+  # new package pins: test with them in a scratch venv, so the tests run on what will go live
+  if as python3 -m venv "$T/venv" >> "$STATE/last_test.log" 2>&1 \
+     && as "$T/venv/bin/pip" install -q -r "$T/w/requirements.txt" >> "$STATE/last_test.log" 2>&1; then
+    TPY=$T/venv/bin/python
+  else
+    TPY=""
+  fi
+fi
+# the tests never see the server's keys (GitHub's run has none either): no test can spend credits or post to Discord
+if [ -n "$TPY" ] && as env -u ODDS_API_KEY -u ODDSPAPI_KEY -u DISCORD_WEBHOOK -u HC_NFL -u HC_TENNIS -u HC_KALSHI -u HC_STALE \
+     "$T/w/deploy/test.sh" "$T/w" "$TPY" >> "$STATE/last_test.log" 2>&1; then OK=1; else OK=0; fi
 as git -C "$R" worktree remove --force "$T/w"; rm -rf "$T"
 
 SHORT=${NEW:0:7}; MSG=$(as git -C "$R" log -1 --format=%s "$NEW")
@@ -38,25 +62,34 @@ if [ $OK = 0 ]; then
   exit 1
 fi
 
-CHANGED=$(as git -C "$R" diff --name-only "$OLD" "$NEW")
-as git -C "$R" reset -q --hard "$NEW"     # tracked code only; data folders are untracked and untouched
-echo "$CHANGED" | grep -qx requirements.txt && as "$PY" -m pip install -q -r "$R/requirements.txt"
-if echo "$CHANGED" | grep -q '^deploy/'; then "$R/deploy/setup.sh" --units-only; fi
+# What restarts. The dashboard imports every tracker module except the offline research (research/) and runs
+# kalshi_tracker.view(); kalshi-tracker runs kalshi_tracker.py, which imports longshots.py. New packages or a changed
+# unit file restart the service they belong to.
+DASH=0; KT=0
+echo "$CHANGED" | grep -E '\.py$|rules\.json$' | grep -vE '/tests/|^deploy/|^research/' | grep -q . && DASH=1
+echo "$CHANGED" | grep -qxE 'requirements\.txt|deploy/systemd/linesmith\.service' && DASH=1
+echo "$CHANGED" | grep -qxE 'Model/tennis-longshots/(kalshi_tracker|longshots)\.py|requirements\.txt|deploy/systemd/kalshi-tracker\.service' && KT=1
 
-RESTARTED=""
-if echo "$CHANGED" | grep -qE '^Model/tennis-longshots/kalshi_tracker\.py$'; then
-  systemctl restart kalshi-tracker; RESTARTED="$RESTARTED kalshi-tracker"
-fi
-if echo "$CHANGED" | grep -E '\.py$|rules\.json$' | grep -vE '/tests/|kalshi_tracker\.py$|^deploy/' | grep -q .; then
-  # let a running scan finish first (up to 10 minutes)
+if [ $DASH = 1 ]; then
+  # let a running scan finish first (up to 10 minutes), before the code changes under the running dashboard
   for i in $(seq 60); do
     S=$(curl -s -m 5 http://127.0.0.1:8050/api | python3 -c 'import sys,json;print(json.load(sys.stdin)["state"]["scanning"])' 2>/dev/null)
     TN=$(curl -s -m 5 http://127.0.0.1:8050/api/tennis | python3 -c 'import sys,json;print(json.load(sys.stdin).get("running"))' 2>/dev/null)
     [ "$S" != "True" ] && { [ "$TN" = "None" ] || [ -z "$TN" ]; } && break
     sleep 10
   done
-  systemctl restart linesmith; RESTARTED="$RESTARTED dashboard"
 fi
+
+as git -C "$R" reset -q --hard "$NEW"     # tracked code only; data folders are untracked and untouched
+PIP=""
+if echo "$CHANGED" | grep -qx requirements.txt; then
+  as "$PY" -m pip install -q -r "$R/requirements.txt" || PIP=" pip install into the live venv FAILED (see journalctl -u linesmith-update)."
+fi
+if echo "$CHANGED" | grep -q '^deploy/'; then "$R/deploy/setup.sh" --units-only; fi
+
+RESTARTED=""
+if [ $KT = 1 ]; then systemctl restart kalshi-tracker; RESTARTED="$RESTARTED kalshi-tracker"; fi
+if [ $DASH = 1 ]; then systemctl restart linesmith; RESTARTED="$RESTARTED dashboard"; fi
 rm -f "$STATE/bad_commit"
-echo "$(date -Is) deployed $SHORT restarted:${RESTARTED:- none}" >> "$STATE/deploy.log"
-notify "Linesmith: deployed $SHORT (\"$MSG\"). Restarted:${RESTARTED:- nothing (page-only change)}."
+echo "$(date -Is) deployed $SHORT restarted:${RESTARTED:- none}${PIP}" >> "$STATE/deploy.log"
+notify "Linesmith: deployed $SHORT (\"$MSG\"). Restarted:${RESTARTED:- nothing (page-only change)}.${PIP}"

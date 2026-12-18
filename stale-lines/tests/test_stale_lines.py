@@ -382,4 +382,39 @@ fail[:] = [socket.timeout("timed out")]
 POST("https://hook.example/alert", "x")
 assert len(tries) == 1 and waits == [], (tries, waits)
 S.time, urllib.request.urlopen = TIME, OPEN
+
+# prop close once FanDuel moves its line off our number (2.5 threes to 3.5): its new line moved back to 2.5 with the
+# count model, not the last FanDuel price seen at 2.5
+assert S.shift_fair(0.4, 3.5, 2.5, 1.1) > 0.4 > S.shift_fair(0.4, 3.5, 4.5, 1.1)  # an easier line, a likelier over
+assert abs(S.shift_fair(S.shift_fair(0.4, 265.5, 255.5, 24.0), 255.5, 265.5, 24.0) - 0.4) < 1e-6  # yards: above 150
+ov = dict(r0, id="pc1", event_id="pc", kind="prop", sport="NBA", market="player_threes", player="A Player", pick="Over",
+          point="2.5", price="110", commence="2026-12-20T00:00:00Z", close_fair="0.55", close_at="2026-12-19T20:00:00Z",
+          clv="15.5", close_point="")
+un = dict(ov, id="pc2", pick="Under", price="-105")
+gl = dict(ov, id="pc3", kind="game", market="spreads", player="", pick="Home", point="-3.5")  # a game line, same event
+moved = {"id": "pc", "commence_time": "2026-12-20T00:00:00Z", "home_team": "Home", "away_team": "Away",
+         "bookmakers": [bk("fanduel", [("player_threes", [
+             {"name": "Over", "description": "A Player", "point": 3.5, "price": 150},
+             {"name": "Under", "description": "A Player", "point": 3.5, "price": -190},
+             {"name": "Over", "description": "B Player", "point": 2.5, "price": -110},
+             {"name": "Under", "description": "B Player", "point": 2.5, "price": -110}])])]}
+pc = {r["id"]: dict(r) for r in (ov, un, gl)}
+S.record(pc, moved, "NBA", "prop", [], S.quotes(moved, "prop"), S.ts("2026-12-19T23:50:00Z"))
+f35 = S.devig(S.imp(150), S.imp(-190))
+f25 = S.shift_fair(f35, 3.5, 2.5, S.PROP_DISP[("NBA", "player_threes")])
+assert f25 > f35 and abs(float(pc["pc1"]["close_fair"]) - round(f25, 4)) < 1e-9, pc["pc1"]
+assert pc["pc1"]["close_point"] == 3.5 and pc["pc1"]["close_at"] == "2026-12-19T23:50:00Z"
+assert abs(float(pc["pc1"]["clv"]) - round(100 * (f25 * S.dec(110) - 1), 2)) < 1e-9
+assert abs(float(pc["pc2"]["close_fair"]) - round(1 - f25, 4)) < 1e-9 and pc["pc2"]["close_point"] == 3.5, pc["pc2"]
+assert pc["pc3"]["close_fair"] == "0.55" and pc["pc3"]["clv"] == "15.5"  # a props pull never touches a game line
+# FanDuel back at our number: its own price again, no shift
+back = dict(moved, bookmakers=[bk("fanduel", [("player_threes", [
+    {"name": "Over", "description": "A Player", "point": 2.5, "price": -130},
+    {"name": "Under", "description": "A Player", "point": 2.5, "price": 100}])])])
+S.record(pc, back, "NBA", "prop", [], S.quotes(back, "prop"), S.ts("2026-12-19T23:55:00Z"))
+assert abs(float(pc["pc1"]["close_fair"]) - round(S.devig(S.imp(-130), S.imp(100)), 4)) < 1e-9
+assert pc["pc1"]["close_point"] == 2.5
+# a stat with no count model, or no FanDuel line for the player: the close stays as it was
+assert S.prop_close(S.quotes(moved, "prop")["fanduel"], ("player_threes", "C Player", "Over", 2.5), "NBA") == (None, None)
+assert S.prop_close(S.quotes(moved, "prop")["fanduel"], ("player_threes", "A Player", "Over", 2.5), "WNBA") == (None, None)
 print("ok")

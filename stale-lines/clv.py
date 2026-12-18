@@ -1,7 +1,8 @@
 """CLV scorecard (Thomas, 2026-12-17): closing-line value on every play and every market, across the trackers.
 
 CLV of a play = the closing fair probability x the decimal price we took - 1, in % (the EV of our price at the close).
-Positive means the play beat the close, whatever the result. What "the close" is, per tracker:
+Positive means the play beat the close, whatever the result. A void (the player sat) has no CLV: the bet never
+stood (Thomas, 2026-12-18); the NBA 3s model already leaves players who didn't play out. What "the close" is, per tracker:
 - Stale lines: the sharp book's last devigged fair price before the start (Pinnacle for game lines, FanDuel for props).
 - Late scratch: FanDuel's devigged close at our line; when FanDuel moved off our number, its close is moved to our
   line with each stat's usual spread (late_scratch.shift_fair), else the alert book's own close.
@@ -74,7 +75,7 @@ def stale(now):
             continue
         k = (r["sport"], S.MKT.get(r["market"], r["market"]), r["kind"])
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(k, []).append((_f(r.get("clv")), p))
+        groups.setdefault(k, []).append((S.play_clv(r), p))
     return [market("Stale lines", f"{s} {m}", v, "stale/log",
                    "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (s, m, kind), v in groups.items()]
 
@@ -86,7 +87,7 @@ def scratch(now):
         if S.ts(r["commence"]) > now:
             continue
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(L.MKT.get(r["market"], r["market"]), []).append((_f(r.get("clv")), p))
+        groups.setdefault(L.MKT.get(r["market"], r["market"]), []).append((S.play_clv(r), p))
     return [market("Late scratch", f"NBA {m} overs", v, "stale/scratch", "FanDuel devigged, at our line")
             for m, v in groups.items()]
 

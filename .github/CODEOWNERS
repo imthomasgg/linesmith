@@ -1,4 +1,4 @@
-# Files that decide whether a change is safe to go live. Thomas owns them.
+# Files that decide whether a change is safe to go live, and files the server runs as root. Thomas owns them.
 # A pull request that changes any of them is flagged in the "protected files" check. It waits for
 # Thomas's approval only while the owner-approval environment has a required reviewer (off since
 # 2026-12-17, so these merge once their tests pass). Claude never approves that step.
@@ -7,4 +7,7 @@
 /deploy/update.sh                          @imthomasgg
 /deploy/systemd/linesmith-update.service   @imthomasgg
 /deploy/systemd/linesmith-update.timer     @imthomasgg
+/deploy/setup.sh                           @imthomasgg
+/deploy/backup.sh                          @imthomasgg
+/deploy/systemd/                           @imthomasgg
 /.github/                                  @imthomasgg
