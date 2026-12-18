@@ -42,6 +42,15 @@ ev["bookmakers"][0] = bk("pinnacle", [ou("player_threes", "A", 2.5, -120, 100), 
 assert P.run([(ev, "NBA", "prop", S.quotes(ev, "prop"))], NOW + 300, rows) == (0, 0)
 assert len(rows) == 2 and float(f["close_fair"]) > 0.5 and f["clv"] > 7.5
 
+# Pinnacle moves A's line off our 2.5 to 3.5: the close is its 3.5 price moved back to 2.5, not frozen at the last reading
+frozen = float(f["close_fair"])
+ev["bookmakers"][0] = bk("pinnacle", [ou("player_threes", "A", 3.5, 150, -190), ou("player_threes", "B", 1.5, -105, -115),
+                                      ou("player_threes", "C", 1.5, -110, -110), ou("player_assists", "D", 4.5, -110, -110)])
+assert P.run([(ev, "NBA", "prop", S.quotes(ev, "prop"))], NOW + 600, rows) == (0, 0)
+f35 = S.fair(S.quotes(ev, "prop")["pinnacle"], ("player_threes", "A", "Over", 3.5))
+assert f["close_point"] == 3.5 and float(f["close_fair"]) != frozen and float(f["close_fair"]) > f35, f
+assert abs(float(f["close_fair"]) - S.shift_fair(f35, 3.5, 2.5, S.PROP_DISP[("NBA", "player_threes")])) < 1e-4
+
 # grading goes through stale_lines.grade(): A made 3 (win at +115), B made 1 (loss)
 S.box = lambda away, home, commence, league="basketball/nba": {"a": {"3PT": 3.0}, "b": {"3PT": 1.0}}
 P._last_grade[0] = 0
@@ -51,6 +60,9 @@ rows2 = P.load()  # saved and read back
 assert len(rows2) == 2
 s = P.summary(rows2)
 assert s["flag"]["wins"] == 1 and s["flag"]["roi"] == 115.0 and s["control"]["roi"] == -100.0, s
+# a void (the player sat) keeps its row but leaves CLV
+v = dict(c, id="v1", result="void", clv="40.0")
+assert P.summary(dict(rows2, v1=v))["control"]["clv"] == s["control"]["clv"]
 
 # a flag with no price-matched control is still logged, without a pair
 ev2 = dict(ev, id="e2", bookmakers=[bk("pinnacle", [ou("player_threes", "A", 2.5, -110, -110)]),

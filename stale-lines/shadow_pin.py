@@ -10,7 +10,8 @@ Each poll, for every pre-game prop event the scanner already pulled (no extra AP
 - Control: one random unflagged price from the same poll at the same book, market and side (Over/Under), within
   CTRL_WIN decimal odds of the flag and with a Pinnacle fair price too. Picked at random, never by EV.
 - Only the first sighting of a play (game, market, player, side) is logged, as flag or control, never both.
-- Pinnacle's fair price is refreshed every poll until the start, so CLV is against Pinnacle's close.
+- Pinnacle's fair price is refreshed every poll until the start, so CLV is against Pinnacle's close. Once Pinnacle
+  moves off our number, its nearest line is moved to ours (stale_lines.prop_close). Voids are left out of CLV.
 - Graded with stale_lines.grade() (ESPN box scores, 1 unit at the logged price).
 Log: tracking/shadow_pin.csv. `python shadow_pin.py` prints flags vs controls."""
 import csv, json, os, random, sys, time
@@ -104,9 +105,13 @@ def run(scanned, now, rows=None):
             if r["event_id"] != ev["id"]:
                 continue
             pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
-            f = sl.fair(q.get(SHARP), (r["market"], r["player"], r["pick"], pt))
+            key = (r["market"], r["player"], r["pick"], pt)
+            f, at = sl.fair(q.get(SHARP), key), pt
+            if f is None:  # Pinnacle moved off our number: its nearest line, moved to ours (as the main log does)
+                f, at = sl.prop_close(q.get(SHARP), key, r["sport"])
             if f is not None:
                 r["close_fair"], r["close_at"] = round(f, 4), sl.iso(now)
+                r["close_point"] = "" if at is None else at
                 r["clv"] = round(100 * (f * sl.dec(float(r["price"])) - 1), 2)
     if now - _last_grade[0] > sl.GRADE_EVERY:
         _last_grade[0] = now
@@ -123,7 +128,7 @@ def summary(rows=None):
     for role in ("flag", "control"):
         rs = [r for r in rows.values() if r["role"] == role]
         g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
-        cl = [float(r["clv"]) for r in rs if r.get("clv") not in ("", None)]
+        cl = [c for c in map(sl.play_clv, rs) if c is not None]  # a void (the player sat) is no bet
         units = sum(float(r["profit"]) for r in g)
         out[role] = {"logged": len(rs), "graded": len(g), "wins": sum(r["result"] == "win" for r in g),
                      "units": round(units, 2), "roi": round(100 * units / len(g), 1) if g else None,

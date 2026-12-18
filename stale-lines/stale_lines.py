@@ -130,14 +130,16 @@ ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a pl
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
 # ours once the sharp has moved off our number, as late_scratch.py does. NBA: late_scratch's values. NFL: the median over
-# 2024-25 regular-season player-seasons of 8+ games (nflverse weekly stats). NHL: estimates, close to Poisson.
+# 2024-25 regular-season player-seasons of 8+ games (nflverse weekly stats). NHL skaters: estimates, close to Poisson.
+# NHL saves: 1.9, the median over 2025-26 goalie seasons counting every start (a saves bet stands once he starts,
+# so pulled goalies count); full games alone give about 1.6.
 PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("NBA", "player_assists"): 1.15,
              ("NBA", "player_threes"): 1.1,
              ("NFL", "player_pass_yds"): 24.0, ("NFL", "player_pass_attempts"): 2.5, ("NFL", "player_pass_completions"): 1.8,
              ("NFL", "player_pass_tds"): 1.0, ("NFL", "player_rush_yds"): 18.0, ("NFL", "player_reception_yds"): 20.0,
              ("NFL", "player_receptions"): 1.1, ("NFL", "player_rush_reception_yds"): 20.0,
              ("NHL", "player_shots_on_goal"): 1.1, ("NHL", "player_points"): 1.0, ("NHL", "player_assists"): 1.0,
-             ("NHL", "player_total_saves"): 1.4, ("NHL", "player_blocked_shots"): 1.2}
+             ("NHL", "player_total_saves"): 1.9, ("NHL", "player_blocked_shots"): 1.2}
 MIN_EV = {"game": 0.02, "prop": 0.03}
 MAX_EV = 0.25
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
