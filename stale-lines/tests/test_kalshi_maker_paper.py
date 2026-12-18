@@ -100,10 +100,15 @@ def fake_kget(path):
     if path.startswith("/incentive_programs?"):
         assert "status=active" in path
         return {"incentive_programs": LIPS, "next_cursor": ""} if LIP_OK[0] else None
+    if path == "/series":  # every series' category and frequency
+        return {"series": [{"ticker": k, "category": v[4], "frequency": v[0]} for k, v in SERIES.items()]}
     if path.startswith("/events?"):
-        if "series_ticker=KXAAAGASW" in path:
-            return {"events": GAS, "cursor": ""}
-        return json.loads(json.dumps(PAGE2 if "cursor=p2" in path else PAGE1))
+        assert "series_ticker=KXAAAGASW" in path
+        return {"events": GAS, "cursor": ""}
+    if path.startswith("/markets?status=open&limit=1000&mve_filter=exclude&max_close_ts="):  # the 48 h listing, flat
+        assert int(path.split("max_close_ts=")[1].split("&")[0]) == int(CLK[0] + M.CLOSE_CAP)
+        pg = PAGE2 if "cursor=p2" in path else PAGE1
+        return {"cursor": pg["cursor"], "markets": [dict(m) for e in json.loads(json.dumps(pg["events"])) for m in e["markets"]]}
     if path.startswith("/markets/trades?"):
         t = path.split("ticker=")[1].split("&")[0]
         return {"trades": TR.get(t, []), "cursor": ""}

@@ -8,8 +8,8 @@ view() says "on": false. The kill switch (below) still applies on top of that.
 It forward-tests the rules that survived the wave-2 Kalshi research (kalshi-avenues/favourites, leads and finance
 REPORT.md). Each order is tagged with its strategy, so results split:
 - fav_maker_no: the NO-longshot maker bid (favourites REPORT, the one rule that survived 28 pre-registered tests:
-  +2.5% [1.8, 3.2] per fill, decaying to about +1-2% lately). Every EVERY (10 min) it reads open events (Kalshi's
-  listing, with their markets). Where the YES mid is NO_MID_MAX (10c) or less: a QTY-contract NO bid at the best NO
+  +2.5% [1.8, 3.2] per fill, decaying to about +1-2% lately). Every EVERY (10 min) it reads the open markets that close
+  within CLOSE_CAP (Kalshi's listing filtered by max_close_ts; see scan()). Where the YES mid is NO_MID_MAX (10c) or less: a QTY-contract NO bid at the best NO
   bid (1 - YES ask). As in the research (favourites/lib.py): no lower bound on the mid and no spread filter; the book
   only has to be real (YES bid >= 0 < YES ask, NO bid between 0.5c and 99.5c, i.e. a YES ask of 1-99c).
   Universe as in the research: one-off series (frequency "one_off" or "custom"; daily / weekly / monthly / ... series
@@ -139,6 +139,7 @@ STATE = {"last_run": None, "error": None, "cursor": "", "pages": 0, "sweeps": 0,
 NDX_STATE = {"last_run": None, "error": None, "skip": None, "ndx": None, "ndx_bar": None, "vxn": None, "markets": 0,
              "signals": 0, "taken": 0}
 SERIES, BLOCKED = {}, {}  # series ticker -> info; order id -> block reason already logged (this process)
+CATS = {"t": 0.0, "map": None}  # series -> (category, frequency), from one GET /series a day
 LIP = {"t": 0.0, "tickers": None}  # market tickers with a live liquidity-reward program (None: not read yet)
 clock = time.time
 
@@ -216,22 +217,44 @@ def trades_since(ticker, t_from, t_to):
     return out
 
 
+def series_cats(now):
+    """{series ticker: (category, frequency)} for every Kalshi series, one GET /series, re-read daily. Lets the scan skip
+    Sports / Elections / fast series before any per-series lookup. A failed read keeps the last good map."""
+    if CATS["map"] is not None and now - CATS["t"] < 86400:
+        return CATS["map"]
+    d = kget("/series")
+    if d and d.get("series"):
+        CATS.update(t=now, map={x["ticker"]: (x.get("category") or "", x.get("frequency") or "") for x in d["series"]})
+    return CATS["map"] or {}
+
+
 def scan(budget):
-    """Up to PAGES pages of open events with their markets, carrying on from where the last cycle stopped:
+    """Open markets whose scheduled close is within CLOSE_CAP (Kalshi filters by max_close_ts, so only today's and
+    tomorrow's markets come back: about 17 pages of 1,000), up to PAGES pages a cycle, carrying on from where the last
+    cycle stopped. Grouped by event as {event_ticker, series_ticker (the event ticker's prefix), category, markets}:
     yields (time read, events)."""
+    cats = series_cats(budget["t0"])
     for _ in range(PAGES):
         if clock() - budget["t0"] > BUDGET:
             break
         cur = STATE["cursor"]
-        d = kget("/events?status=open&limit=200&with_nested_markets=true"
+        d = kget(f"/markets?status=open&limit=1000&mve_filter=exclude&max_close_ts={int(budget['t0'] + CLOSE_CAP)}"
                  + (f"&cursor={urllib.parse.quote(cur)}" if cur else ""))
         if d is None:
             STATE["cursor"] = ""  # a bad cursor would stall the sweep: start over
             break
         STATE["pages"] += 1
         STATE["cursor"] = d.get("cursor") or ""
-        yield clock(), d.get("events") or []
-        if not STATE["cursor"] or not d.get("events"):
+        evs = {}
+        for m in d.get("markets") or []:
+            et = m.get("event_ticker") or ""
+            if et not in evs:
+                st = et.split("-")[0]
+                cat, freq = cats.get(st, ("", ""))
+                evs[et] = {"event_ticker": et, "series_ticker": st, "category": cat, "frequency": freq, "markets": []}
+            evs[et]["markets"].append(m)
+        yield clock(), list(evs.values())
+        if not STATE["cursor"] or not d.get("markets"):
             STATE["sweeps"] += 1
             STATE["cursor"] = ""
             break
@@ -319,7 +342,9 @@ def bid(m, side):
 def fav_side(e, m, now):
     """'fav_maker_no' or None from the listing alone (cheap: run before any series lookup). The research's rule: YES mid
     <= 10c on a real book (0 <= YES bid < YES ask, NO bid 0.5-99.5c), no spread filter; plus the 1-year close cap."""
-    if e.get("category") in SKIP_CATS or m.get("status") not in ("active", "open") \
+    if e.get("category") in SKIP_CATS or (e.get("frequency") in FAST) \
+            or (e.get("category") in RECUR_SKIP and e.get("frequency") and e.get("frequency") not in ONE_OFF) \
+            or m.get("status") not in ("active", "open") \
             or m.get("market_type", "binary") != "binary" or m.get("mve_collection_ticker"):
         return None
     b, a, mid, sp = quote(m)
