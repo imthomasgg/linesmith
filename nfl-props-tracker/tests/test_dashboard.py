@@ -42,4 +42,20 @@ def boom():
 sys.modules["clv"] = types.SimpleNamespace(view=boom)
 assert strict(get("/api/clv")) == {"error": "RuntimeError: csv locked", "markets": []}
 
+# the two Kalshi paper tests added 2026-12-18 answer on their own paths (not the older /api/kalshi tracker's)
+sys.modules["kalshi_temp_mm"] = types.SimpleNamespace(view=lambda: {"paper": True, "all": {"per_contract": nan}, "who": "temp"})
+sys.modules["kalshi_new_series"] = types.SimpleNamespace(view=lambda: {"paper": True, "taker": {"per_contract": inf}, "who": "new"})
+sys.modules["kalshi_maker_paper"] = types.SimpleNamespace(view=lambda: {"who": "maker"})
+assert strict(get("/api/kalshi_temp")) == {"paper": True, "all": {"per_contract": None}, "who": "temp"}
+assert strict(get("/api/kalshi_new")) == {"paper": True, "taker": {"per_contract": None}, "who": "new"}
+assert strict(get("/api/kalshi_maker")) == {"who": "maker"}
+sys.modules["kalshi_temp_mm"] = types.SimpleNamespace(view=boom)
+assert strict(get("/api/kalshi_temp")) == {"error": "RuntimeError: csv locked"}
+for name in ("kalshi_temp_mm", "kalshi_new_series", "kalshi_maker_paper"):
+    del sys.modules[name]
+# the page has the Kalshi section and asks those paths
+page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf-8").read()
+for need in ("kt:'/api/kalshi_temp'", "kn:'/api/kalshi_new'", "function ktemp()", "function knew()", "ktemp:['kt']", "knew:['kn']"):
+    assert need in page, need
+
 print("dashboard tests passed")
