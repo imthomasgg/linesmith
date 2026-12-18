@@ -29,4 +29,43 @@ stop.append(1); th.join()
 assert not bad, bad[:3]
 assert not os.path.exists(T.LOG + ".tmp")
 
+# ---- grading: one ESPN lookup per game per pass (not one per play), results as before
+import time, types
+T._last_nflverse = time.time()  # keep the nflverse backup (a download) out of the test
+now = pd.Timestamp.now(tz="UTC")
+A, B = "Buffalo Bills @ Miami Dolphins", "Detroit Lions @ Chicago Bears"
+ka, kb = (now - pd.Timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ"), (now - pd.Timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+def play(pid, game, kick, player, market, side, line, price):
+    return dict(play_id=pid, commence=kick, game=game, player=player, market=market, side=side, line=line, price=price,
+                ev_pct=4.0, tier="paper")
+T.save(pd.DataFrame([play("a1", A, ka, "James Cook", "rush_yds", "under", 70.5, -110),
+                     play("a2", A, ka, "Josh Allen", "pass_att", "over", 32.5, +120),
+                     play("a3", A, ka, "Tyreek Hill", "rec", "under", 6.0, -120),
+                     play("a4", A, ka, "Khalil Shakir", "rec", "under", 4.5, -105),
+                     play("b1", B, kb, "Jahmyr Gibbs", "rush_yds", "over", 80.5, -115),
+                     play("b2", B, kb, "Amon-Ra St. Brown", "rec", "over", 7.5, +100)]).reindex(columns=T.COLS))
+calls = []
+def final_stats(away, home, commence):
+    calls.append(home)
+    if home == "Miami Dolphins":  # final
+        return {"james cook": {"rush_yds": 88.0}, "josh allen": {"pass_att": 40.0}, "tyreek hill": {"rec": 6.0}}
+    return None  # Bears game not final yet
+sys.modules["espn"] = types.SimpleNamespace(final_stats=final_stats)
+T._grade(quiet=True)
+assert sorted(calls) == ["Chicago Bears", "Miami Dolphins"], calls
+g = T.load().set_index("play_id")
+assert [None if pd.isna(x) else x for x in g.result] == ["loss", "win", "push", "void (did not play)", None, None], g.result
+assert g.profit.tolist()[:4] == [-1.0, 1.2, 0.0, 0.0]
+assert g.actual.tolist()[:3] == [88.0, 40.0, 6.0]
+
+# ESPN down: one failed lookup per game, the plays stay open for the next pass
+def down(away, home, commence):
+    calls.append(home); raise OSError("timed out")
+sys.modules["espn"] = types.SimpleNamespace(final_stats=down)
+calls.clear()
+T.save(T.load().assign(result=np.nan).astype({"result": object}))
+T._grade(quiet=True)
+assert sorted(calls) == ["Chicago Bears", "Miami Dolphins"], calls
+assert T.load().result.isna().all()
+
 print("tracker tests passed")

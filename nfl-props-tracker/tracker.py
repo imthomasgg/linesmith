@@ -234,13 +234,15 @@ def _grade(quiet=False):
             if not quiet: print("nothing to grade")
             return
         import espn
-        n, left = 0, []
+        n, left, box = 0, [], {}
         for i, r in todo.iterrows():
-            away, home = r.game.split(" @ ")
-            try:
-                st = espn.final_stats(away, home, r.commence)
-            except Exception as e:
-                print(f"ESPN unavailable for {r.game}: {e}"); st = None
+            if (r.game, r.commence) not in box:  # one ESPN lookup per game, not per play (this holds the lock)
+                away, home = r.game.split(" @ ")
+                try:
+                    box[r.game, r.commence] = espn.final_stats(away, home, r.commence)
+                except Exception as e:
+                    print(f"ESPN unavailable for {r.game}: {e}"); box[r.game, r.commence] = None
+            st = box[r.game, r.commence]
             if st is None:  # not final yet, or ESPN failed
                 left.append(i); continue
             s = st.get(P.norm(r.player))
