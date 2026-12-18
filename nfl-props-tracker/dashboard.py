@@ -241,13 +241,7 @@ class H(BaseHTTPRequestHandler):
                 if tennis.DIR not in sys.path:
                     sys.path.insert(0, tennis.DIR)
                 import kalshi_tracker
-                v = kalshi_tracker.view()
-                try:
-                    import nba_spread_fade
-                    v["nba"] = nba_spread_fade.view()
-                except Exception as e:
-                    v["nba"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
-                body = _json(v)
+                body = _json(kalshi_tracker.view())
             except Exception as e:
                 body = json.dumps({"error": f"{type(e).__name__}: {e}", "summary": [], "recent": []}).encode()
             ctype = "application/json"
@@ -309,12 +303,9 @@ if __name__ == "__main__":
         threading.Thread(target=worker, args=(a.every, a.hours), daemon=True).start()
         threading.Thread(target=grader, daemon=True).start()
         import tennis; tennis.start()
-        try:  # NBA spread-fade paper log (Thomas, 2026-12-10): FanDuel snapshots every 5 min + Kalshi sweep
-            if tennis.DIR not in sys.path:
-                sys.path.insert(0, tennis.DIR)
-            import nba_spread_fade; nba_spread_fade.start()
-        except Exception as e:
-            print(f"nba_spread_fade not started: {e}")
+        # NBA spread-fade paper log removed (Thomas, 2026-12-18); its old CSV stays in tracking/
+        if tennis.DIR not in sys.path:
+            sys.path.insert(0, tennis.DIR)
         try:  # NBA live favourites vs Kalshi paper log (Thomas, 2026-12-11): Odds API every 60 s during games
             import nba_live_fav; nba_live_fav.start()
         except Exception as e:
