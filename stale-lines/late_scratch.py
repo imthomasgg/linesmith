@@ -641,7 +641,9 @@ def close_fair_of(quotes, market, k, point):
 
 def update_close(rows, now):
     """Before tip, keep each open alert's close at the latest snapshot: same book's over line and price (else
-    FanDuel's), and the CLV % of our price against the fair chance at the close (see the module notes, step 6)."""
+    FanDuel's), and the CLV % of our price against the fair chance at the close (see the module notes, step 6).
+    Returns how many rows changed."""
+    n = 0
     for r in rows.values():
         if r.get("result"):
             continue
@@ -658,6 +660,7 @@ def update_close(rows, now):
             c, book = ln.get((S.PROP_SHARP, k, r["market"])), S.PROP_SHARP
         if c is None:
             continue
+        n += 1
         pt = round(float(r["point"]), 1)
         r["close_point"], r["close_price"], r["close_book"], r["close_at"] = c[0], int(c[1]), book, S.iso(t)
         r["line_clv"] = round(float(c[0]) - pt, 1)
@@ -672,6 +675,7 @@ def update_close(rows, now):
             r["close_fair"], r["clv"], r["clv_how"] = round(f, 4), round(100 * (f * S.dec(float(r["price"])) - 1), 2), how
         else:
             r["close_fair"] = r["clv"] = r["clv_how"] = ""
+    return n
 
 
 def ensure_baseline(games, now, last):
@@ -836,7 +840,7 @@ def tick(state, rows, ctx, now=None):
     if window:
         ensure_baseline(window, now, ctx.setdefault("base", {}))
     follow(state, rows, now, new)
-    update_close(rows, now)
+    closed = update_close(rows, now)
     with _lock:  # games over 6 h ago: their close is final, so their snapshots (about 20 MB a game) go
         for eid in [e for e in HIST if e in EVENTS and S.ts(EVENTS[e]["commence"]) < now - 6 * 3600]:
             del HIST[eid]
@@ -844,7 +848,7 @@ def tick(state, rows, ctx, now=None):
         save_rows(rows)
         alert(new)
         log(f"alerted {len(new)}: " + "; ".join(alert_text(r) for r in new))
-    elif any(r.get("close_at") for r in rows.values()):
+    elif closed:
         save_rows(rows)
     save_state(state)
     return new, bool(window)

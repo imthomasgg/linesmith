@@ -294,8 +294,12 @@ assert len(posted) == 1 and posted[0]["content"].startswith("Late scratch, Wed D
 assert "CLV +" in posted[0]["embeds"][0]["description"], posted
 assert any(f["name"] == "Avg CLV, all time" and "beat 100%" in f["value"] for f in posted[0]["embeds"][0]["fields"]), posted
 
-# a game over 6 h ago drops out of the in-memory snapshots (about 20 MB a game; they used to stay until a restart)
+# a game over 6 h ago drops out of the in-memory snapshots (about 20 MB a game; they used to stay until a restart),
+# and a tick that changed no close doesn't rewrite the alerts file (it did every 45-60 s once any alert had a close)
 assert "odds1" in L.HIST
+saves, save_rows = [], L.save_rows
+L.save_rows = saves.append
 L.tick(L.load_state(), rows, ctx, now=S.ts(TIP) + 7 * 3600)
-assert "odds1" not in L.HIST, list(L.HIST)
+assert "odds1" not in L.HIST and saves == [], (list(L.HIST), len(saves))
+L.save_rows = save_rows
 print("late_scratch OK")
