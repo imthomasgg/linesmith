@@ -75,3 +75,18 @@ L.grade()
 res = {r["match_id"]: (r["result"], r["profit"]) for r in L.read_csv(L.LOG)}
 assert res == {"r1": ("void", "0"), "r2": ("void", "0"), "r3": ("dog_won", "6.0")}, res
 print("ALL OK")
+
+# prices.csv (every FanDuel price seen, ~100 rows a scan) is appended to, not read back and rewritten every scan
+d = tempfile.mkdtemp()
+L.LOG, L.PRICES = os.path.join(d, "longshots.csv"), os.path.join(d, "prices.csv")
+_read = L.read_csv
+def no_prices_read(path):
+    assert path != L.PRICES, "prices.csv read back"
+    return _read(path)
+L.read_csv, L.fetch = no_prices_read, fake_fetch
+L.now = lambda: datetime(2026, 11, 7, 8, 0, tzinfo=timezone.utc)
+L.scan(); L.scan()
+L.read_csv = _read
+pr = L.read_csv(L.PRICES)
+assert [r["match_id"] for r in pr] == ["m1", "m2", "m3"] * 2 and pr[0]["seen_at"] == "2026-11-07 08:00 UTC", pr
+print("ALL OK (prices appended)")

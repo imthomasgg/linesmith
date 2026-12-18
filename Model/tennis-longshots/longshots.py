@@ -283,7 +283,7 @@ def h2h(ev, book):
 def scan(min_dog=500, hours=36):
     rows = read_csv(LOG)
     by_id = {r["match_id"]: r for r in rows}
-    prices = read_csv(PRICES)
+    prices = []  # new rows only: prices.csv is appended to, never read back
     t = now()
     found, credits = [], None
     sports = tennis_sports()
@@ -344,7 +344,13 @@ def scan(min_dog=500, hours=36):
             print(f"STEAM {r['favorite']} vs {r['dog']}: dog {int(float(r['dog_open_price'])):+d} -> "
                   f"{int(float(r['last_dog_price'])):+d}")
     write_csv(LOG, rows, COLS)
-    write_csv(PRICES, prices, ["match_id", "seen_at", "commence", "dog", "dog_price", "fav_price"])
+    new = not os.path.exists(PRICES) or os.path.getsize(PRICES) == 0
+    os.makedirs(os.path.dirname(PRICES), exist_ok=True)
+    with open(PRICES, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["match_id", "seen_at", "commence", "dog", "dog_price", "fav_price"])
+        if new:
+            w.writeheader()
+        w.writerows(prices)
     print(f"{len(found)} new longshot matches, {len(rows)} logged in total. Odds API credits left: {credits}")
 
 # ---------------------------------------------------------------- grading and report
