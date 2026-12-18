@@ -560,15 +560,15 @@ def follow(state, rows, now, new):
             continue
         if now > S.ts(t["until"]) or now >= S.ts(t["commence"]) or now - t.get("last_fetch", 0) < FOLLOW_EVERY - 5:
             continue
+        pre_t, pre = pre_lines(t["event_id"], S.ts(t["detected"]) - 1)
+        if pre_t is None:  # nothing to tell a move from, so no alert is possible: don't pay for a fetch
+            t["note"] = "no props snapshot from before the news"
+            continue
         t["last_fetch"] = now
         if t["event_id"] not in got:
             got[t["event_id"]] = fetch_event(t["event_id"], now)
         q = got[t["event_id"]]
         if q is None:
-            continue
-        pre_t, pre = pre_lines(t["event_id"], S.ts(t["detected"]) - 1)
-        if pre_t is None:
-            t["note"] = "no props snapshot from before the news"
             continue
         for f in evaluate(t, lines_of(q), pre_t, pre):
             i = f"{t['event_id']}|{f['k']}|{f['market']}"

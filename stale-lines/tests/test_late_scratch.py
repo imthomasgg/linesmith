@@ -205,6 +205,15 @@ n_calls = len(odds_calls)
 L.follow(st4, {}, NOW + 1280, [])
 assert odds_calls[n_calls:] == ["basketball_nba/events/odds1/odds"], odds_calls[n_calls:]
 
+# no props snapshot from before the news (e.g. just restarted): nothing can be judged, so no props fetches either
+L.HIST.clear()
+st5 = {"espn": {}, "report": {}, "report_teams": {}, "report_urls": [], "triggers": [], "init": {}}
+sg = [{"team": "Boston Celtics", "k": "starguard", "name": "Star Guard", "source": "NBA injury report", "before": "Questionable"}]
+L.process_news(st5, {}, sg, ctx["games"], NOW + 1400, ctx["teams"])
+n_calls = len(odds_calls)
+L.follow(st5, {}, NOW + 1400, [])
+assert len(odds_calls) == n_calls and st5["triggers"][0]["note"] == "no props snapshot from before the news", st5
+
 # official report: a player turning Out fires only if his team was already listed earlier that day
 REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"
         "12/16/2026 07:30 (ET) NYK@BOS Boston Celtics Man, Big Questionable Injury/Illness - Left Ankle; Sprain\n"
