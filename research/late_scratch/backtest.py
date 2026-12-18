@@ -203,11 +203,13 @@ def main(outdir):
                     if not o:
                         continue
                     pt, pr = min(o)
-                    if best is None or (pt, -pr) < (best[1], -best[2]):
-                        best = (book, pt, pr)
+                    # live: each book is filtered first, then the lowest line taken (else the lowest line, unflagged)
+                    bad = ss["bump"] < L.MIN_BUMP[st] or pr < L.MIN_PRICE or ss["proj"] - pt < L.MIN_EDGE[st]
+                    if best is None or (bad, pt, -pr) < (best[3], best[1], -best[2]):
+                        best = (book, pt, pr, bad)
                 if not best:
                     continue
-                book, pt, pr = best
+                book, pt, pr, _ = best
                 edge = ss["proj"] - pt
                 flagged = ss["bump"] >= L.MIN_BUMP[st] and edge >= L.MIN_EDGE[st] and pr >= L.MIN_PRICE
                 c_same = [p2 for (bk, k, m, side, p2), _ in cq.items() if bk == book and k == x["k"] and m == mkt and side == "Over"]
