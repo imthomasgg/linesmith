@@ -1,6 +1,6 @@
 """Every 5 minutes: ping a Healthchecks.io check for each job that looks healthy.
 A check that stops getting pings alerts Discord (set up on healthchecks.io).
-HC_NFL, HC_TENNIS, HC_KALSHI are ping URLs in /etc/linesmith.env; a missing one is skipped."""
+HC_NFL, HC_TENNIS, HC_KALSHI, HC_STALE are ping URLs in /etc/linesmith.env; a missing one is skipped."""
 import json, os, time, urllib.request
 from datetime import datetime, timedelta
 
@@ -53,3 +53,11 @@ try:
 except Exception as e:
     ping("HC_KALSHI", False, str(e))
 
+# Stale lines: the 5-minute poll or the fast loop wrote the board in the last 15 minutes
+try:
+    st = json.load(open(f"{R}/stale-lines/tracking/stale_board.json")).get("status", {})
+    last = max(datetime.fromisoformat(st[k].replace("Z", "+00:00")).timestamp() for k in ("last_poll", "last_fast") if st.get(k))
+    age = (time.time() - last) / 60
+    ping("HC_STALE", age < 15, f"board {age:.0f} min old")
+except Exception as e:
+    ping("HC_STALE", False, str(e))
