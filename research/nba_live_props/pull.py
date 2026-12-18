@@ -1,31 +1,28 @@
-"""Pull in-play NBA prop snapshots from the Odds API history. Hard credit cap. Resumable."""
-import os, sys, json, gzip, time, threading, urllib.request, urllib.parse, urllib.error
+"""Pull in-play NBA prop snapshots from the Odds API history. Hard credit cap. Resumable.
+Credits: the research rules in research/odds_budget.py. The cap given here never gets past 25,000 a run unless
+Thomas has approved more and the run says so with RESEARCH_CREDITS=<credits>; the pull also stops at the scanner's
+reserve and is paced (this script's first run took 332,000 credits in 11 minutes on the live key)."""
+import os, sys, json, gzip
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # research/
+from odds_budget import Budget, Stop
 from datetime import datetime, timedelta, timezone
 from concurrent.futures import ThreadPoolExecutor
-K=os.environ["ODDS_API_KEY"]; B="https://api.the-odds-api.com/v4"
-CAP=int(sys.argv[1]) if len(sys.argv)>1 else 360_000
+os.environ["ODDS_API_KEY"]
+BUD=Budget(cap=int(sys.argv[1]) if len(sys.argv)>1 else None)
 FIRST, LAST = sys.argv[2], sys.argv[3]   # ET game dates, pulled LAST -> FIRST
 OUT="snaps"; os.makedirs(OUT, exist_ok=True)
 BOOKS="fanduel,draftkings,fanatics,novig,pinnacle,betmgm,williamhill_us,espnbet,hardrockbet,betrivers"
 MK="player_points,player_rebounds,player_assists,player_threes"
-lock=threading.Lock(); S={"start":None,"used":None,"spent":0,"calls":0,"stop":False}
-def get(path, **q):
-    q["apiKey"]=K; u=f"{B}{path}?{urllib.parse.urlencode(q)}"
-    for a in range(6):
-        try:
-            with urllib.request.urlopen(u, timeout=60) as r:
-                used=int(float(r.headers.get("x-requests-used") or 0)); last=int(float(r.headers.get("x-requests-last") or 0))
-                with lock:
-                    if S["start"] is None: S["start"]=used-last
-                    S["used"]=max(S["used"] or 0, used); S["spent"]+=last; S["calls"]+=1
-                    if S["spent"]>=CAP or S["used"]-S["start"]>=CAP+20000: S["stop"]=True
-                return json.load(r)
-        except urllib.error.HTTPError as e:
-            if e.code==429: time.sleep(2+2*a); continue
-            if e.code in (404,422): return None
-            time.sleep(1+a)
-        except Exception: time.sleep(1+a)
-    return None
+S={"spent":0,"calls":0,"stop":False}
+def get(path, cost=40, **q):
+    """One call through the research budget (40 credits: 4 prop markets of one event's history; the events list is 1)."""
+    if S["stop"]: return None
+    try: d=BUD.get(path, cost=cost, **q)
+    except Stop as e:
+        if not S["stop"]: print("stopping:", e, flush=True)
+        S["stop"]=True; return None
+    S["spent"],S["calls"]=BUD.spent,BUD.calls
+    return d
 iso=lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
 def game(e):
     f=f"{OUT}/{e['id']}.jsonl.gz"
@@ -54,12 +51,12 @@ def main():
         cf=f"{OUT}/events_{d:%Y%m%d}.json"
         if os.path.exists(cf): day=json.load(open(cf))
         else:
-            r=get("/historical/sports/basketball_nba/events", date=iso(t)); day=[x for x in (r or {}).get("data",[]) if iso(t)<=x["commence_time"]<iso(t+timedelta(hours=16))]
+            r=get("/historical/sports/basketball_nba/events", cost=1, date=iso(t)); day=[x for x in (r or {}).get("data",[]) if iso(t)<=x["commence_time"]<iso(t+timedelta(hours=16))]
             json.dump(day, open(cf,"w"))
         evs+=day; d-=timedelta(days=1)
     print("events", len(evs), flush=True)
     with ThreadPoolExecutor(6) as ex:
         for i,_ in enumerate(ex.map(game, evs)):
             if i%10==0: print(i, S["spent"], S["calls"], S["stop"], flush=True)
-    print("done", S, flush=True)
+    print("done", S, BUD.note(), flush=True)
 main()

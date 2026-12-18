@@ -1,0 +1,21 @@
+[Unit]
+Description=Linesmith alert scanner (stale lines, late scratch), apart from the dashboard so updates don't stop alerts
+# After the dashboard only so that, on the update that moved the scanner out of the dashboard, the old dashboard
+# (which still ran the scanner) was fully stopped before this started. It does not need the dashboard to run.
+After=network-online.target linesmith.service
+Wants=network-online.target
+# No scanner.py in the checkout (the change that added it was undone): don't start, and don't keep retrying.
+ConditionPathExists=/srv/linesmith/stale-lines/scanner.py
+
+[Service]
+User=linesmith
+WorkingDirectory=/srv/linesmith/stale-lines
+EnvironmentFile=/etc/linesmith.env
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/usr/bin/mkdir -p /srv/linesmith/stale-lines/tracking
+ExecStart=/srv/linesmith/.venv/bin/python -u scanner.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -65,6 +65,15 @@ fi
 # What restarts. The dashboard imports every tracker module except the offline research (research/) and runs
 # kalshi_tracker.view(); kalshi-tracker runs kalshi_tracker.py, which imports longshots.py. New packages or a changed
 # unit file restart the service they belong to.
+# The alert scanner (linesmith-scanner, stale-lines/scanner.py) runs the stale-lines code except the modules only the
+# dashboard runs (NOT_SCANNER), plus nba-props' injury reader. It restarts only when that code changes, so no other
+# update stops the alerts. stale-lines/tests/test_scanner.py runs these lines and checks NOT_SCANNER against the code.
+# --- scanner rule
+NOT_SCANNER='stale-lines/(kalshi_maker_paper|kalshi_temp|kalshi_temp_mm|kalshi_new_series|weekly_report)\.py'
+SCAN=0
+echo "$CHANGED" | grep -E '^stale-lines/[^/]+\.py$|^nba-props/nbaprops/[^/]+\.py$' | grep -vxE "$NOT_SCANNER" | grep -q . && SCAN=1
+echo "$CHANGED" | grep -qxE 'requirements\.txt|deploy/systemd/linesmith-scanner\.service' && SCAN=1
+# --- end scanner rule
 DASH=0; KT=0
 echo "$CHANGED" | grep -E '\.py$|rules\.json$' | grep -vE '/tests/|^deploy/|^research/' | grep -q . && DASH=1
 echo "$CHANGED" | grep -qxE 'requirements\.txt|deploy/systemd/linesmith\.service' && DASH=1
@@ -89,6 +98,11 @@ if echo "$CHANGED" | grep -q '^deploy/'; then "$R/deploy/setup.sh" --units-only;
 
 RESTARTED=""
 if [ $KT = 1 ]; then systemctl restart kalshi-tracker; RESTARTED="$RESTARTED kalshi-tracker"; fi
+# The scanner goes first: if an update ever moved the scanner back into the dashboard, the service would be stopped
+# before the dashboard started its own (two scanners would send every alert twice).
+if [ $SCAN = 1 ]; then
+  if systemctl restart linesmith-scanner; then RESTARTED="$RESTARTED scanner"; else RESTARTED="$RESTARTED scanner-NOT-restarted(stopped-on-purpose-or-failed)"; fi
+fi
 if [ $DASH = 1 ]; then systemctl restart linesmith; RESTARTED="$RESTARTED dashboard"; fi
 rm -f "$STATE/bad_commit"
 echo "$(date -Is) deployed $SHORT restarted:${RESTARTED:- none}${PIP}" >> "$STATE/deploy.log"

@@ -1,7 +1,9 @@
 [Unit]
 Description=Linesmith dashboard (NFL scans, grader, tennis jobs) on 127.0.0.1:8050
 After=network-online.target
-Wants=network-online.target
+# linesmith-scanner (the alerts) is its own service; starting the dashboard also starts it if it isn't running.
+# To pause the alerts for real: systemctl mask --now linesmith-scanner (unmask and start to resume).
+Wants=network-online.target linesmith-scanner.service
 
 [Service]
 User=linesmith
