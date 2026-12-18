@@ -8,8 +8,10 @@ few minutes to move those teammates' prop lines; until they do, the overs are to
    - ESPN's injury feed (JSON, updated within minutes of news breaking): a player whose status turns "Out".
    - The NBA's official injury report (PDF every 15 minutes, Injury-Report_YYYY-MM-DD_HH_MMAM.pdf): a player turning
      "Out" on a team that was already listed earlier that day (a team's first submission is the baseline).
-   The first look at each source after a start is the baseline, so injuries already known never fire.
-   A player who was already Doubtful is logged but never alerted (SKIP_BEFORE): the market has priced him out.
+   The first look at each source after a start is the baseline, so injuries already known never fire; nor does ESPN
+   turning him Out when the official report already had him Out for that game.
+   A player who was already Doubtful (in either source; the report's status for that game counts for ESPN's news too)
+   is logged but never alerted (SKIP_BEFORE): the market has priced him out.
 2. Is he a starter? From ESPN box scores of his team's games this season: he started 5+ of the team's last 10 games,
    or averaged 26+ minutes in 3+ of them, and he played in at least one of the last 3. Anyone else is ignored.
 3. Who benefits? For each rotation teammate and each market (points, rebounds, assists, 3s): his average in games
@@ -379,7 +381,8 @@ def check_news(state, now, games):
             for (tn, k), (st, name, team) in inj.items():
                 was = prev.get(f"{tn}|{k}", [""])[0]
                 if st == "Out" and was != "Out":
-                    news.append({"team": team, "k": k, "name": name, "source": "ESPN injury feed", "before": was or "not listed"})
+                    news.append({"team": team, "k": k, "name": name, "source": "ESPN injury feed", "before": was or "not listed",
+                                 "report": {kk[:10]: v for kk, v in state["report"].items() if kk[11:] == f"{tn}|{k}"}})
         state["espn"] = {f"{tn}|{k}": [st, name, team] for (tn, k), (st, name, team) in inj.items()}
         state["init"]["espn"] = True
     for url in report_urls(now):
@@ -519,6 +522,9 @@ def process_news(state, rows, news, games, now, team_cache):
                   and 0 < S.ts(g["commence"]) - now <= WATCH_HOURS * 3600), None)
         if not g:
             continue
+        rep = n.get("report", {}).get(S.et(S.ts(g["commence"])).strftime("%Y-%m-%d"), "")  # official report, before ESPN's news
+        if rep == "Out":
+            continue  # the official report had him out already (ESPN only caught up): not news
         tid = f"{g['espn_id']}|{n['k']}"
         if any(t["id"] == tid for t in state["triggers"]):
             continue
@@ -534,6 +540,8 @@ def process_news(state, rows, news, games, now, team_cache):
             continue
         if ok and str(n["before"]).strip().lower() in SKIP_BEFORE:
             t["skipped"] = f"was {n['before']}: already priced in"
+        elif ok and rep.lower() in SKIP_BEFORE:  # ESPN's feed mostly says Day-To-Day: the report's Doubtful counts too
+            t["skipped"] = f"was {rep} on the NBA report: already priced in"
         elif ok:
             t["teammates"] = beneficiaries(games_t, n["k"], season_of(now))
             t["event_id"] = find_event(g, now)

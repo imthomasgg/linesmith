@@ -179,6 +179,22 @@ assert got[0]["event_id"] is None and len(odds_calls) == n_calls
 L.follow(state, rows, NOW + 1260, [])
 assert len(odds_calls) == n_calls
 
+# ESPN says Day-To-Day where the official report says Doubtful: the report's status for that game counts too. Doubtful
+# there: skipped. Already Out there (the report had it before the 3-hour window, ESPN only caught up): not news at all.
+added = [{"status": "Out", "athlete": {"displayName": nm, "team": {"displayName": "Boston Celtics"}}} for nm in ("Role A", "Role B")]
+INJ["injuries"][0]["injuries"] += added
+st3 = {"espn": {"celtics|rolea": ["Day-To-Day", "Role A", "Boston Celtics"], "celtics|roleb": ["Day-To-Day", "Role B", "Boston Celtics"]},
+       "report": {"2026-12-16|celtics|rolea": "Doubtful", "2026-12-16|celtics|roleb": "Out", "2026-12-15|celtics|rolea": "Out"},
+       "report_teams": {}, "report_urls": L.report_urls(NOW + 1270), "triggers": [], "init": {"espn": True}}
+news = [n for n in L.check_news(st3, NOW + 1270, ctx["games"]) if n["k"] in ("rolea", "roleb")]
+assert {n["k"]: n["before"] for n in news} == {"rolea": "Day-To-Day", "roleb": "Day-To-Day"}, news
+got = L.process_news(st3, rows, news, ctx["games"], NOW + 1270, ctx["teams"])
+assert [x["player"] for x in got] == ["Role A"] and got[0]["starter"], got
+assert got[0]["skipped"] == "was Doubtful on the NBA report: already priced in" and not got[0]["teammates"], got
+assert len(odds_calls) == n_calls
+for a in added:
+    INJ["injuries"][0]["injuries"].remove(a)
+
 # official report: a player turning Out fires only if his team was already listed earlier that day
 REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"
         "12/16/2026 07:30 (ET) NYK@BOS Boston Celtics Man, Big Questionable Injury/Illness - Left Ankle; Sprain\n"
