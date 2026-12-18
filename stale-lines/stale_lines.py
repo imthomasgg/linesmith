@@ -128,6 +128,16 @@ FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM))  # at most 10 = 1 region
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
+# Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
+# ours once the sharp has moved off our number, as late_scratch.py does. NBA: late_scratch's values. NFL: the median over
+# 2024-25 regular-season player-seasons of 8+ games (nflverse weekly stats). NHL: estimates, close to Poisson.
+PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("NBA", "player_assists"): 1.15,
+             ("NBA", "player_threes"): 1.1,
+             ("NFL", "player_pass_yds"): 24.0, ("NFL", "player_pass_attempts"): 2.5, ("NFL", "player_pass_completions"): 1.8,
+             ("NFL", "player_pass_tds"): 1.0, ("NFL", "player_rush_yds"): 18.0, ("NFL", "player_reception_yds"): 20.0,
+             ("NFL", "player_receptions"): 1.1, ("NFL", "player_rush_reception_yds"): 20.0,
+             ("NHL", "player_shots_on_goal"): 1.1, ("NHL", "player_points"): 1.0, ("NHL", "player_assists"): 1.0,
+             ("NHL", "player_total_saves"): 1.4, ("NHL", "player_blocked_shots"): 1.2}
 MIN_EV = {"game": 0.02, "prop": 0.03}
 MAX_EV = 0.25
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
@@ -149,7 +159,7 @@ MKT = {"player_pass_yds": "Pass yds", "player_rush_yds": "Rush yds", "player_rec
        "alternate_team_totals": "Alt team total"}
 COLS = ["id", "sport", "sport_key", "kind", "event_id", "game", "commence", "market", "player", "pick", "point", "book",
         "price", "fair", "ev", "confirm", "first_seen", "last_seen", "polls", "best_price", "best_ev",
-        "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link"]
+        "close_fair", "close_at", "clv", "result", "actual", "profit", "graded_at", "link", "close_point"]
 KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see kalshi_bot.py)
 SHADOW_PIN = True  # log Pinnacle-priced prop flags plus random controls (paper only, see shadow_pin.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
@@ -360,6 +370,58 @@ def fair1(q, key, now=None):
     return devig(a, b)
 
 
+def p_over(mu, line, phi):
+    """P(stat > line) for a count with mean mu and variance phi * mu (negative binomial; Poisson when phi <= 1).
+    A whole-number line gives P(over | no push), as a devigged two-way price does."""
+    import math
+    k = math.floor(line)
+    if phi <= 1.0001:
+        pm, step = math.exp(-mu), lambda j, pm: pm * mu / (j + 1)
+    else:
+        p, r = 1 / phi, mu / (phi - 1)
+        pm, step = p ** r, lambda j, pm: pm * (j + r) / (j + 1) * (1 - p)
+    cdf = 0.0
+    for j in range(k + 1):
+        cdf += pm
+        if j < k:
+            pm = step(j, pm)
+    over = max(0.0, 1 - cdf)
+    if line == k:  # push possible: cdf includes P(X = k) = pm
+        return over / max(1e-12, 1 - pm)
+    return over
+
+
+def shift_fair(p0, l0, l1, phi):
+    """Fair chance of over l1, given a fair chance p0 of over l0 for the same player and stat: the mean that prices
+    l0 at p0 (variance phi x mean), read at l1. None at the extremes."""
+    if l0 == l1:
+        return p0
+    if not 0.002 < p0 < 0.998:
+        return None
+    lo, hi = 1e-3, max(150.0, 3 * max(l0, l1) + 10)
+    for _ in range(80):  # P(over l0) rises with the mean: bisect for the mean that prices l0 at p0
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if p_over(mid, l0, phi) < p0 else (lo, mid)
+    return p_over((lo + hi) / 2, l1, phi)
+
+
+def prop_close(q, key, sport):
+    """(fair chance of a prop pick, the sharp's line it was read at) once the sharp no longer quotes our number: its
+    nearest two-way line for the same player and stat, moved to ours (shift_fair). (None, None) if there is none."""
+    mkt, player, pick, pt = key
+    phi = PROP_DISP.get((sport, mkt))
+    if phi is None or pt is None or pick not in ("Over", "Under"):
+        return None, None
+    near = sorted((k for k in q or {} if k[0] == mkt and k[1] == player and k[2] == "Over" and k[3] is not None),
+                  key=lambda k: (abs(k[3] - pt), k[3]))
+    for k in near:
+        f = fair1(q, k)
+        if f is not None:
+            o = shift_fair(f, k[3], pt, phi)
+            return (None, None) if o is None else (o if pick == "Over" else 1 - o, k[3])
+    return None, None
+
+
 def devig(a, b):
     """Power devig of a two-way market: returns fair % of side a. a, b = implied % of each side."""
     if a + b <= 1:
@@ -517,11 +579,14 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
                 continue
             pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
             key = (r["market"], r["player"], r["pick"], pt)
-            f = fair(sharp, key)
+            f, at = fair(sharp, key), pt
             if f is None and key[0] in MAIN_ALT:  # the sharp moved its main line off our number: its alternate ladder
                 f = fair1(sharp, (MAIN_ALT[key[0]],) + key[1:])  # still prices ours (else the close froze there)
+            if f is None and kind == "prop" and r.get("kind") == "prop":  # FanDuel moved its prop line: its new line,
+                f, at = prop_close(sharp, key, r["sport"])                # moved to our number
             if f is not None:
                 r["close_fair"], r["close_at"] = round(f, 4), iso(now)
+                r["close_point"] = "" if at is None else at
                 r["clv"] = round(100 * (f * dec(float(r["price"])) - 1), 2)
     return board
 
