@@ -52,6 +52,7 @@ SERIES = {"KXPOL": ("one_off", "quadratic", 1, 500000, "Politics"),
           "KXWEEKLY": ("weekly", "quadratic", 1, 900000, "Economics"),
           "KXBTCD": ("hourly", "quadratic", 1, 900000, "Crypto"),
           "KXWX": ("daily", "quadratic", 1, 900000, "Crypto"),
+          "KXBTCC": ("custom", "quadratic", 1, 900000, "Crypto"),
           "KXTHIN": ("one_off", "quadratic", 1, 500, "Politics"),
           "KXNBAX": ("one_off", "quadratic", 1, 900000, "Sports"),
           "KXELEC": ("one_off", "quadratic", 1, 900000, "Elections"),
@@ -72,6 +73,7 @@ PAGE1 = {"cursor": "p2", "events": [
     ev("KXWEEKLY-E3", "Economics", [mk("KXWEEKLY-E3-A", 0.06, 0.08)]),    # recurring weekly, closes within 48 h: yes
     ev("KXBTCD-E4", "Crypto", [mk("KXBTCD-E4-A", 0.06, 0.08)]),           # hourly series: no
     ev("KXWX-E5", "Crypto", [mk("KXWX-E5-A", 0.06, 0.08)]),               # recurring Crypto: no
+    ev("KXBTCC-E7", "Crypto", [mk("KXBTCC-E7-A", 0.06, 0.08)]),           # one-off ("custom") Crypto: no
     ev("KXTHIN-E4", "Politics", [mk("KXTHIN-E4-A", 0.06, 0.08)])]}        # series volume under 1,000: no
 PAGE2 = {"cursor": "", "events": [ev("KXFEE-E5", "Companies", [mk(f"KXFEE-E5-M{i}", 0.08, 0.09) for i in range(1, 5)])]}
 CL30, CL60 = iso(T0 + 30 * 3600), iso(T0 + 60 * 3600)
