@@ -8,8 +8,10 @@ few minutes to move those teammates' prop lines; until they do, the overs are to
    - ESPN's injury feed (JSON, updated within minutes of news breaking): a player whose status turns "Out".
    - The NBA's official injury report (PDF every 15 minutes, Injury-Report_YYYY-MM-DD_HH_MMAM.pdf): a player turning
      "Out" on a team that was already listed earlier that day (a team's first submission is the baseline).
-   The first look at each source after a start is the baseline, so injuries already known never fire.
-   A player who was already Doubtful is logged but never alerted (SKIP_BEFORE): the market has priced him out.
+   The first look at each source after a start is the baseline, so injuries already known never fire; nor does ESPN
+   turning him Out when the official report already had him Out for that game.
+   A player who was already Doubtful (in either source; the report's status for that game counts for ESPN's news too)
+   is logged but never alerted (SKIP_BEFORE): the market has priced him out.
 2. Is he a starter? From ESPN box scores of his team's games this season: he started 5+ of the team's last 10 games,
    or averaged 26+ minutes in 3+ of them, and he played in at least one of the last 3. Anyone else is ignored.
 3. Who benefits? For each rotation teammate and each market (points, rebounds, assists, 3s): his average in games
@@ -201,6 +203,7 @@ def game_box(eid):
     except (OSError, ValueError):
         pass
     s = S.espn(f"/summary?event={eid}")
+    time.sleep(0.1)  # gentle on ESPN; only when it was asked
     if not s:
         return None
     b = parse_box(s)
@@ -226,7 +229,6 @@ def team_games(tid, now, seasons=None):
             b = game_box(e["id"])
             if b and str(tid) in b:
                 out.append({"id": e["id"], "date": e["date"], "season": yr, "rows": b[str(tid)]})
-            time.sleep(0.1)
     return sorted(out, key=lambda g: g["date"])
 
 
@@ -379,7 +381,8 @@ def check_news(state, now, games):
             for (tn, k), (st, name, team) in inj.items():
                 was = prev.get(f"{tn}|{k}", [""])[0]
                 if st == "Out" and was != "Out":
-                    news.append({"team": team, "k": k, "name": name, "source": "ESPN injury feed", "before": was or "not listed"})
+                    news.append({"team": team, "k": k, "name": name, "source": "ESPN injury feed", "before": was or "not listed",
+                                 "report": {kk[:10]: v for kk, v in state["report"].items() if kk[11:] == f"{tn}|{k}"}})
         state["espn"] = {f"{tn}|{k}": [st, name, team] for (tn, k), (st, name, team) in inj.items()}
         state["init"]["espn"] = True
     for url in report_urls(now):
@@ -519,6 +522,9 @@ def process_news(state, rows, news, games, now, team_cache):
                   and 0 < S.ts(g["commence"]) - now <= WATCH_HOURS * 3600), None)
         if not g:
             continue
+        rep = n.get("report", {}).get(S.et(S.ts(g["commence"])).strftime("%Y-%m-%d"), "")  # official report, before ESPN's news
+        if rep == "Out":
+            continue  # the official report had him out already (ESPN only caught up): not news
         tid = f"{g['espn_id']}|{n['k']}"
         if any(t["id"] == tid for t in state["triggers"]):
             continue
@@ -534,6 +540,8 @@ def process_news(state, rows, news, games, now, team_cache):
             continue
         if ok and str(n["before"]).strip().lower() in SKIP_BEFORE:
             t["skipped"] = f"was {n['before']}: already priced in"
+        elif ok and rep.lower() in SKIP_BEFORE:  # ESPN's feed mostly says Day-To-Day: the report's Doubtful counts too
+            t["skipped"] = f"was {rep} on the NBA report: already priced in"
         elif ok:
             t["teammates"] = beneficiaries(games_t, n["k"], season_of(now))
             t["event_id"] = find_event(g, now)
@@ -546,18 +554,28 @@ def process_news(state, rows, news, games, now, team_cache):
 
 def follow(state, rows, now, new):
     """For each scratch still being followed: fetch its game's props, flag stale overs, log them."""
+    got = {}  # event id -> its props fetched in this pass: scratches in the same game share one fetch
     for t in state["triggers"]:
         if not (t.get("starter") and t.get("event_id") and t.get("teammates")):
             continue
-        if now > S.ts(t["until"]) or now >= S.ts(t["commence"]) or now - t.get("last_fetch", 0) < FOLLOW_EVERY - 5:
+        if now > S.ts(t["until"]) or now >= S.ts(t["commence"]):
+            t.pop("pre", None)  # the baseline kept for a restart: no longer needed
             continue
-        t["last_fetch"] = now
-        q = fetch_event(t["event_id"], now)
-        if q is None:
+        if now - t.get("last_fetch", 0) < FOLLOW_EVERY - 5:
             continue
         pre_t, pre = pre_lines(t["event_id"], S.ts(t["detected"]) - 1)
-        if pre_t is None:
+        if pre_t is None and t.get("pre"):  # restarted since the news (HIST is only in memory): the baseline kept below
+            pre_t, pre = t["pre"][0], {(b, k, m): (pt,) for b, k, m, pt in t["pre"][1]}
+        if pre_t is None:  # nothing to tell a move from, so no alert is possible: don't pay for a fetch
             t["note"] = "no props snapshot from before the news"
+            continue
+        ks = {x["k"] for x in t["teammates"]}
+        t.setdefault("pre", [pre_t, [[b, k, m, v[0]] for (b, k, m), v in pre.items() if k in ks]])
+        t["last_fetch"] = now
+        if t["event_id"] not in got:
+            got[t["event_id"]] = fetch_event(t["event_id"], now)
+        q = got[t["event_id"]]
+        if q is None:
             continue
         for f in evaluate(t, lines_of(q), pre_t, pre):
             i = f"{t['event_id']}|{f['k']}|{f['market']}"
@@ -623,7 +641,9 @@ def close_fair_of(quotes, market, k, point):
 
 def update_close(rows, now):
     """Before tip, keep each open alert's close at the latest snapshot: same book's over line and price (else
-    FanDuel's), and the CLV % of our price against the fair chance at the close (see the module notes, step 6)."""
+    FanDuel's), and the CLV % of our price against the fair chance at the close (see the module notes, step 6).
+    Returns how many rows changed."""
+    n = 0
     for r in rows.values():
         if r.get("result"):
             continue
@@ -640,6 +660,7 @@ def update_close(rows, now):
             c, book = ln.get((S.PROP_SHARP, k, r["market"])), S.PROP_SHARP
         if c is None:
             continue
+        n += 1
         pt = round(float(r["point"]), 1)
         r["close_point"], r["close_price"], r["close_book"], r["close_at"] = c[0], int(c[1]), book, S.iso(t)
         r["line_clv"] = round(float(c[0]) - pt, 1)
@@ -654,6 +675,7 @@ def update_close(rows, now):
             r["close_fair"], r["clv"], r["clv_how"] = round(f, 4), round(100 * (f * S.dec(float(r["price"])) - 1), 2), how
         else:
             r["close_fair"] = r["clv"] = r["clv_how"] = ""
+    return n
 
 
 def ensure_baseline(games, now, last):
@@ -818,12 +840,15 @@ def tick(state, rows, ctx, now=None):
     if window:
         ensure_baseline(window, now, ctx.setdefault("base", {}))
     follow(state, rows, now, new)
-    update_close(rows, now)
+    closed = update_close(rows, now)
+    with _lock:  # games over 6 h ago: their close is final, so their snapshots (about 20 MB a game) go
+        for eid in [e for e in HIST if e in EVENTS and S.ts(EVENTS[e]["commence"]) < now - 6 * 3600]:
+            del HIST[eid]
     if new:
         save_rows(rows)
         alert(new)
         log(f"alerted {len(new)}: " + "; ".join(alert_text(r) for r in new))
-    elif any(r.get("close_at") for r in rows.values()):
+    elif closed:
         save_rows(rows)
     save_state(state)
     return new, bool(window)
@@ -935,7 +960,7 @@ def view(now=None):
     now = now or time.time()
     rows = sorted(load_rows().values(), key=lambda r: r["first_seen"], reverse=True)
     st = load_state()
-    trig = [{k: v for k, v in t.items() if k not in ("espn_game",)} for t in reversed(st["triggers"][-60:])]
+    trig = [{k: v for k, v in t.items() if k not in ("espn_game", "pre")} for t in reversed(st["triggers"][-60:])]
     for t in trig:
         t["teammates"] = [{"player": x["player"], "n_without": x["n_without"], "min_with": x["min_with"],
                            "min_without": x["min_without"],

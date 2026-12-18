@@ -261,4 +261,22 @@ assert K.run([(ev2, "NBA", "game", q3)], NOW, k2) == [] and not os.path.exists(K
 v = K.view(NOW)
 assert v["summary"]["orders"] == 0 and v["risk"]["bankroll"] == K.BANKROLL and v["risk"]["killed"], v["summary"]
 K.set_kill(False)
+
+# resting fills count each trade once: only trades after the last check and up to now. Kalshi's min_ts / max_ts are
+# whole seconds, so a trade can come back in two windows (the fake here ignores them: it returns every trade)
+TRADES["KXT-1"] = [{"created_time": S.iso(NOW - 30), "count_fp": "10.00", "yes_price_dollars": "0.4500", "taker_side": "no"},
+                   {"created_time": S.iso(NOW + 100), "count_fp": "10.00", "yes_price_dollars": "0.4500", "taker_side": "no"}]
+rt = {"id": "t", "ticker": "KXT-1", "side": "yes", "limit": 0.46, "qty": 50, "filled": 0, "maker_qty": 0, "cost": 0.0,
+      "fees": 0.0, "last_check": S.iso(NOW)}
+assert K.fill_resting(rt, NOW + 300.7, NOW + 300.7) and rt["filled"] == 10 and rt["last_check"] == S.iso(NOW + 300), rt
+assert f"max_ts={int(NOW) + 301}" in calls[-1], calls[-1]  # asks Kalshi for everything through the window's last second
+assert K.fill_resting(rt, NOW + 600, NOW + 600) and rt["filled"] == 10, rt  # the same trade is not counted again
+
+# a void pays each side its own settlement value: Kalshi's settlement_value is the YES side's, NO gets 1 - it
+MARKET["KXV-1"] = {"status": "finalized", "result": "void", "settlement_value_dollars": "0.3000"}
+vr = {s: {"id": s, "ticker": "KXV-1", "side": s, "status": "filled", "filled": 10, "cost": 5.0, "avg_cost": 0.5,
+          "commence": S.iso(NOW - 3 * 3600), "result": "", "graded_at": ""} for s in ("yes", "no")}
+assert K.grade(vr, NOW) == 2
+assert (vr["yes"]["result"], vr["yes"]["payout"], vr["yes"]["profit"]) == ("void", 3.0, -2.0), vr["yes"]
+assert (vr["no"]["result"], vr["no"]["payout"], vr["no"]["profit"]) == ("void", 7.0, 2.0), vr["no"]
 print("ok")

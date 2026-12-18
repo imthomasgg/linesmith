@@ -30,6 +30,8 @@ def market(t, name):
 
 def fake_get(path):
     if path.startswith("/markets?series_ticker=KXITFMATCH"):
+        if STATE.get("list_fails"):
+            return None  # get() gave up after its retries
         return {"markets": [market("EV1-A", "Alpha"), market("EV1-B", "Beta")] if STATE["open"] else [], "cursor": ""}
     if path.startswith("/markets?"):
         return {"markets": [], "cursor": ""}
@@ -46,6 +48,12 @@ K.get = fake_get
 T = K.Tracker()
 T.cycle()
 assert T.rows == [], T.rows  # seeding flags nothing
+# one cycle where the market list request fails: the markets must not be treated as closed and forgotten
+# (they would be seeded again next cycle, and an order placed meanwhile would be seeded, not flagged)
+STATE["list_fails"] = True
+T.cycle()
+STATE["list_fails"] = False
+assert set(T.mk) == {"EV1-A", "EV1-B"} and all(m["open"] for m in T.mk.values()), T.mk.keys()
 # in-play: a $1,200 order buying "no" on B (= backing Alpha, the dog), then a dog buy 40 s later at 0.33 on A
 STATE["B"].append(tr("big", now - 100, "no", 0.70, 4000))  # paid 0.30 * 4000 = $1,200
 STATE["A"].append(tr("nxt", now - 60, "yes", 0.33, 10))
@@ -65,3 +73,17 @@ assert r["result"] == "won", r
 c = 0.33 + 0.07 * 0.33 * 0.67
 assert abs(float(r["pl_next"]) - (1 - c) / c) < 1e-3, r
 print("ALL OK")
+
+# an order under 5 s old waits for the next cycle; it must still be read then, even if no later trade moves the volume
+K.CSV = os.path.join(tmp, "b2.csv")
+STATE["open"], STATE["result"] = True, None
+T = K.Tracker()
+T.cycle()  # seed
+STATE["A"].append(tr("young", time.time() - 2, "yes", 0.40, 3000))  # $1,200, about 2 s old at the next cycle
+STATE["vol"] = "3"
+T.cycle()
+assert T.rows == [], T.rows  # too fresh this cycle
+time.sleep(3.5)
+T.cycle()  # same volume as last cycle
+assert len(T.rows) == 1 and abs(T.rows[0]["usd"] - 1200) < 1e-6, T.rows
+print("ALL OK (fresh order read next cycle)")

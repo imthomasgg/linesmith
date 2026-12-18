@@ -16,6 +16,8 @@ assert N.event_ticker("GSW", "NOP", ts("2026-03-20T23:30:00Z")) == "KXNBASPREAD-
 def snap(t, gsw, nop):
     return {"t": int(t), "games": [{"home": "pelicans", "away": "warriors", "tip": int(tip),
                                     "sp": {"warriors": gsw, "pelicans": nop}},
+                                   # the same matchup again 2 days later, listed but not priced yet: not this game's line
+                                   {"home": "pelicans", "away": "warriors", "tip": int(tip + 2 * 86400), "sp": {}},
                                    {"home": "knicks", "away": "heat", "tip": int(tip), "sp": {}}]}
 
 

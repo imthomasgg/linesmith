@@ -30,6 +30,7 @@ DISCORD_WEBHOOK=
 HC_NFL=
 HC_TENNIS=
 HC_KALSHI=
+HC_STALE=
 ENV
 fi
 chown root:linesmith /etc/linesmith.env; chmod 640 /etc/linesmith.env

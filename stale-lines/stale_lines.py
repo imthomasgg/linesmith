@@ -169,6 +169,7 @@ ALT = True
 ALT_SPORTS = ["basketball_nba", "basketball_ncaab", "americanfootball_nfl", "icehockey_nhl", "americanfootball_ncaaf"]
 ALT_MARKETS = ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]
 ALT_MAIN = {"alternate_spreads": "spreads", "alternate_totals": "totals", "alternate_team_totals": "team_totals"}
+MAIN_ALT = {v: k for k, v in ALT_MAIN.items()}
 TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the player slot of the key
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
@@ -515,7 +516,10 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
             if r["event_id"] != ev["id"]:
                 continue
             pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
-            f = fair(sharp, (r["market"], r["player"], r["pick"], pt))
+            key = (r["market"], r["player"], r["pick"], pt)
+            f = fair(sharp, key)
+            if f is None and key[0] in MAIN_ALT:  # the sharp moved its main line off our number: its alternate ladder
+                f = fair1(sharp, (MAIN_ALT[key[0]],) + key[1:])  # still prices ours (else the close froze there)
             if f is not None:
                 r["close_fair"], r["close_at"] = round(f, 4), iso(now)
                 r["clv"] = round(100 * (f * dec(float(r["price"])) - 1), 2)
@@ -798,6 +802,7 @@ def poll(rows=None, now=None):
     """The 5-minute poll: game lines (the 4 main sports and the extra sports), props within PROPS_HOURS, then the
     Kalshi paper bot and the shadow test on everything scanned. What the fast loop pulled within FAST_STALE seconds
     (and already logged) is reused, not pulled again."""
+    fixed = now is not None
     now = now or time.time()
     rows = load_log() if rows is None else rows
     _TL.used, board, errors, scanned = 0, [], [], []
@@ -806,16 +811,17 @@ def poll(rows=None, now=None):
     def scan(evs, sport, sk):
         nonlocal board
         got = []
+        t = now if fixed else time.time()  # the clock after the pull: a game that started meanwhile is in-play
         for ev in evs:
-            if ts(ev["commence_time"]) <= now:
+            if ts(ev["commence_time"]) <= t:
                 continue  # in-play: not this scanner's job
-            flags, q = scan_event(ev, "game", now)
+            flags, q = scan_event(ev, "game", t)
             with LOCK:
-                board += record(rows, ev, sport, "game", flags, q, now, sk)
+                board += record(rows, ev, sport, "game", flags, q, t, sk)
             scanned.append((ev, sport, "game", q))
             got.append((ev, q))
         with LOCK:
-            GAMES[sk] = (now, got)
+            GAMES[sk] = (t, got)
 
     for sk, sport in SPORTS.items():
         got = cached(("game", sk), now)
@@ -856,11 +862,14 @@ def poll(rows=None, now=None):
                      oddsFormat="american", includeLinks="true")
             if ev is None:
                 errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
-            flags, q = scan_event(ev, "prop", now)
+            t = now if fixed else time.time()
+            if ts(ev["commence_time"]) <= t:
+                continue  # started while the poll ran: in-play prices
+            flags, q = scan_event(ev, "prop", t)
             with LOCK:
-                board += record(rows, ev, cfg["sport"], "prop", flags, q, now)
+                board += record(rows, ev, cfg["sport"], "prop", flags, q, t)
             scanned.append((ev, cfg["sport"], "prop", q))
-            snap_props(ev, cfg["sport"], q, now)
+            snap_props(ev, cfg["sport"], q, t)
     with LOCK:
         for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
             del PROP_SNAP[k]
@@ -990,6 +999,7 @@ def fast_poll(rows=None, now=None):
         data = pull()
         if data is None:
             errors.append(f"{sport} fast {({'prop': 'props', 'alt': 'alt lines'}).get(kind, 'game lines')}"); continue
+        t = now if fixed else time.time()  # after the pull: a game that started while it ran is in-play
         got, flags_all = [], []
         for ev in (data if kind == "game" else [data]):
             if not ev or ts(ev["commence_time"]) <= t:
@@ -1226,7 +1236,8 @@ def daily(rows, now=None):
     grade_save(rows, now)
     with LOCK:
         snap = dict(rows)
-    post(url, daily_payload(snap, d.date() - timedelta(days=1)))
+    if not post(url, daily_payload(snap, d.date() - timedelta(days=1))):
+        return False  # not marked sent: tried again at the next poll
     os.makedirs(TRACK, exist_ok=True)
     with open(DAILY_STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": d.date().isoformat()}, f)
@@ -1235,15 +1246,27 @@ def daily(rows, now=None):
 
 
 def post(url, payload, what="discord post failed"):
-    """Send a Discord webhook message: a dict payload (content + embeds) or plain text."""
+    """Send a Discord webhook message: a dict payload (content + embeds) or plain text. Rate limited (429, nothing
+    posted): wait as Discord asks (10 s at most) and send again, twice at most; any other error is not retried.
+    True if Discord took it."""
     if isinstance(payload, str):
         payload = {"content": payload}
-    try:
-        req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                     headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
-        urllib.request.urlopen(req, timeout=15).close()
-    except Exception as e:
-        log(f"{what}: {type(e).__name__}: {e}")
+    for i in range(3):
+        try:
+            req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
+            urllib.request.urlopen(req, timeout=15).close()
+            return True
+        except Exception as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 429 and i < 2:
+                try:
+                    wait = float(json.loads(e.read())["retry_after"])
+                except Exception:
+                    wait = 2.0
+                time.sleep(min(max(wait, 0.0), 10.0))
+                continue
+            log(f"{what}: {type(e).__name__}: {e}")
+            return False
 
 
 def start():

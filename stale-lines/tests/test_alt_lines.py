@@ -153,6 +153,19 @@ assert float(r_d["close_fair"]) > float(r_d["fair"]) and float(r_d["clv"]) > flo
 r_g = next(r for r in rows.values() if r["market"] == "alternate_spreads" and r["pick"] == GRAM)
 assert abs(float(r_g["close_fair"]) - 0.5) < 1e-9
 
+# the sharp moves its main line off our number (Home -3.5 to -4.5): the close comes from its alternate ladder at -3.5,
+# not the last main-line price seen at -3.5
+r_h = next(r for r in rows.values() if r["market"] == "spreads")
+moved = ev("a2", "Home", "Away", A2, [bk("pinnacle", [sp("alternate_spreads", "Home", "Away", [(-3.5, -125, 105)])])])
+q2 = S.quotes(moved, "game")
+q2["pinnacle"].update(S.quotes(ev("a2", "Home", "Away", A2, [bk("pinnacle", [sp("spreads", "Home", "Away",
+                                                                                [(-4.5, -105, -105)])])]), "game")["pinnacle"])
+one = {r_h["id"]: dict(r_h)}
+S.record(one, moved, "NBA", "game", [], q2, NOW + 600)
+f = S.devig(S.imp(-125), S.imp(105))
+assert abs(float(one[r_h["id"]]["close_fair"]) - round(f, 4)) < 1e-9, one[r_h["id"]]
+assert abs(float(one[r_h["id"]]["clv"]) - round(100 * (f * S.dec(110) - 1), 2)) < 1e-9
+
 # ------------------------------------------------ budget: capped pace, short of credits
 S.STATUS.update(credits_month=S.ALT_CAP + 1, credits_window_h=S.ALT_CAP_HOURS)
 assert {j[3] for j in S.alt_jobs(NOW)} == {300}  # every 5 min only

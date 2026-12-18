@@ -55,3 +55,38 @@ L.now = lambda: datetime(2026, 11, 8, 12, 0, tzinfo=timezone.utc)
 L.grade(); L.report()
 import csv
 for r in csv.DictReader(open(L.LOG)): print({k: r[k] for k in ["favorite","dog","fav_flags","dog_flags","fav_last_match","result","profit","clv_pts","beat_close","score"]})
+
+# retirements (RETIRE_RULE "one_set"): a set counts as completed only once won (6-4, 7-5, 7-6), not at 6-5 or 6-6
+import tempfile
+L.LOG = os.path.join(tempfile.mkdtemp(), "longshots.csv")
+ret = {"name": "Test Open", "date": "2026-11-09T04:00Z", "major": False, "venue": {"displayName": "Paris, France"},
+  "groupings": [{"competitions": [
+    comp("31", "2026-11-09T10:00Z", "Paris, France", S, "Round 1", [(["Ann Dog"], True, [6]), (["Amy Fav"], False, [5])], "STATUS_RETIRED", "Dog bt Fav 6-5 ret"),
+    comp("32", "2026-11-09T12:00Z", "Paris, France", S, "Round 1", [(["Bob Dog"], True, [6]), (["Ben Fav"], False, [6])], "STATUS_RETIRED", "Dog bt Fav 6-6 ret"),
+    comp("33", "2026-11-09T14:00Z", "Paris, France", S, "Round 1", [(["Cal Dog"], True, [7, 2]), (["Cid Fav"], False, [6, 1])], "STATUS_RETIRED", "Dog bt Fav 7-6 2-1 ret"),
+  ]}]}
+L.fetch = lambda url, tries=4: (({"events": [ret]} if "/atp/" in url else {"events": []}), None)
+L.write_csv(L.LOG, [{"match_id": k, "commence": f"2026-11-09T{h}:00:00Z", "favorite": fav, "dog": dog, "dog_price": 600,
+                     "fav_flags": "", "n_fav_flags": 0, "fav_espn_matches": 1}
+                    for k, h, dog, fav in (("r1", "10", "Ann Dog", "Amy Fav"), ("r2", "12", "Bob Dog", "Ben Fav"),
+                                           ("r3", "14", "Cal Dog", "Cid Fav"))], L.COLS)
+L.now = lambda: datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+L.grade()
+res = {r["match_id"]: (r["result"], r["profit"]) for r in L.read_csv(L.LOG)}
+assert res == {"r1": ("void", "0"), "r2": ("void", "0"), "r3": ("dog_won", "6.0")}, res
+print("ALL OK")
+
+# prices.csv (every FanDuel price seen, ~100 rows a scan) is appended to, not read back and rewritten every scan
+d = tempfile.mkdtemp()
+L.LOG, L.PRICES = os.path.join(d, "longshots.csv"), os.path.join(d, "prices.csv")
+_read = L.read_csv
+def no_prices_read(path):
+    assert path != L.PRICES, "prices.csv read back"
+    return _read(path)
+L.read_csv, L.fetch = no_prices_read, fake_fetch
+L.now = lambda: datetime(2026, 11, 7, 8, 0, tzinfo=timezone.utc)
+L.scan(); L.scan()
+L.read_csv = _read
+pr = L.read_csv(L.PRICES)
+assert [r["match_id"] for r in pr] == ["m1", "m2", "m3"] * 2 and pr[0]["seen_at"] == "2026-11-07 08:00 UTC", pr
+print("ALL OK (prices appended)")

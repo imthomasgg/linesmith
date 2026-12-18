@@ -227,13 +227,19 @@ S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
 # daily results message: once a day after 9 AM Eastern, only with a daily webhook set
 S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp, "daily_hook")
 posted = []
-S.post = lambda url, m, what="": posted.append((url, m))
+took = [True]  # whether Discord takes the post
+S.post = lambda url, m, what="": posted.append((url, m)) or took[0]
 GRADE = S.grade
 S.grade = lambda rows, now=None: 0
 rows = S.load_log()
 assert not S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))  # 10 AM ET but no webhook: nothing
 open(S.DAILY_FILE, "w").write("https://hook.example/daily\n")
 assert not S.daily(rows, now=S.ts("2026-12-14T13:00:00Z"))  # 8 AM ET: too early
+took[0] = False
+assert not S.daily(rows, now=S.ts("2026-12-14T14:05:00Z"))  # Discord didn't take it: not marked sent
+assert not os.path.exists(S.DAILY_STATE) and len(posted) == 1
+took[0] = True
+posted.clear()
 assert S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))      # 10 AM ET Dec 14: reports Dec 13
 assert not S.daily(rows, now=S.ts("2026-12-14T20:00:00Z"))  # once a day
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/daily", posted
@@ -316,4 +322,64 @@ S.save_log(S.load_log())
 S.load_log()
 with open(S.DISAGREE_CSV, newline="", encoding="utf-8") as f:
     assert len(list(csv.DictReader(f))) == 1
+
+# a pull that comes back after the start holds in-play prices: the 5-minute poll (live clock) doesn't scan it, log
+# it, alert it or take it as the close (it used to check the start against the time the poll began)
+import types
+TIP = NOW + 600
+clock = [TIP - 5]
+TIME, S.time = S.time, types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: None)
+tipoff = dict(prop_ev, id="e9", commence_time=S.iso(TIP))
+
+
+def late_get(path, **p):
+    if path == "basketball_nba/events":
+        return [{k: tipoff[k] for k in ("id", "commence_time", "home_team", "away_team")}]
+    if path == "basketball_nba/events/e9/odds":
+        clock[0] = TIP + 2  # the pull returns 2 s after tip-off
+        return tipoff
+    return []
+
+
+S.get, sent[:] = late_get, []
+under = dict(r0, id="u9", event_id="e9", kind="prop", market="player_threes", player="A Player", pick="Under",
+             point="2.5", price="-140", commence=S.iso(TIP), close_fair="0.4", clv="-3.0", result="", profit="")
+late_rows = {"u9": under}
+S.poll(late_rows)
+S.time = TIME
+assert list(late_rows) == ["u9"] and not any(sent), (list(late_rows), sent)  # the DK Over +110: not a play
+assert under["close_fair"] == "0.4" and under["clv"] == "-3.0", under  # the close stays the last pre-game one
+
+# Discord rate limit (429: nothing was posted): wait as Discord asks and send again, so a new play's alert isn't lost
+# (it is logged, so it would never be alerted again). Other errors may have been delivered: not sent twice.
+import io, json, socket, urllib.error, urllib.request
+tries, waits, fail = [], [], []
+
+
+def fake_open(req, timeout=None):
+    tries.append(json.loads(req.data))
+    if fail:
+        raise fail.pop(0)
+    return io.BytesIO(b"")
+
+
+def rate_limited(after):
+    return urllib.error.HTTPError("https://hook.example/alert", 429, "Too Many Requests", {},
+                                  io.BytesIO(json.dumps({"retry_after": after}).encode()))
+
+
+OPEN, urllib.request.urlopen = urllib.request.urlopen, fake_open
+S.time = types.SimpleNamespace(time=TIME.time, sleep=waits.append)
+fail[:] = [rate_limited(0.4)]
+POST("https://hook.example/alert", {"content": "New stale line"})
+assert len(tries) == 2 and tries[1] == {"content": "New stale line"} and waits == [0.4], (tries, waits)
+tries.clear(); waits.clear()
+fail[:] = [rate_limited(45), rate_limited(1), rate_limited(1)]  # still limited after two waits: given up, logged
+POST("https://hook.example/alert", "x")
+assert len(tries) == 3 and waits == [10.0, 1.0], (tries, waits)
+tries.clear(); waits.clear()
+fail[:] = [socket.timeout("timed out")]
+POST("https://hook.example/alert", "x")
+assert len(tries) == 1 and waits == [], (tries, waits)
+S.time, urllib.request.urlopen = TIME, OPEN
 print("ok")

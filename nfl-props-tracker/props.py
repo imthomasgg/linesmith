@@ -44,18 +44,27 @@ BASE = ["attempts", "completions", "passing_yards", "passing_tds", "passing_air_
         "receiving_tds", "receiving_air_yards", "target_share", "air_yards_share"]
 
 # ------------------------------------------------------------------ data
+def download(url, path, timeout=120):
+    """urlretrieve with a timeout (a stalled download would otherwise hang the dashboard's scan or grader for good),
+    moved into place only once complete, so a failed download never leaves a cut-off file that looks done."""
+    with urllib.request.urlopen(url, timeout=timeout) as r:
+        body = r.read()  # raises if the connection drops before Content-Length
+    with open(path + ".part", "wb") as f:
+        f.write(body)
+    os.replace(path + ".part", path)
+
 def fetch(refresh):
     os.makedirs(PDIR, exist_ok=True)
     for y in range(FIRST, CUR + 1):
         p = os.path.join(PDIR, f"stats_player_week_{y}.csv")
         if refresh and y == CUR or not os.path.exists(p):
-            urllib.request.urlretrieve(f"{REL}/stats_player/stats_player_week_{y}.csv", p)
+            download(f"{REL}/stats_player/stats_player_week_{y}.csv", p)
     p = os.path.join(PDIR, f"injuries_{CUR}.csv")
     if refresh or not os.path.exists(p):
-        urllib.request.urlretrieve(f"{REL}/injuries/injuries_{CUR}.csv", p)
+        download(f"{REL}/injuries/injuries_{CUR}.csv", p)
     g = os.path.join(HERE, "data", "games.csv")
     if refresh or not os.path.exists(g):
-        urllib.request.urlretrieve(
+        download(
             "https://raw.githubusercontent.com/nflverse/nfldata/master/data/games.csv", g)
 
 def load_stats():

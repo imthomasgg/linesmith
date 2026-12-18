@@ -67,8 +67,11 @@ def load():
     return pd.DataFrame(columns=COLS)
 
 def save(df):
+    # write a temp file and swap it in: the dashboard reads the log while the scan / grader write it, and a
+    # restart mid-write must not leave a cut-off log
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
-    df[COLS].to_csv(LOG, index=False)
+    df[COLS].to_csv(LOG + ".tmp", index=False)
+    os.replace(LOG + ".tmp", LOG)
 
 def scan(hours, sc=None):
     with LOCK:
@@ -231,13 +234,15 @@ def _grade(quiet=False):
             if not quiet: print("nothing to grade")
             return
         import espn
-        n, left = 0, []
+        n, left, box = 0, [], {}
         for i, r in todo.iterrows():
-            away, home = r.game.split(" @ ")
-            try:
-                st = espn.final_stats(away, home, r.commence)
-            except Exception as e:
-                print(f"ESPN unavailable for {r.game}: {e}"); st = None
+            if (r.game, r.commence) not in box:  # one ESPN lookup per game, not per play (this holds the lock)
+                away, home = r.game.split(" @ ")
+                try:
+                    box[r.game, r.commence] = espn.final_stats(away, home, r.commence)
+                except Exception as e:
+                    print(f"ESPN unavailable for {r.game}: {e}"); box[r.game, r.commence] = None
+            st = box[r.game, r.commence]
             if st is None:  # not final yet, or ESPN failed
                 left.append(i); continue
             s = st.get(P.norm(r.player))
@@ -257,7 +262,7 @@ def _grade(quiet=False):
 
 def _grade_nflverse(log, todo):
     p = os.path.join(P.PDIR, f"stats_player_week_{P.CUR}.csv")
-    urllib.request.urlretrieve(f"{P.REL}/stats_player/stats_player_week_{P.CUR}.csv", p)
+    P.download(f"{P.REL}/stats_player/stats_player_week_{P.CUR}.csv", p)
     st = P.load_stats()
     st = st[st.season == P.CUR]
     st["key"] = st.player_display_name.map(P.norm)

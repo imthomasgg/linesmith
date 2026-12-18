@@ -175,19 +175,21 @@ class Tracker:
         os.replace(tmp, CSV)
 
     def list_open(self):
-        out = {}
+        """(open markets, tiers whose list request failed): a partial list must not make open markets look closed."""
+        out, failed = {}, set()
         for s, tier in SERIES.items():
             cur = ""
             for _ in range(5):
                 d = get(f"/markets?series_ticker={s}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
                 if not d:
+                    failed.add(tier); log(f"{s}: market list incomplete, its markets keep their open/closed state")
                     break
                 for m in d.get("markets") or []:
                     out[m["ticker"]] = m | {"tier": tier}
                 cur = d.get("cursor")
                 if not cur:
                     break
-        return out
+        return out, failed
 
     def trades(self, ticker, min_ts=None, pages=20):
         out, cur = [], ""
@@ -216,12 +218,13 @@ class Tracker:
         m = self.mk[ticker]
         now = time.time()
         # aggregate to orders (same second, same taker side); only trades at least 5 s old, the rest wait for next cycle
-        orders = []
+        orders, waiting = [], False
         for t in new:
             if t["trade_id"] in m["seen"]:
                 continue
             u = ts(t["created_time"])
             if not seed and u > now - 5:
+                waiting = True
                 continue
             m["seen"].add(t["trade_id"])
             yp, c, side = float(t["yes_price_dollars"]), float(t["count_fp"]), t["taker_side"]
@@ -268,6 +271,7 @@ class Tracker:
                    "first_of_match": first, "next_price": "", "next_time": "", "result": "", "pl_next": "", "pl_own": ""}
             self.rows.append(row)
             self.pending.append((row, ticker, on_yes, u))
+        return waiting  # True: some trades were too fresh and must be fetched again
 
     def reclassify(self):
         """Re-check each pre-match / unknown row against the latest OddsPapi fixtures (a real start often appears
@@ -421,9 +425,10 @@ class Tracker:
         self.rows = [r for r in self.rows if id(r) not in ids]
 
     def cycle(self):
-        opn = self.list_open()
+        opn, failed = self.list_open()
         for t in self.mk.values():
-            t["open"] = t["info"]["ticker"] in opn
+            if t["info"]["tier"] not in failed:
+                t["open"] = t["info"]["ticker"] in opn
         for t, m in opn.items():
             if t not in self.mk:
                 self.mk[t] = {"info": m, "last_ts": 0, "seen": set(), "sizes": [], "trades": [], "vol": None, "open": True}
@@ -438,8 +443,8 @@ class Tracker:
             if m.get("volume_fp") != x["vol"]:
                 tr = self.trades(t, min_ts=max(0, x["last_ts"] - 2), pages=5)
                 if tr is not None:
-                    self.on_trades(t, tr)
-                    x["vol"] = m.get("volume_fp")
+                    # trades left for the next cycle are already in this volume: fetch again even if it doesn't move
+                    x["vol"] = None if self.on_trades(t, tr) else m.get("volume_fp")
         self.fill_next()
         self.reclassify()
         self.fix_pre()

@@ -119,4 +119,31 @@ assert all(len(x.split(",")) <= 10 for x in seen if x), seen
 # without Pinnacle there is no fair price, whatever Circa says
 no_pin = dict(only_circa, id="e3", bookmakers=only_circa["bookmakers"][1:])
 assert S.scan_event(no_pin, "game", NOW)[0] == []
+
+# the fast loop (live clock) checks the start against the clock after the pull: a game that tipped off while the pull
+# ran is in-play, so it is not flagged, alerted or taken as the close (it used the time the pull began)
+import types
+TIP = NOW + 600
+clock = [TIP - 1]
+TIME, S.time = S.time, types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: None)
+tip_ev = dict(ev, id="e5", commence_time=S.iso(TIP))
+
+
+def tip_get(path, **p):
+    if path == "basketball_nba/odds":
+        clock[0] = TIP + 1  # the pull returns 1 s after tip-off
+        return [tip_ev]
+    return []
+
+
+S.get = tip_get
+S.FAST_LAST.clear(); S.FAST_CACHE.clear()
+sent.clear()
+home = dict(list(rows.values())[0], id="h5", event_id="e5", pick="Home", commence=S.iso(TIP), close_fair="0.4",
+            clv="-3.0")
+tip_rows = {"h5": home}
+S.fast_poll(tip_rows)
+S.time = TIME
+assert list(tip_rows) == ["h5"] and not sent, (list(tip_rows), sent)  # Fanatics Away +150: not a play
+assert home["close_fair"] == "0.4" and home["clv"] == "-3.0", home  # the close stays the last pre-game one
 print("ok")

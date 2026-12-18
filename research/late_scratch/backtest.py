@@ -173,7 +173,7 @@ def main(outdir):
         me = next((r for r in g["rows"] if r["k"] == t.k), None)
         if me is not None and not me["dnp"]:
             continue  # he played after all (report misread or reversed): not a scratch
-        before = [x for x in games if x["tip"] < tip]
+        before = [x for x in games if x["tip"] < tip and x["season"] >= g["season"] - 1]  # live: this season and last
         ok, why = L.is_starter(before, t.k, g["season"])
         s = {"date": str(t.game_date), "team": t.team, "player": t.name, "before": t.before,
              "news_et": str(t.news_et), "prev_report_et": str(t.prev_report_et), "hours_before_tip": round(hrs, 2),
@@ -203,11 +203,13 @@ def main(outdir):
                     if not o:
                         continue
                     pt, pr = min(o)
-                    if best is None or (pt, -pr) < (best[1], -best[2]):
-                        best = (book, pt, pr)
+                    # live: each book is filtered first, then the lowest line taken (else the lowest line, unflagged)
+                    bad = ss["bump"] < L.MIN_BUMP[st] or pr < L.MIN_PRICE or ss["proj"] - pt < L.MIN_EDGE[st]
+                    if best is None or (bad, pt, -pr) < (best[3], best[1], -best[2]):
+                        best = (book, pt, pr, bad)
                 if not best:
                     continue
-                book, pt, pr = best
+                book, pt, pr, _ = best
                 edge = ss["proj"] - pt
                 flagged = ss["bump"] >= L.MIN_BUMP[st] and edge >= L.MIN_EDGE[st] and pr >= L.MIN_PRICE
                 c_same = [p2 for (bk, k, m, side, p2), _ in cq.items() if bk == book and k == x["k"] and m == mkt and side == "Over"]
@@ -226,6 +228,9 @@ def main(outdir):
                                "clv": None if f is None else round(100 * (f * S.dec(pr) - 1), 2),
                                "actual": actual, "result": res, "profit": round(profit, 4)})
     sc, al = pd.DataFrame(scr), pd.DataFrame(alerts)
+    if len(al):  # two scratches in one game: the same line once, as live logs one alert per game, teammate and market
+        al = (al.sort_values(["flagged", "news_et"], ascending=[False, True], kind="stable")
+              .drop_duplicates(["date", "team", "case", "teammate", "market"]).sort_index())
     sc.to_csv(os.path.join(outdir, "scratches.csv"), index=False)
     al.to_csv(os.path.join(outdir, "alerts.csv"), index=False)
     summ = {"made": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "from": al.date.min(), "to": al.date.max(),

@@ -1,5 +1,5 @@
 """Offline test for the weekly Discord report (temp files, fake webhook, fake clock)."""
-import json, os, sys, tempfile
+import io, json, os, sys, tempfile, urllib.error, urllib.request
 from datetime import date
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import stale_lines as S
@@ -16,8 +16,17 @@ import weekly_report as W
 W.STATE, W.WEEKLY_FILE = os.path.join(tmp, "weekly.json"), os.path.join(tmp, "weekly_hook")
 for k in ("WEEKLY_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK", "KALSHI_MAKER_ON", "KALSHI_MAKER_OFF"):
     os.environ.pop(k, None)
-posted = []
-S.post = lambda url, m, what="": posted.append((url, m))
+posted, down = [], [False]
+
+
+def urlopen(req, timeout=None):  # no network: keep what would be posted, or fail like an unreachable Discord
+    if down[0]:
+        raise urllib.error.URLError("network is unreachable")
+    posted.append((req.full_url, json.loads(req.data)))
+    return io.BytesIO()
+
+
+urllib.request.urlopen = urlopen
 
 SEND = S.ts("2026-12-21T14:30:00Z")  # Monday Dec 21, 9:30 AM ET
 MON = date(2026, 12, 14)
@@ -139,6 +148,14 @@ assert lines[0].startswith("**Weekly gas** · 1 order, 1 filled, 1 settled (1-0)
 assert lines[1].startswith("**Longshot NO** · 3 orders, 2 filled, 2 settled (1-1) · `-$2.61`") and "week `+$0.24`" in lines[1], lines
 assert lines[2].startswith("**Nasdaq-100 hourly** · 1 entry, 1 settled (1-0) · `+$1.75`"), lines
 assert kd["Longshot NO stop check"] == "2/300 settled fills · 1 lost (50.0%) · stops above 5%", kd
+# a bid filled only at our price (optimistic fill, no conservative fill) settles at $0: not a settled result
+mk = M.load()
+M.save(dict(mk, o=dict(base, id="o", strategy="fav_maker_no", placed_at="2026-12-17T20:00:00Z", ticker="O", side="no",
+                       price="0.93", qty="3", status="cancelled", filled="0", cost="0", opt="1", opt_filled="3",
+                       opt_cost="2.79", result="loss", profit="0.0", opt_profit="-2.79", graded_at="2026-12-18T16:00:00Z")))
+kd = {f["name"]: f["value"] for f in W.kalshi_card(MON, SEND)[0]["fields"]}
+assert kd["This week"] == "`+$2.44` on 3 settled" and kd["Since the start"] == "`-$0.41` on 4 settled", kd
+M.save(mk)
 M.set_kill(True)
 assert W.kalshi_card(MON, SEND)[0]["fields"][0]["value"].endswith("kill switch on")
 M.set_kill(False); os.remove(M.ON_FILE)
@@ -168,6 +185,9 @@ W.kalshi_card = real
 
 # ---- send: once a week, to the weekly webhook, then waits for the next Monday
 assert not W.send(S.ts("2026-12-21T14:00:00Z"))   # 9 AM: not yet
+down[0] = True                                     # Discord unreachable at 9:30: not marked sent, tried again
+assert not W.send(SEND) and not os.path.exists(W.STATE) and not posted
+down[0] = False
 assert W.send(SEND) and not W.send(SEND + 600) and not W.send(S.ts("2026-12-22T15:00:00Z"))
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/weekly" and posted[0][1]["embeds"][0]["title"].endswith("Dec 14 – 20")
 assert json.load(open(W.STATE))["sent"] == "2026-12-14"

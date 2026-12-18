@@ -140,4 +140,17 @@ res = {r["match_id"]: r["result"] for r in T.read_csv(T.LOG)}
 print("grade():", res, FakeApi3.calls)
 assert res == {"boom": "", "x3": "void", "lm": "fav_won"} and "x3" not in FakeApi3.calls
 T.Api = _Api
+# the fixtures cache is replaced in one step: a write that stops half-way (crash, kill, disk full) must leave the old
+# cache readable, or every tennis job that reads it fails until someone deletes the file
+json.dump({"at": "2026-01-01T00:00:00Z", "fixtures": [lm]}, open(T.FX_CACHE, "w"))
+class BadFx:
+    def fixtures(self, a, b): return [dict(lm, oops=object())]  # not JSON: json.dump stops part-way
+class GoodFx:
+    def fixtures(self, a, b): return [x3]
+failed = False
+try:
+    T.load_fixtures(BadFx())
+except TypeError:
+    failed = True
+assert failed and [f["fixtureId"] for f in T.load_fixtures(GoodFx())] == ["x3"]
 print("ALL OK")

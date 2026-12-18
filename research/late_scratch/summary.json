@@ -1,5 +1,5 @@
 {
- "made": "2026-12-17",
+ "made": "2026-12-18",
  "from": "2023-10-30",
  "to": "2026-12-07",
  "markets": "points, rebounds, 3s and assists",
@@ -10,188 +10,188 @@
   {
    "key": "A",
    "label": "Alerted at the line from before the report",
-   "n": 1230,
-   "graded": 1196,
-   "record": "670-526-0",
-   "units": 63.98,
-   "roi": 5.3,
+   "n": 1220,
+   "graded": 1184,
+   "record": "672-512-0",
+   "units": 80.41,
+   "roi": 6.8,
    "roi_ci": {
-    "n": 1196,
-    "mean": 5.35,
-    "lo": 0.023,
-    "hi": 10.676
+    "n": 1184,
+    "mean": 6.792,
+    "lo": 1.443,
+    "hi": 12.14
    },
-   "avg_clv": 0.3,
+   "avg_clv": 0.03,
    "clv_ci": {
-    "n": 1190,
-    "mean": 0.304,
-    "lo": -0.305,
-    "hi": 0.913
+    "n": 1178,
+    "mean": 0.032,
+    "lo": -0.568,
+    "hi": 0.633
    },
-   "with_clv": 1190,
-   "beat_clv": 35.9,
-   "avg_line_clv": 0.39,
-   "line_up": 27.6,
-   "avg_edge": 2.28
+   "with_clv": 1178,
+   "beat_clv": 34.6,
+   "avg_line_clv": 0.37,
+   "line_up": 26.5,
+   "avg_edge": 2.21
   },
   {
    "key": "A_strict",
    "label": "Same, report came within 30 min of that line",
-   "n": 296,
-   "graded": 291,
-   "record": "167-124-0",
-   "units": 24.2,
-   "roi": 8.3,
+   "n": 304,
+   "graded": 294,
+   "record": "164-130-0",
+   "units": 17.35,
+   "roi": 5.9,
    "roi_ci": {
-    "n": 291,
-    "mean": 8.315,
-    "lo": -2.512,
-    "hi": 19.142
+    "n": 294,
+    "mean": 5.9,
+    "lo": -4.988,
+    "hi": 16.788
    },
-   "avg_clv": 2.99,
+   "avg_clv": 2.48,
    "clv_ci": {
-    "n": 289,
-    "mean": 2.994,
-    "lo": 1.677,
-    "hi": 4.31
+    "n": 293,
+    "mean": 2.481,
+    "lo": 1.19,
+    "hi": 3.772
    },
-   "with_clv": 289,
-   "beat_clv": 46.4,
-   "avg_line_clv": 0.57,
-   "line_up": 39.2,
-   "avg_edge": 2.33
+   "with_clv": 293,
+   "beat_clv": 42.7,
+   "avg_line_clv": 0.53,
+   "line_up": 36.8,
+   "avg_edge": 2.23
   },
   {
    "key": "A_strict_nd",
    "label": "Same, and he wasn't Doubtful before",
-   "n": 223,
-   "graded": 220,
-   "record": "128-92-0",
-   "units": 22.34,
-   "roi": 10.2,
+   "n": 242,
+   "graded": 234,
+   "record": "134-100-0",
+   "units": 20.93,
+   "roi": 8.9,
    "roi_ci": {
-    "n": 220,
-    "mean": 10.155,
-    "lo": -2.322,
-    "hi": 22.632
+    "n": 234,
+    "mean": 8.945,
+    "lo": -3.255,
+    "hi": 21.146
    },
-   "avg_clv": 5.08,
+   "avg_clv": 3.9,
    "clv_ci": {
-    "n": 218,
-    "mean": 5.082,
-    "lo": 3.498,
-    "hi": 6.666
+    "n": 233,
+    "mean": 3.904,
+    "lo": 2.383,
+    "hi": 5.425
    },
-   "with_clv": 218,
-   "beat_clv": 54.6,
-   "avg_line_clv": 0.71,
-   "line_up": 47.5,
-   "avg_edge": 2.41
+   "with_clv": 233,
+   "beat_clv": 47.2,
+   "avg_line_clv": 0.63,
+   "line_up": 41.6,
+   "avg_edge": 2.29
   },
   {
    "key": "B",
    "label": "Alerted 1-3 h after the report (books had the news)",
-   "n": 1528,
-   "graded": 1524,
-   "record": "779-745-0",
-   "units": -67.05,
-   "roi": -4.4,
+   "n": 1523,
+   "graded": 1519,
+   "record": "768-751-0",
+   "units": -82.03,
+   "roi": -5.4,
    "roi_ci": {
-    "n": 1524,
-    "mean": -4.4,
-    "lo": -9.125,
-    "hi": 0.325
+    "n": 1519,
+    "mean": -5.4,
+    "lo": -10.137,
+    "hi": -0.663
    },
-   "avg_clv": -4.31,
+   "avg_clv": -4.33,
    "clv_ci": {
-    "n": 1523,
-    "mean": -4.314,
-    "lo": -4.639,
-    "hi": -3.99
+    "n": 1518,
+    "mean": -4.334,
+    "lo": -4.657,
+    "hi": -4.011
    },
-   "with_clv": 1523,
+   "with_clv": 1518,
    "beat_clv": 15.2,
-   "avg_line_clv": 0.09,
-   "line_up": 12.9,
-   "avg_edge": 2.15
+   "avg_line_clv": 0.08,
+   "line_up": 12.3,
+   "avg_edge": 2.12
   },
   {
    "key": "A_skip",
    "label": "Teammates the rule skipped (before the report)",
-   "n": 9805,
-   "graded": 9507,
-   "record": "4699-4808-0",
-   "units": -527.36,
-   "roi": -5.5,
+   "n": 8500,
+   "graded": 8255,
+   "record": "4052-4203-0",
+   "units": -504.19,
+   "roi": -6.1,
    "roi_ci": {
-    "n": 9507,
-    "mean": -5.547,
-    "lo": -7.494,
-    "hi": -3.6
+    "n": 8255,
+    "mean": -6.108,
+    "lo": -8.199,
+    "hi": -4.017
    },
-   "avg_clv": -3.1,
+   "avg_clv": -3.31,
    "clv_ci": {
-    "n": 9468,
-    "mean": -3.103,
-    "lo": -3.276,
-    "hi": -2.93
+    "n": 8221,
+    "mean": -3.312,
+    "lo": -3.493,
+    "hi": -3.131
    },
-   "with_clv": 9468,
-   "beat_clv": 24.5,
-   "avg_line_clv": 0.11,
-   "line_up": 14.3,
-   "avg_edge": -0.2
+   "with_clv": 8221,
+   "beat_clv": 23.5,
+   "avg_line_clv": 0.1,
+   "line_up": 13.7,
+   "avg_edge": -0.15
   },
   {
    "key": "A_AST",
    "label": "Before the report, AST",
-   "n": 169,
-   "graded": 163,
-   "record": "95-68-0",
-   "units": 14.17,
-   "roi": 8.7,
+   "n": 159,
+   "graded": 154,
+   "record": "87-67-0",
+   "units": 9.26,
+   "roi": 6.0,
    "roi_ci": {
-    "n": 163,
-    "mean": 8.694,
-    "lo": -5.585,
-    "hi": 22.972
+    "n": 154,
+    "mean": 6.01,
+    "lo": -8.882,
+    "hi": 20.903
    },
-   "avg_clv": -1.39,
+   "avg_clv": -1.7,
    "clv_ci": {
-    "n": 162,
-    "mean": -1.394,
-    "lo": -3.016,
-    "hi": 0.229
+    "n": 154,
+    "mean": -1.697,
+    "lo": -3.302,
+    "hi": -0.093
    },
-   "with_clv": 162,
-   "beat_clv": 29.6,
+   "with_clv": 154,
+   "beat_clv": 27.3,
    "avg_line_clv": 0.16,
-   "line_up": 16.7,
-   "avg_edge": 1.43
+   "line_up": 17.0,
+   "avg_edge": 1.47
   },
   {
    "key": "A_3PT",
    "label": "Before the report, 3PT",
-   "n": 220,
-   "graded": 216,
-   "record": "129-87-0",
-   "units": 25.38,
-   "roi": 11.8,
+   "n": 241,
+   "graded": 234,
+   "record": "138-96-0",
+   "units": 24.25,
+   "roi": 10.4,
    "roi_ci": {
-    "n": 216,
-    "mean": 11.751,
-    "lo": -0.71,
-    "hi": 24.213
+    "n": 234,
+    "mean": 10.362,
+    "lo": -1.641,
+    "hi": 22.365
    },
-   "avg_clv": -1.21,
+   "avg_clv": -1.64,
    "clv_ci": {
-    "n": 213,
-    "mean": -1.207,
-    "lo": -2.319,
-    "hi": -0.096
+    "n": 231,
+    "mean": -1.638,
+    "lo": -2.684,
+    "hi": -0.591
    },
-   "with_clv": 213,
-   "beat_clv": 34.3,
+   "with_clv": 231,
+   "beat_clv": 31.2,
    "avg_line_clv": 0.05,
    "line_up": 5.2,
    "avg_edge": 0.76
@@ -199,245 +199,245 @@
   {
    "key": "A_PTS",
    "label": "Before the report, PTS",
-   "n": 614,
-   "graded": 598,
-   "record": "323-275-0",
-   "units": 12.55,
-   "roi": 2.1,
+   "n": 585,
+   "graded": 571,
+   "record": "318-253-0",
+   "units": 28.42,
+   "roi": 5.0,
    "roi_ci": {
-    "n": 598,
-    "mean": 2.098,
-    "lo": -5.473,
-    "hi": 9.669
+    "n": 571,
+    "mean": 4.977,
+    "lo": -2.724,
+    "hi": 12.678
    },
-   "avg_clv": 1.71,
+   "avg_clv": 1.47,
    "clv_ci": {
-    "n": 596,
-    "mean": 1.714,
-    "lo": 0.765,
-    "hi": 2.663
+    "n": 569,
+    "mean": 1.466,
+    "lo": 0.506,
+    "hi": 2.427
    },
-   "with_clv": 596,
-   "beat_clv": 39.3,
-   "avg_line_clv": 0.62,
-   "line_up": 40.4,
-   "avg_edge": 3.29
+   "with_clv": 569,
+   "beat_clv": 38.1,
+   "avg_line_clv": 0.61,
+   "line_up": 39.8,
+   "avg_edge": 3.26
   },
   {
    "key": "A_REB",
    "label": "Before the report, REB",
-   "n": 227,
-   "graded": 219,
-   "record": "123-96-0",
-   "units": 11.88,
-   "roi": 5.4,
+   "n": 235,
+   "graded": 225,
+   "record": "129-96-0",
+   "units": 18.49,
+   "roi": 8.2,
    "roi_ci": {
-    "n": 219,
-    "mean": 5.425,
-    "lo": -7.043,
-    "hi": 17.893
+    "n": 225,
+    "mean": 8.218,
+    "lo": -4.115,
+    "hi": 20.551
    },
-   "avg_clv": -0.81,
+   "avg_clv": -0.7,
    "clv_ci": {
-    "n": 219,
-    "mean": -0.806,
-    "lo": -2.032,
-    "hi": 0.42
+    "n": 224,
+    "mean": -0.699,
+    "lo": -1.917,
+    "hi": 0.519
    },
-   "with_clv": 219,
-   "beat_clv": 32.9,
-   "avg_line_clv": 0.24,
-   "line_up": 22.4,
-   "avg_edge": 1.65
+   "with_clv": 224,
+   "beat_clv": 33.9,
+   "avg_line_clv": 0.22,
+   "line_up": 20.9,
+   "avg_edge": 1.61
   },
   {
    "key": "A_Questionable",
    "label": "Before the report, was Questionable",
-   "n": 904,
-   "graded": 874,
-   "record": "481-393-0",
-   "units": 30.65,
-   "roi": 3.5,
+   "n": 903,
+   "graded": 872,
+   "record": "486-386-0",
+   "units": 42.49,
+   "roi": 4.9,
    "roi_ci": {
-    "n": 874,
-    "mean": 3.506,
-    "lo": -2.74,
-    "hi": 9.752
+    "n": 872,
+    "mean": 4.872,
+    "lo": -1.378,
+    "hi": 11.123
    },
-   "avg_clv": 0.2,
+   "avg_clv": -0.22,
    "clv_ci": {
-    "n": 870,
-    "mean": 0.199,
-    "lo": -0.445,
-    "hi": 0.842
+    "n": 869,
+    "mean": -0.222,
+    "lo": -0.846,
+    "hi": 0.403
    },
-   "with_clv": 870,
-   "beat_clv": 37.4,
-   "avg_line_clv": 0.39,
-   "line_up": 28.3,
-   "avg_edge": 2.25
+   "with_clv": 869,
+   "beat_clv": 35.3,
+   "avg_line_clv": 0.35,
+   "line_up": 26.6,
+   "avg_edge": 2.17
   },
   {
    "key": "A_Doubtful",
    "label": "Before the report, was Doubtful",
-   "n": 218,
-   "graded": 216,
-   "record": "123-93-0",
-   "units": 14.59,
-   "roi": 6.8,
+   "n": 210,
+   "graded": 207,
+   "record": "118-89-0",
+   "units": 14.73,
+   "roi": 7.1,
    "roi_ci": {
-    "n": 216,
-    "mean": 6.756,
-    "lo": -5.734,
-    "hi": 19.245
+    "n": 207,
+    "mean": 7.117,
+    "lo": -5.672,
+    "hi": 19.906
    },
-   "avg_clv": -4.32,
+   "avg_clv": -4.09,
    "clv_ci": {
-    "n": 214,
-    "mean": -4.319,
-    "lo": -5.095,
-    "hi": -3.543
+    "n": 204,
+    "mean": -4.089,
+    "lo": -4.878,
+    "hi": -3.3
    },
-   "with_clv": 214,
-   "beat_clv": 15.9,
-   "avg_line_clv": 0.06,
-   "line_up": 9.8,
-   "avg_edge": 2.36
+   "with_clv": 204,
+   "beat_clv": 17.2,
+   "avg_line_clv": 0.07,
+   "line_up": 10.8,
+   "avg_edge": 2.32
   },
   {
    "key": "A_not listed",
    "label": "Before the report, was not listed",
    "n": 75,
    "graded": 74,
-   "record": "44-30-0",
-   "units": 8.75,
-   "roi": 11.8,
+   "record": "45-29-0",
+   "units": 10.12,
+   "roi": 13.7,
    "roi_ci": {
     "n": 74,
-    "mean": 11.819,
-    "lo": -9.475,
-    "hi": 33.114
+    "mean": 13.671,
+    "lo": -7.381,
+    "hi": 34.723
    },
-   "avg_clv": 6.27,
+   "avg_clv": 5.94,
    "clv_ci": {
     "n": 74,
-    "mean": 6.273,
-    "lo": 3.152,
-    "hi": 9.394
+    "mean": 5.943,
+    "lo": 2.845,
+    "hi": 9.041
    },
    "with_clv": 74,
-   "beat_clv": 55.4,
-   "avg_line_clv": 0.78,
-   "line_up": 47.9,
-   "avg_edge": 1.94
+   "beat_clv": 54.1,
+   "avg_line_clv": 0.77,
+   "line_up": 46.6,
+   "avg_edge": 1.93
   },
   {
    "key": "A_2023-24",
    "label": "Before the report, 2023-24",
-   "n": 251,
-   "graded": 244,
-   "record": "148-96-0",
-   "units": 33.85,
-   "roi": 13.9,
+   "n": 247,
+   "graded": 240,
+   "record": "143-97-0",
+   "units": 28.43,
+   "roi": 11.8,
    "roi_ci": {
-    "n": 244,
-    "mean": 13.872,
-    "lo": 2.272,
-    "hi": 25.472
+    "n": 240,
+    "mean": 11.844,
+    "lo": 0.099,
+    "hi": 23.589
    },
-   "avg_clv": 0.15,
+   "avg_clv": 0.02,
    "clv_ci": {
-    "n": 243,
-    "mean": 0.147,
-    "lo": -1.053,
-    "hi": 1.347
+    "n": 239,
+    "mean": 0.022,
+    "lo": -1.192,
+    "hi": 1.235
    },
-   "with_clv": 243,
-   "beat_clv": 36.2,
-   "avg_line_clv": 0.33,
-   "line_up": 25.7,
-   "avg_edge": 2.2
+   "with_clv": 239,
+   "beat_clv": 35.1,
+   "avg_line_clv": 0.32,
+   "line_up": 25.3,
+   "avg_edge": 2.19
   },
   {
    "key": "A_2024-25",
    "label": "Before the report, 2024-25",
-   "n": 630,
-   "graded": 611,
-   "record": "331-280-0",
-   "units": 12.42,
-   "roi": 2.0,
+   "n": 615,
+   "graded": 597,
+   "record": "333-264-0",
+   "units": 29.27,
+   "roi": 4.9,
    "roi_ci": {
-    "n": 611,
-    "mean": 2.032,
-    "lo": -5.459,
-    "hi": 9.523
+    "n": 597,
+    "mean": 4.903,
+    "lo": -2.643,
+    "hi": 12.449
    },
-   "avg_clv": -0.49,
+   "avg_clv": -0.68,
    "clv_ci": {
-    "n": 609,
-    "mean": -0.494,
-    "lo": -1.326,
-    "hi": 0.337
+    "n": 594,
+    "mean": -0.677,
+    "lo": -1.503,
+    "hi": 0.148
    },
-   "with_clv": 609,
+   "with_clv": 594,
    "beat_clv": 33.0,
-   "avg_line_clv": 0.34,
-   "line_up": 23.5,
-   "avg_edge": 2.28
+   "avg_line_clv": 0.32,
+   "line_up": 23.0,
+   "avg_edge": 2.2
   },
   {
    "key": "A_2025-26",
    "label": "Before the report, 2025-26",
-   "n": 285,
-   "graded": 277,
-   "record": "153-124-0",
-   "units": 10.68,
-   "roi": 3.9,
+   "n": 302,
+   "graded": 291,
+   "record": "167-124-0",
+   "units": 24.6,
+   "roi": 8.5,
    "roi_ci": {
-    "n": 277,
-    "mean": 3.856,
-    "lo": -7.262,
-    "hi": 14.975
+    "n": 291,
+    "mean": 8.454,
+    "lo": -2.405,
+    "hi": 19.314
    },
-   "avg_clv": 1.38,
+   "avg_clv": 0.71,
    "clv_ci": {
-    "n": 276,
-    "mean": 1.382,
-    "lo": 0.02,
-    "hi": 2.743
+    "n": 290,
+    "mean": 0.708,
+    "lo": -0.573,
+    "hi": 1.989
    },
-   "with_clv": 276,
-   "beat_clv": 38.0,
-   "avg_line_clv": 0.47,
-   "line_up": 33.0,
-   "avg_edge": 2.28
+   "with_clv": 290,
+   "beat_clv": 34.5,
+   "avg_line_clv": 0.42,
+   "line_up": 30.0,
+   "avg_edge": 2.2
   },
   {
    "key": "A_2026-27",
    "label": "Before the report, 2026-27",
-   "n": 64,
-   "graded": 64,
-   "record": "38-26-0",
-   "units": 7.03,
-   "roi": 11.0,
+   "n": 56,
+   "graded": 56,
+   "record": "29-27-0",
+   "units": -1.89,
+   "roi": -3.4,
    "roi_ci": {
-    "n": 64,
-    "mean": 10.99,
-    "lo": -11.816,
-    "hi": 33.795
+    "n": 56,
+    "mean": -3.372,
+    "lo": -28.131,
+    "hi": 21.387
    },
-   "avg_clv": 3.97,
+   "avg_clv": 4.18,
    "clv_ci": {
-    "n": 62,
-    "mean": 3.966,
-    "lo": 0.821,
-    "hi": 7.112
+    "n": 55,
+    "mean": 4.184,
+    "lo": 0.82,
+    "hi": 7.548
    },
-   "with_clv": 62,
-   "beat_clv": 53.2,
-   "avg_line_clv": 0.69,
-   "line_up": 50.8,
-   "avg_edge": 2.61
+   "with_clv": 55,
+   "beat_clv": 49.1,
+   "avg_line_clv": 0.72,
+   "line_up": 50.9,
+   "avg_edge": 2.52
   }
  ]
 }

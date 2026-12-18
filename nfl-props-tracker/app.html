@@ -379,11 +379,11 @@ addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 const EP={nba:'/api/nba',kalshi:'/api/kalshi',stale:'/api/stale',km:'/api/kalshi_maker',scratch:'/api/scratch',clv:'/api/clv'};
 const NEED={threes:['nba'],live:['nba'],fade:['kalshi'],board:['stale'],log:['stale'],kalshi:['km'],scratch:['scratch'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
-async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null}catch(e){ERR[k]=String(e)}AT[k]=Date.now()}
+async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
  const ks=NEED[R.sub];busy++;spin();
  await Promise.all(ks.map(get));busy--;spin();
- render();chrome();
+ render(1);chrome();
  if(!refresh.warm){refresh.warm=1;setTimeout(()=>Promise.all(Object.keys(EP).filter(k=>!(k in D)).map(get)).then(chrome),1200)}}
 function spin(){['rf1','rf2'].forEach(i=>{const b=document.getElementById(i);if(b)b.classList.toggle('spin',busy>0)})}
 setInterval(()=>{if(!document.hidden)refresh()},60000);
@@ -468,7 +468,8 @@ function chrome(){
  $('crumb').innerHTML=`<b>${ROUTES[R.s].label}</b> / ${ROUTES[R.s].subs.find(x=>x[0]===R.sub)[1]}`;
  $('title').textContent=SUBTITLE[R.sub];$('mtitle').textContent=ROUTES[R.s].label;
  const at=Math.max(0,...NEED[R.sub].map(k=>AT[k]||0));
- $('upd').textContent=$('mupd').textContent=at?'Updated '+tm(at):'Loading…';
+ const fail=NEED[R.sub].some(k=>ERR[k]);  // last refresh failed: say so, the page still shows the older data
+ $('upd').textContent=$('mupd').textContent=at?'Updated '+tm(at)+(fail?' · refresh failed':''):fail?'Could not load':'Loading…';
  const s=D.stale,n=D.nba,k=D.kalshi&&D.kalshi.nba,b=D.km,p=n&&n.props3;
  const row=(l,st,r)=>`<div class="r"><span style="display:flex;align-items:center"><i class="dot ${st}"></i>${l}</span><span>${r}</span></div>`;
  const fresh=t=>t&&(Date.now()-new Date(t))<20*60000;
@@ -488,11 +489,14 @@ function cycleTheme(){const o=['auto','dark','light'];localStorage.ls_theme=o[(o
 applyTheme();
 
 /* ---------------------------------------------------------------- views */
-function render(){
+function render(keep){
  const el=$('view'),ks=NEED[R.sub];
  if(ks.some(k=>!(k in D))){el.innerHTML=ks.some(k=>ERR[k])?empty('Could not reach the server. Is it reachable over Tailscale?'):'<div class="skel"></div><div class="skel" style="height:300px"></div>';return}
  const ae=document.activeElement,fid=ae&&ae.id,sel=fid&&ae.selectionStart;
+ // a data refresh (keep) leaves open what the reader opened and keeps their place inside scrolling tables
+ const q=s=>[...el.querySelectorAll(s)],op=keep?q('details').map(d=>d.open):[],sc=keep?q('.tbl').map(t=>[t.scrollTop,t.scrollLeft]):[];
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+e.message);console.error(e)}
+ if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
 const VIEWS={threes,live,fade,board,log,kalshi,scratch,clv:clvv};
 

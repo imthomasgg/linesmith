@@ -39,7 +39,7 @@ def fetch(refresh=False):
                   f"injuries/injuries_{y}.csv", f"depth_charts/depth_charts_{y}.csv"):
             p = os.path.join(NV, os.path.basename(f))
             if not os.path.exists(p) or (refresh and y == P.CUR):
-                urllib.request.urlretrieve(f"{REL}/{f}", p)
+                P.download(f"{REL}/{f}", p)
 
 # ------------------------------------------------------------------ raw usage tables
 def pbp_usage():

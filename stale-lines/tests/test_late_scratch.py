@@ -1,5 +1,5 @@
 """Offline test for late_scratch (fake ESPN, fake Odds API, fake injury report, temp files)."""
-import os, sys, tempfile
+import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import stale_lines as S
 import late_scratch as L
@@ -179,6 +179,59 @@ assert got[0]["event_id"] is None and len(odds_calls) == n_calls
 L.follow(state, rows, NOW + 1260, [])
 assert len(odds_calls) == n_calls
 
+# ESPN says Day-To-Day where the official report says Doubtful: the report's status for that game counts too. Doubtful
+# there: skipped. Already Out there (the report had it before the 3-hour window, ESPN only caught up): not news at all.
+added = [{"status": "Out", "athlete": {"displayName": nm, "team": {"displayName": "Boston Celtics"}}} for nm in ("Role A", "Role B")]
+INJ["injuries"][0]["injuries"] += added
+st3 = {"espn": {"celtics|rolea": ["Day-To-Day", "Role A", "Boston Celtics"], "celtics|roleb": ["Day-To-Day", "Role B", "Boston Celtics"]},
+       "report": {"2026-12-16|celtics|rolea": "Doubtful", "2026-12-16|celtics|roleb": "Out", "2026-12-15|celtics|rolea": "Out"},
+       "report_teams": {}, "report_urls": L.report_urls(NOW + 1270), "triggers": [], "init": {"espn": True}}
+news = [n for n in L.check_news(st3, NOW + 1270, ctx["games"]) if n["k"] in ("rolea", "roleb")]
+assert {n["k"]: n["before"] for n in news} == {"rolea": "Day-To-Day", "roleb": "Day-To-Day"}, news
+got = L.process_news(st3, rows, news, ctx["games"], NOW + 1270, ctx["teams"])
+assert [x["player"] for x in got] == ["Role A"] and got[0]["starter"], got
+assert got[0]["skipped"] == "was Doubtful on the NBA report: already priced in" and not got[0]["teammates"], got
+assert len(odds_calls) == n_calls
+for a in added:
+    INJ["injuries"][0]["injuries"].remove(a)
+
+# two starters ruled out in the same game at once (a rest day): one props fetch a minute between them, not one each
+st4 = {"espn": {}, "report": {}, "report_teams": {}, "report_urls": [], "triggers": [], "init": {}}
+two = [{"team": "Boston Celtics", "k": k, "name": nm, "source": "ESPN injury feed", "before": "Questionable"}
+       for k, nm in (("rolea", "Role A"), ("roleb", "Role B"))]
+got = L.process_news(st4, rows, two, ctx["games"], NOW + 1280, ctx["teams"])
+assert len(got) == 2 and all(x["event_id"] == "odds1" and x["teammates"] for x in got), got
+n_calls = len(odds_calls)
+L.follow(st4, {}, NOW + 1280, [])
+assert odds_calls[n_calls:] == ["basketball_nba/events/odds1/odds"], odds_calls[n_calls:]
+
+# no props snapshot from before the news (e.g. just restarted): nothing can be judged, so no props fetches either
+L.HIST.clear()
+st5 = {"espn": {}, "report": {}, "report_teams": {}, "report_urls": [], "triggers": [], "init": {}}
+sg = [{"team": "Boston Celtics", "k": "starguard", "name": "Star Guard", "source": "NBA injury report", "before": "Questionable"}]
+L.process_news(st5, {}, sg, ctx["games"], NOW + 1400, ctx["teams"])
+n_calls = len(odds_calls)
+L.follow(st5, {}, NOW + 1400, [])
+assert len(odds_calls) == n_calls and st5["triggers"][0]["note"] == "no props snapshot from before the news", st5
+
+# a restart mid-window (a deploy): the line from before the news is kept with the scratch, so the minutes left still alert
+L.HIST.clear()
+L.add_snap("odds1", NOW + 1500, S.quotes(ev(10.5, 10.5), "prop"))
+st6 = {"espn": {}, "report": {}, "report_teams": {}, "report_urls": [], "triggers": [], "init": {}}
+L.process_news(st6, {}, sg, ctx["games"], NOW + 1560, ctx["teams"])
+rows6, new6 = {}, []
+LIVE["ev"] = ev(10.5, 13.5, 4.5)  # FanDuel moved points; DraftKings has assists up a point
+L.follow(st6, rows6, NOW + 1560, new6)
+assert [r["market"] for r in new6] == ["player_points"], new6
+st6 = json.loads(json.dumps(st6))  # restart: the state from disk, no snapshots in memory
+L.HIST.clear()
+LIVE["ev"] = ev(10.5, 13.5)  # DraftKings assists back at 3.5
+new6 = []
+L.follow(st6, rows6, NOW + 1620, new6)
+assert [(r["market"], r["pre_point"], r["pre_at"]) for r in new6] == [("player_assists", 3.5, S.iso(NOW + 1500))], new6
+L.follow(st6, rows6, NOW + 1560 + L.FOLLOW_MIN * 60 + 5, [])
+assert "pre" not in st6["triggers"][0]  # dropped once the window is over
+
 # official report: a player turning Out fires only if his team was already listed earlier that day
 REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"
         "12/16/2026 07:30 (ET) NYK@BOS Boston Celtics Man, Big Questionable Injury/Illness - Left Ankle; Sprain\n"
@@ -213,6 +266,14 @@ assert g["target"] == L.SIGNAL_N and g["clv"]["n"] == 2 and g["pl"]["n"] == 2, g
 neg = [{"clv": c, "commence": TIP, "result": ""} for c in (-6, -5, -4, -5)]
 assert L.signal(neg)["clv_verdict"] == "negative_early" and L.signal(neg * 30)["clv_verdict"] == "negative"
 
+# box scores already on disk: no pause per game (0.1 s each, about 10 s a team on the news path); ESPN asks still pause
+naps = []
+L.time.sleep = naps.append
+assert len(L.team_games("1", NOW)) == 20 and naps == [], len(naps)
+os.remove(os.path.join(L.BOXDIR, "5.json"))
+assert len(L.team_games("1", NOW)) == 20 and naps == [0.1], naps
+L.time.sleep = lambda s: None
+
 # prewarm caches every team in today's games (it used to crash on the first team: KeyError 'warm_at')
 warm_ctx = {"games": [{"home_id": "1", "away_id": "2"}]}
 L.prewarm(warm_ctx, NOW)
@@ -232,4 +293,13 @@ assert L.daily(rows, now=nine) and not L.daily(rows, now=nine + 60)
 assert len(posted) == 1 and posted[0]["content"].startswith("Late scratch, Wed Dec 16: 1-1"), posted
 assert "CLV +" in posted[0]["embeds"][0]["description"], posted
 assert any(f["name"] == "Avg CLV, all time" and "beat 100%" in f["value"] for f in posted[0]["embeds"][0]["fields"]), posted
+
+# a game over 6 h ago drops out of the in-memory snapshots (about 20 MB a game; they used to stay until a restart),
+# and a tick that changed no close doesn't rewrite the alerts file (it did every 45-60 s once any alert had a close)
+assert "odds1" in L.HIST
+saves, save_rows = [], L.save_rows
+L.save_rows = saves.append
+L.tick(L.load_state(), rows, ctx, now=S.ts(TIP) + 7 * 3600)
+assert "odds1" not in L.HIST and saves == [], (list(L.HIST), len(saves))
+L.save_rows = save_rows
 print("late_scratch OK")

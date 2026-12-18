@@ -41,13 +41,14 @@ def fetch(days, out_path, log=print):
     n_rep = 0
     with open(out_path, "a", encoding="utf-8") as f, open(donep, "a") as df:
         for d in todo:
-            got = 0
+            got, unreached = 0, 0
             for h, mnt in SLOTS:
+                saved = unsure = False
                 for url in names(d, h, mnt):
                     code, body = _get(url)
                     time.sleep(PAUSE)
-                    if code is None:
-                        time.sleep(3); continue
+                    if code is None or code >= 500:     # timeout or server error: the report may exist
+                        unsure = True; time.sleep(3); continue
                     if code == 403:
                         kc, _ = _get(KNOWN); time.sleep(PAUSE)
                         if kc != 200:
@@ -58,10 +59,13 @@ def fetch(days, out_path, log=print):
                         with pdfplumber.open(io.BytesIO(body)) as pdf:
                             pages = [pg.extract_text() or "" for pg in pdf.pages]
                         f.write(json.dumps({"date": d, "slot_et": f"{h:02d}:{mnt:02d}", "url": url, "pages": pages}) + "\n")
-                        got += 1; n_rep += 1
+                        got += 1; n_rep += 1; saved = True
                         break
+                unreached += unsure and not saved
             f.flush()
-            if got:                       # a day with no report at all is retried next run
+            # a day with no report at all, or with a report we couldn't reach, is retried next run
+            # (its reports are saved again; load_reports drops the duplicates)
+            if got and not unreached:
                 df.write(d + "\n"); df.flush(); done.add(d)
-            log(f"injury {d}: {got} reports")
+            log(f"injury {d}: {got} reports" + (f", {unreached} slots unreachable, retried next run" if unreached else ""))
     return len(done), n_rep, False

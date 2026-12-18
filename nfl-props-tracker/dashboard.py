@@ -7,7 +7,7 @@
 Tab 1 "Active plays": open plays (not graded yet), with the logged price, latest FanDuel price and EV.
 Tab 2 "Graded plays": results, units, ROI, by prop.
 """
-import argparse, json, os, sys, threading, time, traceback, webbrowser
+import argparse, json, math, os, sys, threading, time, traceback, webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -139,12 +139,29 @@ APP_HTML = os.path.join(HERE, "app.html")
 NBA_PROPS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nba-props")
 STALE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "stale-lines")
 
+def _finite(v):
+    if isinstance(v, float):
+        return v if math.isfinite(v) else None
+    if isinstance(v, dict):
+        return {k: _finite(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_finite(x) for x in v]
+    return v
+
+def _json(v):
+    """Strict JSON for the page: NaN / Infinity (e.g. a pandas mean over no closes) become null, because the
+    browser's JSON.parse rejects them and the whole tab would fail to load."""
+    try:
+        return json.dumps(v, allow_nan=False).encode()
+    except ValueError:
+        return json.dumps(_finite(v), allow_nan=False).encode()
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/tennis_results"):
             import tennis
             try:
-                body = json.dumps(tennis.results()).encode()
+                body = _json(tennis.results())
             except Exception as e:
                 body = json.dumps({"available": True, "error": f"{type(e).__name__}: {e}", "live": {}, "graded": []}).encode()
             ctype = "application/json"
@@ -164,7 +181,7 @@ class H(BaseHTTPRequestHandler):
                 v["props3"] = paper_view.view()
             except Exception as e:
                 v["props3"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
-            body, ctype = json.dumps(v).encode(), "application/json"
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/stale_kalshi"):
             try:  # Kalshi stale-line paper bot (paper only)
                 if STALE not in sys.path:
@@ -173,7 +190,7 @@ class H(BaseHTTPRequestHandler):
                 v = kalshi_bot.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = json.dumps(v).encode(), "application/json"
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/scratch"):
             try:  # NBA late-scratch prop alerts (paper only)
                 if STALE not in sys.path:
@@ -182,7 +199,7 @@ class H(BaseHTTPRequestHandler):
                 v = late_scratch.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = json.dumps(v).encode(), "application/json"
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/stale"):
             try:
                 if STALE not in sys.path:
@@ -191,7 +208,7 @@ class H(BaseHTTPRequestHandler):
                 v = stale_lines.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = json.dumps(v).encode(), "application/json"
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/clv"):
             try:  # CLV by market across the trackers, losing markets flagged (Thomas, 2026-12-17)
                 if STALE not in sys.path:
@@ -200,7 +217,7 @@ class H(BaseHTTPRequestHandler):
                 v = clv.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}", "markets": []}
-            body, ctype = json.dumps(v).encode(), "application/json"
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/kalshi_maker"):
             try:  # Kalshi maker paper tracker (paper only; view says whether it is on)
                 if STALE not in sys.path:
@@ -209,7 +226,7 @@ class H(BaseHTTPRequestHandler):
                 v = kalshi_maker_paper.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = json.dumps(v).encode(), "application/json"
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/kalshi"):
             try:
                 import tennis
@@ -222,15 +239,15 @@ class H(BaseHTTPRequestHandler):
                     v["nba"] = nba_spread_fade.view()
                 except Exception as e:
                     v["nba"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
-                body = json.dumps(v).encode()
+                body = _json(v)
             except Exception as e:
                 body = json.dumps({"error": f"{type(e).__name__}: {e}", "summary": [], "recent": []}).encode()
             ctype = "application/json"
         elif self.path.startswith("/api/tennis"):
             import tennis
-            body, ctype = json.dumps(tennis.data()).encode(), "application/json"
+            body, ctype = _json(tennis.data()), "application/json"
         elif self.path.startswith("/api"):
-            body, ctype = json.dumps(data()).encode(), "application/json"
+            body, ctype = _json(data()), "application/json"
         else:
             with open(APP_HTML, encoding="utf-8") as f:  # same page for /, /m and /desktop: it adapts to the screen
                 body = f.read().encode()

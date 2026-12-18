@@ -283,7 +283,7 @@ def h2h(ev, book):
 def scan(min_dog=500, hours=36):
     rows = read_csv(LOG)
     by_id = {r["match_id"]: r for r in rows}
-    prices = read_csv(PRICES)
+    prices = []  # new rows only: prices.csv is appended to, never read back
     t = now()
     found, credits = [], None
     sports = tennis_sports()
@@ -344,7 +344,13 @@ def scan(min_dog=500, hours=36):
             print(f"STEAM {r['favorite']} vs {r['dog']}: dog {int(float(r['dog_open_price'])):+d} -> "
                   f"{int(float(r['last_dog_price'])):+d}")
     write_csv(LOG, rows, COLS)
-    write_csv(PRICES, prices, ["match_id", "seen_at", "commence", "dog", "dog_price", "fav_price"])
+    new = not os.path.exists(PRICES) or os.path.getsize(PRICES) == 0
+    os.makedirs(os.path.dirname(PRICES), exist_ok=True)
+    with open(PRICES, "a", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["match_id", "seen_at", "commence", "dog", "dog_price", "fav_price"])
+        if new:
+            w.writeheader()
+        w.writerows(prices)
     print(f"{len(found)} new longshot matches, {len(rows)} logged in total. Odds API credits left: {credits}")
 
 # ---------------------------------------------------------------- grading and report
@@ -365,7 +371,8 @@ def grade():
             if i is None or j is None or i == j:
                 continue
             dog_won = bool(m["sides"][i]["winner"])
-            sets_done = sum(1 for a, b in zip(*(s["games"] for s in m["sides"])) if max(a, b) >= 6)
+            sets_done = sum(1 for a, b in zip(*(s["games"] for s in m["sides"]))  # won sets only: not 6-5 or 6-6
+                            if (max(a, b) >= 6 and abs(a - b) >= 2) or sorted((a, b)) == [6, 7])
             void = (m["status"] == "STATUS_WALKOVER" or
                     (m["status"] == "STATUS_RETIRED" and
                      (RETIRE_RULE == "void" or (RETIRE_RULE == "one_set" and sets_done < 1))))

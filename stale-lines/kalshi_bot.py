@@ -136,7 +136,7 @@ def asks(ticker, side):
 def trades_since(ticker, t_from, t_to):
     out, cur = [], ""
     for _ in range(20):
-        d = kget(f"/markets/trades?ticker={ticker}&limit=1000&min_ts={int(t_from)}&max_ts={int(t_to)}"
+        d = kget(f"/markets/trades?ticker={ticker}&limit=1000&min_ts={int(t_from)}&max_ts={int(t_to) + 1}"
                  + (f"&cursor={cur}" if cur else ""))
         if d is None:
             return None
@@ -609,8 +609,9 @@ def place(rows, c, rk, now, book=None):
 
 
 def fill_resting(r, now, upto):
-    """Fill a resting order from Kalshi trades that sold into its limit since the last check."""
-    t0, lim = S.ts(r["last_check"]), _f(r["limit"])
+    """Fill a resting order from Kalshi trades that sold into its limit since the last check (each trade once: only
+    those after the last check and up to `upto`, whole seconds)."""
+    t0, lim, upto = S.ts(r["last_check"]), _f(r["limit"]), int(min(now, upto))
     tr = trades_since(r["ticker"], t0, upto) if upto > t0 else []
     if tr is None:
         return False
@@ -618,6 +619,8 @@ def fill_resting(r, now, upto):
     for t in sorted(tr, key=lambda t: t["created_time"]):
         if left <= 0:
             break
+        if not (t0 < S.ts(t["created_time"]) <= upto):  # Kalshi's whole-second bounds: before the window or after it
+            continue
         if t.get("taker_side") == r["side"]:  # a taker bought our side: not a sale into our bid
             continue
         p = float(t["yes_price_dollars"]) if r["side"] == "yes" else float(t.get("no_price_dollars") or 1 - float(t["yes_price_dollars"]))
@@ -634,7 +637,7 @@ def fill_resting(r, now, upto):
         left -= n
         act(now, r, "fill", how="resting", qty=n, price=lim, at=t["created_time"])
     set_fill(r)
-    r["last_check"] = S.iso(min(now, upto))
+    r["last_check"] = S.iso(upto)
     if left <= 0:
         r["status"] = "filled"
     return True
@@ -690,7 +693,9 @@ def grade(rows, now):
             r["result"], r["payout"] = ("win" if won else "loss"), float(r["filled"]) if won else 0.0
         elif m.get("status") in ("settled", "finalized") and res:
             r["result"] = "void"
-            r["payout"] = round(float(r["filled"]) * _f(m.get("settlement_value_dollars"), _f(r["avg_cost"])), 2)
+            sv = _f(m.get("settlement_value_dollars"), None)  # the YES side's value; NO gets 1 - it
+            v = _f(r["avg_cost"]) if sv is None else sv if r["side"] == "yes" else 1 - sv
+            r["payout"] = round(float(r["filled"]) * v, 2)
         elif now - tip > GIVE_UP:
             r["result"], r["payout"] = "no result", ""
         else:
