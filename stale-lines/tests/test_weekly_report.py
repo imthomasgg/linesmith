@@ -139,6 +139,14 @@ assert lines[0].startswith("**Weekly gas** · 1 order, 1 filled, 1 settled (1-0)
 assert lines[1].startswith("**Longshot NO** · 3 orders, 2 filled, 2 settled (1-1) · `-$2.61`") and "week `+$0.24`" in lines[1], lines
 assert lines[2].startswith("**Nasdaq-100 hourly** · 1 entry, 1 settled (1-0) · `+$1.75`"), lines
 assert kd["Longshot NO stop check"] == "2/300 settled fills · 1 lost (50.0%) · stops above 5%", kd
+# a bid filled only at our price (optimistic fill, no conservative fill) settles at $0: not a settled result
+mk = M.load()
+M.save(dict(mk, o=dict(base, id="o", strategy="fav_maker_no", placed_at="2026-12-17T20:00:00Z", ticker="O", side="no",
+                       price="0.93", qty="3", status="cancelled", filled="0", cost="0", opt="1", opt_filled="3",
+                       opt_cost="2.79", result="loss", profit="0.0", opt_profit="-2.79", graded_at="2026-12-18T16:00:00Z")))
+kd = {f["name"]: f["value"] for f in W.kalshi_card(MON, SEND)[0]["fields"]}
+assert kd["This week"] == "`+$2.44` on 3 settled" and kd["Since the start"] == "`-$0.41` on 4 settled", kd
+M.save(mk)
 M.set_kill(True)
 assert W.kalshi_card(MON, SEND)[0]["fields"][0]["value"].endswith("kill switch on")
 M.set_kill(False); os.remove(M.ON_FILE)

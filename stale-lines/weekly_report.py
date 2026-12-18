@@ -225,9 +225,10 @@ def kalshi_card(mon, now):
         prog = f"Done: {TEST_DAYS} days, {TEST_START:%b %-d} – {end:%b %-d}"
     else:
         prog = f"Day {day} of {TEST_DAYS} · ends {end:%a %b %-d}"
-    wk = settled_in(rows, lo, hi) + settled_in(nrows, lo, hi)
+    filled = [r for r in rows if M.num(r["filled"]) > 0]  # a bid filled only at our price (optimistic) settles at $0
+    wk = settled_in(filled, lo, hi) + settled_in(nrows, lo, hi)
     wk_pl = sum(M.num(r["profit"]) for r in wk)
-    every = [r for r in rows + nrows if r.get("result") in ("win", "loss", "void")]
+    every = [r for r in filled + nrows if r.get("result") in ("win", "loss", "void")]
     pl = sum(M.num(r["profit"]) for r in every)
     rk = M.risk({r["id"]: r for r in rows})
     f = [{"name": "Test", "value": f"{prog} · {status}", "inline": False},
