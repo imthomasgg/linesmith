@@ -154,9 +154,11 @@ r_g = next(r for r in rows.values() if r["market"] == "alternate_spreads" and r[
 assert abs(float(r_g["close_fair"]) - 0.5) < 1e-9
 
 # ------------------------------------------------ budget: capped pace, short of credits
-S.STATUS["credits_month"] = S.ALT_CAP + 1
+S.STATUS.update(credits_month=S.ALT_CAP + 1, credits_window_h=S.ALT_CAP_HOURS)
 assert {j[3] for j in S.alt_jobs(NOW)} == {300}  # every 5 min only
-S.STATUS["credits_month"] = None
+S.STATUS.update(credits_month=10_329_943, credits_window_h=4.8)  # a one-off pull in a short window: not a pace yet
+assert {j[3] for j in S.alt_jobs(NOW)} == {60, 300}
+S.STATUS.update(credits_month=None, credits_window_h=None)
 S.STATUS["credits_left"] = S.CREDIT_FLOOR - 1
 assert not [j for j in S.fast_jobs(NOW) if j[0][0] == "alt"]  # short of credits: off
 S.STATUS["credits_left"] = None

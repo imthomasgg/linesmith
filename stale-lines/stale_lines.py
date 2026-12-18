@@ -52,7 +52,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   same number. Only the Odds API's per-event endpoint has these markets (4 credits an event a pull), so only games
   whose main lines Pinnacle and a target book already quote are pulled: every ALT_EVERY (5 min) from ALT_HOURS (8 h)
   before the start, every HOT_EVERY (60 s) in the last ALT_HOT_HOURS (1 h), lowest priority in the fast loop. Back to
-  every 5 min when the measured pace passes ALT_CAP credits a month, off below CREDIT_FLOOR. About 0.7-1.1M credits a
+  every 5 min when the measured pace passes ALT_CAP credits a month (over 12 h or more), off below CREDIT_FLOOR. About 0.7-1.1M credits a
   month on top of the rest (61 games a day with NCAAB). An alternate line is the same play as the main line of that
   side (one play per side per game), so a side already logged on its main line isn't logged again on an alternate.
 - Books (Thomas, 2026-12-16): plays are only recommended at FanDuel, DraftKings and Fanatics (TARGETS), in both loops.
@@ -172,6 +172,7 @@ ALT_MAIN = {"alternate_spreads": "spreads", "alternate_totals": "totals", "alter
 TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the player slot of the key
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
+ALT_CAP_HOURS = 12   # ... once the pace is measured over at least this long (the credit floor still applies before)
 _TL = threading.local()  # credits used by this thread's current poll
 CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] samples, account-wide
 METER = {"samples": None}
@@ -936,9 +937,11 @@ def fast_jobs(now):
 
 
 def alt_capped():
-    """True when the measured pace (every process on the key) is above ALT_CAP credits a month."""
-    m = STATUS.get("credits_month")
-    return m is not None and m > ALT_CAP
+    """True when the measured pace (every process on the key) is above ALT_CAP credits a month, measured over at least
+    ALT_CAP_HOURS (a few hours that hold a one-off research pull read as a month's pace: 2026-12-17, 47.8k credits in
+    one hour of a 4.8-hour window read as 10.3M a month against a usual 3.6-5.9k an hour)."""
+    m, h = STATUS.get("credits_month"), STATUS.get("credits_window_h")
+    return m is not None and h is not None and h >= ALT_CAP_HOURS and m > ALT_CAP
 
 
 def alt_jobs(now):
