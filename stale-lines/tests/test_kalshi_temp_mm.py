@@ -19,7 +19,8 @@ for bad in ("method=", "POST", "DELETE", "data=", "KALSHI-ACCESS", "private_key"
     assert bad not in src, bad
 # the locked rule
 assert (M.EDGE, M.FAIR_MIN, M.FAIR_MAX, M.QTY, M.REQUOTE, M.COOLDOWN) == (0.05, 0.20, 0.80, 5, 0.02, 1800)
-assert (M.BAR_EDGE, M.BAR_N, M.CHECKPOINT, M.BANKROLL) == (0.03, 300, "2027-01-09", 1000.0)
+assert (M.BAR_EDGE, M.BAR_N, M.FUTILE_N, M.Z_FINAL, M.Z_EARLY, M.BANKROLL) == (0.03, 300, 150, 1.96, 3.0, 1000.0)
+assert (M.INTERIM, M.CHECKPOINT, M.CHECK_AT) == (["2027-01-09", "2027-02-06"], "2027-03-13", "2027-03-13T17:00:00Z")
 assert (M.EVENT_CAP, M.TOTAL_CAP, M.STOP_LOSS) == (0.015, 0.25, 0.10)
 assert len(M.series_list()) == 2 * len(T.STATIONS) and "KXHIGHCEGLL" in M.series_list() and "KXLOWCRJTT" in M.series_list()
 json.dump(["KXHIGHCZZZZ", "KXHIGHCEGLL", 5], open(M.EXTRA_FILE, "w"))
@@ -272,28 +273,71 @@ CLK[0] += M.DROP_AFTER + 1
 M.run()
 assert EV not in M.load_state()["events"]
 
-# ---- the verdict
-def row(i, profit, filled=5.0, when="2026-12-25T00:00:00Z", result="win", event=None):
-    return {"id": str(i), "placed_at": when, "first_fill_at": when, "event": event or f"E{i % 40}", "filled": filled,
-            "cost": 2.0, "profit": profit, "strict_filled": 0, "strict_profit": 0, "fair": 0.45, "price": 0.40,
-            "result": result, "side": "yes", "kind": "high", "station": "EGLL"}
+# ---- the pass bar: a significance test with fills of one city and day (or one day) counted as one bet
+def rec(i, profit, station="EGLL", day="D1", filled=1.0, when="2026-12-25T00:00:00Z", result=None):
+    return {"id": str(i), "placed_at": when, "first_fill_at": when, "event": f"KXHIGHC{station}-{day}", "station": station,
+            "filled": filled, "cost": 0.5 * filled, "profit": profit, "strict_filled": 0, "strict_profit": 0, "fair": 0.55,
+            "price": 0.5, "result": ("win" if profit > 0 else "loss") if result is None else result, "side": "yes", "kind": "high"}
 
 
-after = S.ts(M.CHECK_AT) + 1
-good = [row(i, 0.2) for i in range(300)]                                  # +4c a contract over 300 fills
-assert M.verdict(good, after)["state"] == "PASS" and M.verdict(good, after - 10)["state"] == "running"
-assert M.verdict(good[:299], after)["state"] == "FAIL"                    # too few fills
-assert M.verdict([row(i, 0.1) for i in range(400)], after)["state"] == "FAIL"   # +2c: under the bar
-tiny = good[:299] + [row(999, 0.2, filled=0.5)]
-assert M.verdict(tiny, after)["state"] == "FAIL"                          # a half-contract fill doesn't count as a fill
-late = good[:299] + [row(999, 0.2, when="2027-01-10T00:00:00Z")]
-assert M.verdict(late, after)["state"] == "FAIL"                          # fills after the checkpoint don't count
-pending = good + [row(1000, "", result="")]
-assert M.verdict(pending, after)["state"] == "waiting for the last days to settle"
-lost = [row(i, -1.0, result="loss") for i in range(100)]                  # -$100: the stop
-assert M.stopped({r["id"]: r for r in lost}) and M.verdict(lost, after - 10)["state"].startswith("FAIL (stopped")
-s = M.summarise(good)
-assert s["fills"] == 300 and s["per_contract"] == 0.04 and s["ci95"] == 0 and s["model_edge"] == 0.05
+es = M.edge_stats([rec(1, 1.0, "EGLL", "D1", 5), rec(2, -0.5, "EGLL", "D2", 5)])
+assert abs(es["per"] - 0.05) < 1e-9 and abs(es["se"] - 0.15) < 1e-9 and abs(es["z"] - 1 / 3) < 1e-9 and es["clusters"] == 2
+assert abs(es["lo"] - (0.05 - 1.96 * 0.15)) < 1e-9 and abs(es["hi"] - (0.05 + 1.96 * 0.15)) < 1e-9
+# a second city on day 1: three city-days but two days, and the wider (by day) error is the one used
+es = M.edge_stats([rec(1, 1.0, "EGLL", "D1", 5), rec(2, -0.5, "EGLL", "D2", 5), rec(3, 0.5, "RJTT", "D1", 5)])
+assert abs(es["per"] - 1 / 15) < 1e-9 and es["clusters"] == 3 and es["days"] == 2 and abs(es["se"] - 5 / 3 / 15) < 1e-6
+assert M.edge_stats([])["per"] is None and M.edge_stats([rec(1, 1.0)])["se"] is None   # one bet: no error to speak of
+
+
+def recs(n, wins, **kw):
+    """n one-contract fills at 50c, `wins` of every 100 won, each on its own city-day, ten cities a day."""
+    return [rec(i, 0.5 if (i * 37) % 100 < wins else -0.5, f"S{i % 10}", f"D{i // 10}", **kw) for i in range(n)]
+
+
+jan, feb, fin = (S.ts(d + M.CHECK_HOUR) + 1 for d in M.INTERIM + [M.CHECKPOINT])
+res = lambda v: [c["result"] for c in v["checks"]]
+# +12c over 400 fills is z = 4.9: before the first check it runs, at the first check it passes early
+v = M.verdict(recs(400, 62), jan - 10)
+assert v["state"] == "running" and v["next_check"] == "2027-01-09" and v["today"] == "would pass an interim check today"
+assert v["fills"] == 400 and v["per_contract"] == 0.12 and 4.8 < v["z"] < 5.0 and v["checks"] == [] and v["days_left"] == 1
+v = M.verdict(recs(400, 62), jan)
+assert v["state"] == "PASS" and res(v) == ["PASS"] and v["next_check"] is None
+# +6c over 400 fills (z = 2.4): not enough for an early pass, enough at the final check
+v = M.verdict(recs(400, 56), jan)
+assert v["state"] == "running" and res(v) == ["alive, not proven"] and v["next_check"] == "2027-02-06"
+assert v["today"] == "alive, not proven yet"
+v = M.verdict(recs(400, 56), fin)
+assert v["state"] == "PASS" and res(v) == ["alive, not proven", "alive, not proven", "PASS"] and v["checks"][2]["final"]
+# the old bar would have passed +3c over 300 fills; that is z = 1.0 here, not proven. 1,100 fills at +3c do it
+assert M.verdict(recs(300, 53), fin)["state"] == "NOT PROVEN" and 0.9 < M.verdict(recs(300, 53), fin)["z"] < 1.1
+assert M.verdict(recs(1100, 53), fin)["state"] == "PASS" and M.verdict(recs(1000, 53), fin)["state"] == "NOT PROVEN"
+# +2c: under the bar however many; -6c over 400: even the top of the band is under +3c, dead at the first check
+assert M.verdict(recs(2000, 52), fin)["state"] == "NOT PROVEN"
+v = M.verdict(recs(400, 44), jan)
+assert v["state"] == "FAIL" and res(v) == ["FAIL"] and v["hi"] < 0.03
+assert M.verdict(recs(400, 44), jan - 10)["today"] == "would fail an interim check today"
+assert M.verdict(recs(100, 30), jan)["state"] == "running"               # too few fills to call it dead yet
+# under 300 fills never passes, whatever the edge
+assert M.verdict(recs(299, 62), fin)["state"] == "NOT PROVEN" and M.verdict(recs(299, 62), jan)["state"] == "running"
+# fills that move together count as one bet: +10c over 400 fills packed into 20 city-days is z = 0.9, not 4
+packed = [rec(i, 0.5 if (i // 20) % 5 < 3 else -0.5, f"S{(i // 20) % 10}", f"D{i // 20}") for i in range(400)]
+v = M.verdict(packed, fin)
+assert v["per_contract"] == 0.1 and v["city_days"] == 20 and 0.8 < v["z"] < 1.0 and v["state"] == "NOT PROVEN"
+assert M.verdict(recs(400, 60), fin)["state"] == "PASS"                   # the same +10c spread over 400 city-days
+# a check reads only the fills made before it, once they have settled
+late = recs(250, 62) + [rec(1000 + i, 0.5, f"S{i % 10}", f"L{i}", when="2027-01-20T00:00:00Z") for i in range(100)]
+assert res(M.verdict(late, feb)) == ["alive, not proven", "PASS"] and M.verdict(late, feb)["checks"][0]["n"] == 250
+v = M.verdict(recs(400, 62) + [rec(999, "", result="")], jan)
+assert v["state"] == "waiting for the last days to settle" and v["next_check"] == "2027-01-09"
+assert M.verdict(recs(400, 62) + [rec(999, "", result="", when="2027-01-20T00:00:00Z")], jan)["state"] == "PASS"
+# a part fill under one contract isn't a fill; the paper loss limit fails the test at any time
+assert M.verdict(recs(299, 62) + [rec(999, 0.25, "S1", "X", filled=0.5)], fin)["fills"] == 299
+lost = [rec(i, -2.5, f"S{i % 10}", f"D{i // 10}", filled=5.0) for i in range(40)]
+assert M.stopped({r["id"]: r for r in lost}) and M.verdict(lost, jan - 10)["state"].startswith("FAIL (stopped")
+sm = M.summarise(recs(400, 56))
+assert sm["fills"] == 400 and sm["per_contract"] == 0.06 and abs(sm["ci95"] - 1.96 * M.edge_stats(recs(400, 56))["se"]) < 1e-4
+assert sm["model_edge"] == 0.05
+json.dumps(M.verdict(recs(400, 56), fin), allow_nan=False)
 
 # ---- rewards: a live program on a market where we rest both sides
 for f in (M.FILLS, M.ACTIONS, M.STATE_FILE):

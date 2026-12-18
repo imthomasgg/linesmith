@@ -29,8 +29,11 @@ values the market-making test just computed (at most FAIR_MAX_AGE old):
   is at the book's ask, for min(TAKE_QTY 5, the size shown there) contracts, if the edge still holds there.
 - One entry per market and side, ever; at most EVENT_TAKES (2) entries per event (its bands are one bet).
 - Held to settlement, graded from Kalshi's own result.
-PASS BAR (the report's, for any rule the watcher leads to): at least +3c a contract after fees over 200 or more paper
-trades. CHECKPOINT 2027-01-09, the market-making test's. Fewer than 200 trades by then: not proven, keep logging.
+PASS BAR (tightened 2026-12-18 with the market-making test's, before any entry had settled; see kalshi_temp_mm.py):
+the same significance test, kalshi_temp_mm.judge(). PASS at the final check (2027-03-13): +3c or more a contract
+after fees, z of 1.96 or more with the entries of one city and day counted as one bet, and 200+ paper trades (BAR_N).
+Interim checks on 2027-01-09 and 2027-02-06: an early pass needs z of 3 or more, an early fail the top of the 95%
+band under +3c after FUTILE_N (100) trades; otherwise alive, not proven. Final check with neither: NOT PROVEN.
 DIGEST: once a day after DIGEST_HOUR (9 am ET), only if a new lead was found since the last one: the leads, plus one
 line each on the two paper tests. Webhook: KALSHI_NEW_WEBHOOK, else the stale-lines daily one. KALSHI_NEW_DIGEST=0
 turns it off.
@@ -58,7 +61,7 @@ SKIP_CATS = {"Sports"}
 TEMP_RE = re.compile(r"^KX(HIGH|LOW)C[A-Z]{4}$")
 SEEDED_AT = "2026-12-16T15:00:00Z"  # when Kalshi listed the international temperature series
 TAKE_EDGE, TAKE_QTY, EVENT_TAKES, FAIR_MAX_AGE = 0.10, 5, 2, 900
-BAR_EDGE, BAR_N, CHECKPOINT = 0.03, 200, MM.CHECKPOINT
+BAR_EDGE, BAR_N, FUTILE_N, CHECKPOINT = MM.BAR_EDGE, 200, 100, MM.CHECKPOINT
 DIGEST_HOUR = 9
 COLS = ["found_at", "ticker", "title", "category", "frequency", "tags", "sources", "contract", "new_contract",
         "fee_type", "lead", "why", "model", "markets", "open_markets", "first_open", "ladder", "seeded", "checked_at"]
@@ -325,13 +328,12 @@ def summarise(rs):
 
 
 def verdict(rs, now):
-    s = summarise([r for r in rs if r["placed_at"] < MM.CHECK_AT])
-    ok = s["trades"] >= BAR_N and (s["per_contract"] or 0) >= BAR_EDGE
-    state = "running" if now < S.ts(MM.CHECK_AT) else "PASS" if ok else \
-        "FAIL" if s["trades"] >= BAR_N else "not proven: fewer than 200 trades, keep logging"
-    return {"state": state, "trades": s["trades"], "need_trades": BAR_N, "per_contract": s["per_contract"],
-            "need_per_contract": BAR_EDGE, "checkpoint": CHECKPOINT,
-            "bar": f"+{BAR_EDGE * 100:.0f}c a contract after fees over {BAR_N}+ paper trades by {CHECKPOINT}"}
+    """kalshi_temp_mm.judge() on the paper entries."""
+    v = MM.judge(rs, now, "qty", lambda r: r["placed_at"], BAR_N, FUTILE_N)
+    v.update(trades=v["n"], need_trades=BAR_N,
+             bar=f"+{BAR_EDGE * 100:.0f}c a contract after fees with the 95% band above zero, over {BAR_N}+ paper "
+                 f"trades, at the final check on {CHECKPOINT}")
+    return v
 
 
 # ---------------------------------------------------------------- the daily digest
@@ -357,8 +359,10 @@ def digest_text(rows, since, now):
         out.append(f"- and {len(leads) - 8} more on the dashboard")
     mv, tv = MM.verdict(list(MM.load().values()), now), verdict(list(load(TAKES, "id").values()), now)
     c = lambda v: "n/a" if v is None else f"{v * 100:+.1f}c"
-    out.append(f"Temperature market making (paper): {mv['fills']} of {mv['need_fills']} fills, {c(mv['per_contract'])} "
-               f"a contract (bar +3c). Taker rule: {tv['trades']} of {tv['need_trades']} trades, {c(tv['per_contract'])}.")
+    z = lambda v: "" if v["z"] is None else f", z {v['z']:+.1f}"
+    out.append(f"Temperature market making (paper): {mv['fills']} fills, {c(mv['per_contract'])} a contract{z(mv)}. "
+               f"Taker rule: {tv['trades']} trades, {c(tv['per_contract'])}{z(tv)}. Bar: +3c with z of 2 or more at the "
+               f"final check on {CHECKPOINT}" + (f"; next check {mv['next_check']}." if mv["next_check"] else "."))
     return "\n".join(out)[:1900]
 
 
