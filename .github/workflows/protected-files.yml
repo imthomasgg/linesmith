@@ -1,11 +1,11 @@
-# A pull request that changes a file listed in .github/CODEOWNERS (the test script, the server's
-# update script and timer, these workflows) waits here until Thomas approves the "owner approval"
-# step in GitHub. Claude never approves it.
+# Flags a pull request that changes a file listed in .github/CODEOWNERS (the test script, the server's
+# update script and timer, these workflows): the check's summary lists those files.
+# It holds the merge for Thomas's approval only while the owner-approval environment has a required
+# reviewer. Thomas turned that off on 2026-12-17 so every change merges once its tests pass; adding
+# the reviewer back in Settings, Environments turns the hold back on. Claude never approves it.
 # It reads CODEOWNERS from main, never checks out or runs the pull request's code, and only reads
 # the list of changed files. It runs on pull_request because GitHub blocks pull_request_target in
-# public repositories by default since 2026-12-02. So a pull request that edits this file runs its
-# own edited copy; this file is itself protected, so that edit still needs Thomas's approval unless
-# the edit removes the check, which would show plainly in the diff.
+# public repositories by default since 2026-12-02.
 name: protected files
 
 on:
@@ -67,7 +67,7 @@ jobs:
               out.write(f"touched={'true' if touched else 'false'}\n")
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
               if touched:
-                  s.write("Changes protected files, so it needs Thomas's approval (owner approval):\n\n")
+                  s.write("Changes protected files (held for Thomas only while owner-approval has a required reviewer):\n\n")
                   s.write("".join(f"- `{f}`\n" for f in hits) or "- too many files to list\n")
               else:
                   s.write("No protected files changed.\n")
@@ -78,22 +78,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.touched == 'true'
     runs-on: ubuntu-24.04
-    environment: owner-approval  # required reviewer: imthomasgg
+    environment: owner-approval  # waits for Thomas only while this environment has a required reviewer
     timeout-minutes: 5
-    permissions:
-      actions: read
     steps:
-      - name: Confirm the approval came from a required reviewer
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # If the environment ever loses its reviewer, GitHub would start this job without asking. Fail instead.
-          n=$(gh api "repos/$REPO/environments/owner-approval" \
-                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')
-          [ "${n:-0}" -ge 1 ] || { echo "The owner-approval environment has no required reviewer."; exit 1; }
-          echo "Approved by a required reviewer."
+      - run: echo "Protected files changed; owner-approval let it through."
 
   protected-files:
     name: protected files
@@ -109,5 +97,5 @@ jobs:
         run: |
           if [ "$CHANGES" != success ]; then echo "Could not read which files changed ($CHANGES)."; exit 1; fi
           if [ "$TOUCHED" = false ]; then echo "No protected files changed."; exit 0; fi
-          if [ "$APPROVAL" = success ]; then echo "Protected files changed and Thomas approved."; exit 0; fi
-          echo "Protected files changed without Thomas's approval ($APPROVAL)."; exit 1
+          if [ "$APPROVAL" = success ]; then echo "Protected files changed; owner approval passed."; exit 0; fi
+          echo "Protected files changed and owner approval did not pass ($APPROVAL)."; exit 1
