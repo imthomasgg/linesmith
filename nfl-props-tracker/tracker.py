@@ -262,7 +262,7 @@ def _grade(quiet=False):
 
 def _grade_nflverse(log, todo):
     p = os.path.join(P.PDIR, f"stats_player_week_{P.CUR}.csv")
-    urllib.request.urlretrieve(f"{P.REL}/stats_player/stats_player_week_{P.CUR}.csv", p)
+    P.download(f"{P.REL}/stats_player/stats_player_week_{P.CUR}.csv", p)
     st = P.load_stats()
     st = st[st.season == P.CUR]
     st["key"] = st.player_display_name.map(P.norm)
