@@ -175,12 +175,13 @@ def load_snaps():
     return out
 
 
-def game_series(snaps, away, home):
-    """[(t, tip, {nick: [point, price]})] for one game, pre-tip snapshots only."""
+def game_series(snaps, away, home, tip=None):
+    """[(t, tip, {nick: [point, price]})] for one game, pre-tip snapshots only. tip: keep only that game when the
+    same matchup is listed again (it would otherwise sit after this game in each snapshot and be read as its line)."""
     ser = []
     for s in snaps:
         for g in s["games"]:
-            if g["home"] == home and g["away"] == away and s["t"] < g["tip"]:
+            if g["home"] == home and g["away"] == away and s["t"] < g["tip"] and (tip is None or abs(g["tip"] - tip) < 6 * 3600):
                 ser.append((s["t"], g["tip"], g["sp"]))
     return ser
 
@@ -405,7 +406,7 @@ def sweep(now=None):
             if now - tip > 6 * 3600:
                 st["done"][ev] = "no kalshi event"
             continue
-        ser = game_series(snaps, an, hn)
+        ser = game_series(snaps, an, hn, tip)
         tr_by = {}
         ok = True
         for m in mk:
