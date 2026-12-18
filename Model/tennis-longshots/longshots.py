@@ -365,7 +365,8 @@ def grade():
             if i is None or j is None or i == j:
                 continue
             dog_won = bool(m["sides"][i]["winner"])
-            sets_done = sum(1 for a, b in zip(*(s["games"] for s in m["sides"])) if max(a, b) >= 6)
+            sets_done = sum(1 for a, b in zip(*(s["games"] for s in m["sides"]))  # won sets only: not 6-5 or 6-6
+                            if (max(a, b) >= 6 and abs(a - b) >= 2) or sorted((a, b)) == [6, 7])
             void = (m["status"] == "STATUS_WALKOVER" or
                     (m["status"] == "STATUS_RETIRED" and
                      (RETIRE_RULE == "void" or (RETIRE_RULE == "one_set" and sets_done < 1))))
