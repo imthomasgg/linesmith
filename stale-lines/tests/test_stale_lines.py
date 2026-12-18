@@ -316,4 +316,31 @@ S.save_log(S.load_log())
 S.load_log()
 with open(S.DISAGREE_CSV, newline="", encoding="utf-8") as f:
     assert len(list(csv.DictReader(f))) == 1
+
+# a pull that comes back after the start holds in-play prices: the 5-minute poll (live clock) doesn't scan it, log
+# it, alert it or take it as the close (it used to check the start against the time the poll began)
+import types
+TIP = NOW + 600
+clock = [TIP - 5]
+TIME, S.time = S.time, types.SimpleNamespace(time=lambda: clock[0], sleep=lambda s: None)
+tipoff = dict(prop_ev, id="e9", commence_time=S.iso(TIP))
+
+
+def late_get(path, **p):
+    if path == "basketball_nba/events":
+        return [{k: tipoff[k] for k in ("id", "commence_time", "home_team", "away_team")}]
+    if path == "basketball_nba/events/e9/odds":
+        clock[0] = TIP + 2  # the pull returns 2 s after tip-off
+        return tipoff
+    return []
+
+
+S.get, sent[:] = late_get, []
+under = dict(r0, id="u9", event_id="e9", kind="prop", market="player_threes", player="A Player", pick="Under",
+             point="2.5", price="-140", commence=S.iso(TIP), close_fair="0.4", clv="-3.0", result="", profit="")
+late_rows = {"u9": under}
+S.poll(late_rows)
+S.time = TIME
+assert list(late_rows) == ["u9"] and not any(sent), (list(late_rows), sent)  # the DK Over +110: not a play
+assert under["close_fair"] == "0.4" and under["clv"] == "-3.0", under  # the close stays the last pre-game one
 print("ok")

@@ -798,6 +798,7 @@ def poll(rows=None, now=None):
     """The 5-minute poll: game lines (the 4 main sports and the extra sports), props within PROPS_HOURS, then the
     Kalshi paper bot and the shadow test on everything scanned. What the fast loop pulled within FAST_STALE seconds
     (and already logged) is reused, not pulled again."""
+    fixed = now is not None
     now = now or time.time()
     rows = load_log() if rows is None else rows
     _TL.used, board, errors, scanned = 0, [], [], []
@@ -806,16 +807,17 @@ def poll(rows=None, now=None):
     def scan(evs, sport, sk):
         nonlocal board
         got = []
+        t = now if fixed else time.time()  # the clock after the pull: a game that started meanwhile is in-play
         for ev in evs:
-            if ts(ev["commence_time"]) <= now:
+            if ts(ev["commence_time"]) <= t:
                 continue  # in-play: not this scanner's job
-            flags, q = scan_event(ev, "game", now)
+            flags, q = scan_event(ev, "game", t)
             with LOCK:
-                board += record(rows, ev, sport, "game", flags, q, now, sk)
+                board += record(rows, ev, sport, "game", flags, q, t, sk)
             scanned.append((ev, sport, "game", q))
             got.append((ev, q))
         with LOCK:
-            GAMES[sk] = (now, got)
+            GAMES[sk] = (t, got)
 
     for sk, sport in SPORTS.items():
         got = cached(("game", sk), now)
@@ -856,11 +858,14 @@ def poll(rows=None, now=None):
                      oddsFormat="american", includeLinks="true")
             if ev is None:
                 errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
-            flags, q = scan_event(ev, "prop", now)
+            t = now if fixed else time.time()
+            if ts(ev["commence_time"]) <= t:
+                continue  # started while the poll ran: in-play prices
+            flags, q = scan_event(ev, "prop", t)
             with LOCK:
-                board += record(rows, ev, cfg["sport"], "prop", flags, q, now)
+                board += record(rows, ev, cfg["sport"], "prop", flags, q, t)
             scanned.append((ev, cfg["sport"], "prop", q))
-            snap_props(ev, cfg["sport"], q, now)
+            snap_props(ev, cfg["sport"], q, t)
     with LOCK:
         for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
             del PROP_SNAP[k]
@@ -990,6 +995,7 @@ def fast_poll(rows=None, now=None):
         data = pull()
         if data is None:
             errors.append(f"{sport} fast {({'prop': 'props', 'alt': 'alt lines'}).get(kind, 'game lines')}"); continue
+        t = now if fixed else time.time()  # after the pull: a game that started while it ran is in-play
         got, flags_all = [], []
         for ev in (data if kind == "game" else [data]):
             if not ev or ts(ev["commence_time"]) <= t:
