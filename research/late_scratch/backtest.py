@@ -228,6 +228,9 @@ def main(outdir):
                                "clv": None if f is None else round(100 * (f * S.dec(pr) - 1), 2),
                                "actual": actual, "result": res, "profit": round(profit, 4)})
     sc, al = pd.DataFrame(scr), pd.DataFrame(alerts)
+    if len(al):  # two scratches in one game: the same line once, as live logs one alert per game, teammate and market
+        al = (al.sort_values(["flagged", "news_et"], ascending=[False, True], kind="stable")
+              .drop_duplicates(["date", "team", "case", "teammate", "market"]).sort_index())
     sc.to_csv(os.path.join(outdir, "scratches.csv"), index=False)
     al.to_csv(os.path.join(outdir, "alerts.csv"), index=False)
     summ = {"made": datetime.now(timezone.utc).strftime("%Y-%m-%d"), "from": al.date.min(), "to": al.date.max(),
