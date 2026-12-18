@@ -1,0 +1,199 @@
+"""Offline test for nba_live_props (fake APIs, temp files)."""
+import glob, gzip, json, os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import nba_live_props as N
+
+tmp = tempfile.mkdtemp()
+N.TRACK = tmp
+N.CSV, N.POLLS, N.STATE, N.LOG = (os.path.join(tmp, f) for f in ("b.csv", "polls", "st.json", "l.log"))
+os.environ["ODDS_API_KEY"] = "test"
+ts, iso = N.ts, N.iso
+
+# ---- helpers
+assert N.norm("Nikola Jokić") == "nikola jokic" and N.norm("Jaren Jackson Jr.") == "jaren jackson"
+assert N.norm("De'Aaron Fox") == "deaaron fox" and N.norm("Shai Gilgeous-Alexander") == "shai gilgeous alexander"
+assert N.norm("Trey Murphy III") == "trey murphy" and N.norm("P.J. Washington") == "pj washington"
+assert N.game_key("UTA", "BOS", ts("2026-12-19T00:40:00Z")) == "26DEC18UTABOS"          # US Eastern date
+assert abs(N.fair_over({"bid": 0.50, "ask": 0.54}) - 0.52) < 1e-9                        # 4c spread counts
+assert N.fair_over({"bid": 0.50, "ask": 0.55}) is None                                   # 5c does not
+assert N.fair_over({"bid": None, "ask": 0.30}) is None and N.fair_over({"bid": 0.97, "ask": 1.0}) is None
+assert N.fair_over(None) is None
+assert abs(N.devig(-110, -110) - 0.5) < 1e-9 and abs(N.devig(-150, 120) - 0.6 / (0.6 + 1 / 2.2)) < 1e-9
+assert N.later_fair({"result": "yes", "status": "finalized", "bid": None, "ask": None}) == 1.0
+assert N.later_fair({"result": "", "status": "closed", "bid": 0.5, "ask": 0.52}) is None
+
+# ---- the rule on its own
+K = {("PTS", "al pha", 24.5): {"ticker": "T1", "bid": 0.50, "ask": 0.52},
+     ("REB", "al pha", 7.5): {"ticker": "T2", "bid": 0.10, "ask": 0.12},
+     ("AST", "al pha", 5.5): {"ticker": "T3", "bid": 0.40, "ask": 0.50}}
+B = {("PTS", "al pha", 24.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (120, 10), "Under": (-150, 10)},
+                                                         "draftkings": {"Over": (125, 20), "Under": (-155, 20)},
+                                                         "fanatics": {"Over": (140, 300), "Under": (-180, 300)},
+                                                         "betmgm": {"Over": (-110, 5), "Under": (-110, 5)},
+                                                         "espnbet": {"Over": (100, 400), "Under": (-130, 400)}}},
+     ("PTS", "al pha", 25.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (300, 5)}}},      # no Kalshi market on 25.5
+     ("REB", "al pha", 7.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (1000, 5)}}},      # fair 11%: outside 20-80%
+     ("AST", "al pha", 5.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (300, 5)}}}}       # Kalshi spread 10c
+c = N.candidates(B, K)
+# fair 0.51: FD +120 = +12.2%, DK +125 = +14.75% (best), Fanatics +140 is 300 s old; Unders are far below 10%
+assert [(x["book"], x["side"]) for x in c] == [("draftkings", "Over"), ("fanduel", "Over")], c
+assert abs(c[0]["edge"] - (0.51 * 2.25 - 1)) < 1e-9 and c[0]["ticker"] == "T1" and c[0]["line"] == 24.5
+# other books: fresh two-way quotes only (FanDuel 0.5319, BetMGM 0.5; Fanatics and ESPN BET are stale)
+fd = N.devig(120, -150)
+assert c[0]["others_n"] == 2 and abs(c[0]["others_fair"] - (fd + 0.5) / 2) < 1e-9, c[0]
+# Under side: fair 0.49 x 2.3 = +12.7%
+B2 = {("PTS", "al pha", 24.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (-170, 10), "Under": (130, 10)}}}}
+c = N.candidates(B2, K)
+assert len(c) == 1 and c[0]["side"] == "Under" and abs(c[0]["fair"] - 0.49) < 1e-9 and abs(c[0]["edge"] - (0.49 * 2.3 - 1)) < 1e-9
+# tie on edge: FanDuel first
+B3 = {("PTS", "al pha", 24.5): {"name": "Al Pha", "q": {"draftkings": {"Over": (120, 5)}, "fanduel": {"Over": (120, 30)}}}}
+assert N.candidates(B3, K)[0]["book"] == "fanduel"
+
+# ---- end to end with fake APIs: UTA @ BOS, tip 00:40Z (Dec 18 US Eastern)
+tip = ts("2026-12-19T00:40:00Z")
+G = "26DEC18UTABOS"
+PT, RB = f"KXNBAPTS-{G}-BOSJTATUM0-25", f"KXNBAREB-{G}-UTAWKESSLER24-10"
+state = {"now": tip + 1200, "remaining": "2800000", "open": True,
+         "kal": {PT: (0.50, 0.52), RB: (0.60, 0.64)}, "res": {},
+         "fd": {"pts": (120, -150, 10), "reb": (-190, 150, 20)}, "dk": {"pts": (110, -140, 5), "reb": (-200, 175, 15)}}
+calls = []
+
+
+def kal_market(t, with_result=True):
+    b, a = state["kal"][t]
+    res = state["res"].get(t, "")
+    fin = t in state["res"]
+    name = "Jayson Tatum: 25+" if t == PT else "Walker Kessler: 10+"
+    return {"ticker": t, "event_ticker": t.rsplit("-", 2)[0], "yes_sub_title": name, "floor_strike": 24.5 if t == PT else 9.5,
+            "strike_type": "greater", "yes_bid_dollars": "0.0000" if fin else str(b), "yes_ask_dollars": "1.0000" if fin else str(a),
+            "status": "finalized" if fin else "active", "result": res}
+
+
+def odds_body():
+    def mk(key, name, line, q):
+        o, u, age = q
+        lu = iso(state["now"] - age)
+        return {"key": key, "last_update": lu, "outcomes": [
+            {"name": "Over", "description": name, "price": o, "point": line},
+            {"name": "Under", "description": name, "price": u, "point": line}]}
+    return {"id": "ev1", "commence_time": iso(tip), "home_team": "Boston Celtics", "away_team": "Utah Jazz", "bookmakers": [
+        {"key": b, "markets": [mk("player_points", "Jayson Tatum", 24.5, state[k]["pts"]),
+                               mk("player_rebounds", "Walker Kessler", 9.5, state[k]["reb"])]}
+        for b, k in (("fanduel", "fd"), ("draftkings", "dk"))] + [
+        {"key": "betmgm", "markets": [mk("player_points", "Jayson Tatum", 24.5, (-105, -125, 30))]},
+        {"key": "somebook", "markets": [mk("player_points", "Jayson Tatum", 24.5, (900, -5000, 1))]}]}
+
+
+def fake_http(url, want_headers=False):
+    calls.append(url)
+    if url.startswith(N.EVENTS + "?"):
+        return ([{"id": "ev1", "commence_time": iso(tip), "home_team": "Boston Celtics", "away_team": "Utah Jazz"},
+                 {"id": "ev2", "commence_time": iso(tip + 3 * 3600), "home_team": "Denver Nuggets", "away_team": "Miami Heat"}],
+                {"X-Requests-Remaining": state["remaining"], "X-Requests-Last": "0"})
+    if url.startswith(N.EVENTS + "/ev1/odds"):
+        assert "markets=player_points%2Cplayer_rebounds%2Cplayer_assists%2Cplayer_threes" in url and "regions=us" in url
+        assert "bookmakers=fanduel%2Cdraftkings%2Cfanatics%2Cbetmgm" in url and url.count("%2C", url.index("bookmakers=")) == 8
+        return (odds_body(), {"x-requests-remaining": state["remaining"], "x-requests-last": "4"})
+    if "/markets?series_ticker=" in url:
+        assert "status=open" in url
+        s = url.split("series_ticker=")[1].split("&")[0]
+        ms = [kal_market(t) for t in state["kal"] if t.startswith(s + "-") and t not in state["res"]] if state["open"] else []
+        return {"markets": ms, "cursor": ""}
+    if "/markets?event_ticker=" in url:
+        ev = url.split("event_ticker=")[1].split("&")[0]
+        return {"markets": [kal_market(t) for t in state["kal"] if t.startswith(ev + "-")]}
+    if "/markets/" in url:
+        return {"market": kal_market(url.rsplit("/", 1)[1])}
+    raise AssertionError(url)
+
+
+N.http = fake_http
+w = N.poll(now=state["now"])
+assert w == N.FAST, w
+rows = N.load_rows()
+# Tatum Over 24.5: fair 0.51; FD +120 = +12.2%, DK +110 = +7.1% -> FanDuel. Tatum Under: 0.49 x 1.667 = -18%.
+# Kessler Under 9.5: fair 1 - 0.62 = 0.38; FD +150 = -5%, DK +175 = +4.5% -> nothing. Over: 0.62 x 1.526 = -5%.
+assert len(rows) == 1, rows
+r = rows[0]
+assert (r["player"], r["stat"], r["side"], r["line"], r["book"], r["american"]) == ("Jayson Tatum", "PTS", "Over", "24.5", "fanduel", "120"), r
+assert r["edge"] == "0.122" and r["kalshi_fair"] == "0.51" and r["market"] == PT and r["game"] == G and r["min_in"] == "20", r
+assert r["others_n"] == "2", r                                   # DraftKings and BetMGM; "somebook" is not read
+st = N.load_state()
+assert st["used_month"] == 4 and st["month"] == "2026-12" and st["credits"] == 2800000.0, st
+assert sum("/odds?" in u for u in calls) == 1                    # only the live game is paid for
+assert sum("series_ticker=" in u for u in calls) == 4            # four Kalshi listings a poll
+# the day's archive has the poll, with every line our books quote
+f = glob.glob(os.path.join(N.POLLS, "2026-12-18.jsonl.gz"))
+a = [json.loads(x) for x in gzip.open(f[0], "rt")]
+assert len(a) == 1 and a[0]["g"] == G and len(a[0]["rows"]) == 2 and a[0]["rows"][0][:5] == ["PTS", "Jayson Tatum", 24.5, 0.5, 0.52], a
+
+# next poll 60 s later: FanDuel cut Tatum to +105 -> not still offered; Kessler Under now qualifies at DraftKings
+state["now"] += 60; state["fd"]["pts"] = (105, -135, 5); state["dk"]["reb"] = (-240, 195, 10)
+N.poll(now=state["now"])
+rows = N.load_rows()
+assert len(rows) == 2, rows
+assert rows[0]["still_offered"] == "0" and rows[0]["next_american"] == "105", rows[0]
+k = rows[1]
+assert (k["player"], k["side"], k["book"], k["american"], k["market"]) == ("Walker Kessler", "Under", "draftkings", "195", RB), k
+assert k["edge"] == str(round(0.38 * 2.95 - 1, 4)) and k["kalshi_fair"] == "0.38", k
+# one bet per game, player, stat and side: a better Tatum price later logs nothing new
+state["now"] += 60; state["fd"]["pts"] = (150, -190, 5)
+N.poll(now=state["now"])
+rows = N.load_rows()
+assert len(rows) == 2 and rows[1]["still_offered"] == "1" and rows[1]["next_american"] == "195", rows
+
+# 5 min after the Tatum bet: he has 25, Kalshi closed the market as yes -> fair 1.0; Kessler's market moved to 70c
+state["now"] = tip + 1200 + 310; state["res"][PT] = "yes"; state["kal"][RB] = (0.69, 0.71)
+N.poll(now=state["now"])
+rows = N.load_rows()
+assert rows[0]["kalshi_fair_5m"] == "1.0" and rows[0]["edge_5m"] == "1.2", rows[0]
+assert rows[1]["kalshi_fair_5m"] == "", rows[1]                    # logged 60 s later: not 5 min yet
+state["now"] += 60
+N.poll(now=state["now"])
+rows = N.load_rows()
+assert rows[1]["kalshi_fair_5m"] == "0.3" and rows[1]["edge_5m"] == str(round(0.3 * 2.95 - 1, 4)), rows[1]
+assert rows[0]["result"] == "" and rows[1]["result"] == ""        # nothing settles before tip + 2 h
+
+# game over: Kalshi lists no open markets, so no more paid calls; Kessler had 12 rebounds -> the Under lost
+state["now"] = tip + 3 * 3600; state["res"][RB] = "yes"; state["open"] = False
+n = sum("/odds?" in u for u in calls)
+w = N.poll(now=state["now"])
+assert sum("/odds?" in u for u in calls) == n and w == N.SLOW, w   # ev2 is live in 10 min
+rows = N.load_rows()
+assert rows[0]["result"] == "won" and rows[0]["pl"] == "1.2" and rows[1]["result"] == "lost" and rows[1]["pl"] == "-1.0", rows
+v = N.view()
+assert v["bets"] == 2 and v["settled"] == 2 and v["w"] == 1 and v["units"] == 0.2 and v["roi"] == 10.0 and v["open"] == 0, v
+assert v["still_offered_pct"] == 50 and v["avg_edge_5m"] == round(100 * (1.2 + round(0.3 * 2.95 - 1, 4)) / 2, 1), v
+assert v["by_book"]["fanduel"]["bets"] == 1 and v["by_stat"]["REB"]["roi"] == -100.0 and v["by_side"]["Over"]["w"] == 1, v
+assert v["checkpoint"] == "2027-01-08" and v["passing"] == {"settled": False, "roi": True, "edge_5m": True, "still_offered": True}, v
+assert v["used_month"] == 20 and len(v["rows"]) == 2 and v["rows"][0]["player"] == "Walker Kessler", v
+json.dumps(v)
+
+# a market Kalshi voids is a void, 0 units
+rows = N.load_rows()
+rows.append(dict(rows[0], logged_at=iso(tip + 1500), player="Jaylen Brown", market=f"KXNBAPTS-{G}-BOSJBROWN7-20", result="", pl=""))
+N.save_rows(rows)
+state["kal"][rows[2]["market"]] = (0.0, 1.0); state["res"][rows[2]["market"]] = "scalar"
+state["now"] += 700
+N.poll(now=state["now"])
+r = N.load_rows()[2]
+assert r["result"] == "void" and r["pl"] == "0.0", r
+assert N.view()["void"] == 1 and N.view()["settled"] == 2
+
+# monthly cap: this log pauses once it has used 160,000 credits in the month, and starts again next month
+st = N.load_state(); st["used_month"] = N.MONTH_CAP; N.save_state(st)
+state["open"] = True; state["res"] = {}; state["now"] = tip + 1800
+n = sum("/odds?" in u for u in calls)
+assert N.poll(now=state["now"]) == N.SLOW and sum("/odds?" in u for u in calls) == n
+assert N.view()["stopped"].startswith("paused")
+st = N.load_state(); st["month"] = "2026-11"; N.save_state(st)
+N.poll(now=state["now"])
+assert sum("/odds?" in u for u in calls) == n + 1 and N.load_state()["used_month"] == 4
+
+# credit guard: under 100,000 left on the key stops every Odds API call
+state["remaining"] = "99999"; state["now"] += 60
+N.poll(now=state["now"])
+assert N.load_state()["stopped"].startswith("credit guard")
+n = len(calls)
+assert N.poll(now=state["now"] + 60) == N.SLOW and not any("the-odds-api" in u for u in calls[n:])
+print("ok")

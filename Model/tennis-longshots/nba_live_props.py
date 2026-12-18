@@ -1,0 +1,488 @@
+"""Paper log: live NBA player props priced 10%+ above Kalshi's fair value at FanDuel / DraftKings / Fanatics
+(Thomas, 2026-12-18). Paper only: no bets, no alerts. Runs as one thread inside the dashboard (start());
+view() feeds /api/nba under "live_props".
+
+Research (research/nba_live_props/REPORT.md): Odds API historical in-play prop snapshots vs Kalshi's in-play
+prop prices on the same player and exact line, 257 games (Nov 8 to Dec 16, 2026), graded on the box score.
+Edge 10%+ with a quote 60 s old or newer: +7.4% ROI (95% +3.3 to +11.4, 2,619 bets); a random in-play quote
+lost 6.1%. The predicted edge was 16%, about half of it showed up, the last week of the sample was slightly
+negative, and a historical quote may not have been bettable. This log is the real test.
+
+RULE (locked 2026-12-18, do not tune):
+- Games come from the Odds API events list (free). Live = 10+ min after its commence_time and Kalshi still has
+  open prop markets for the game.
+- While a game is live, one Odds API call a minute for that game: player_points, player_rebounds,
+  player_assists, player_threes (main lines), us, nine named books = 4 credits a call. Every 10 min otherwise.
+- Kalshi fair for "player N+" (series KXNBAPTS / KXNBAREB / KXNBAAST / KXNBA3PT) = mid of the best yes bid and
+  ask when both exist and the spread is 4c or less. Over the book line L uses the Kalshi market whose strike
+  is exactly L (25+ = Over 24.5); Under uses 1 - mid. No Kalshi market on that exact line = skip.
+- Only Kalshi fair values from 20% to 80% count.
+- A book's quote counts only if its market last_update is 60 s old or newer at the poll.
+- Edge = Kalshi fair x the book's decimal price - 1. Qualifies at 10%+.
+- One bet per game, player, stat and side: the first poll where it qualifies. If more than one book or line
+  qualifies at that poll, the biggest edge is logged (ties go FanDuel, DraftKings, Fanatics). Flat 1 unit at
+  that price, settled on the Kalshi market result (a market Kalshi voids is a void, 0 units).
+- Recorded for the pass bar, not part of the rule: that book's price on the same line at the next poll (still
+  offered = same or better and fresh), Kalshi's fair 5 min after logging (1 or 0 if the market has already
+  finished), and the no-vig price of the other books that quote the same line.
+
+PASS BAR (locked 2026-12-18):
+- Checkpoint Jan 8 2027 (3 weeks). Pass if all hold: 500+ settled bets, ROI above 0, average edge vs Kalshi
+  5 min later still +3% or more, and 50%+ of bets still offered at the next poll.
+- A pass means the edge looks real and takeable on paper; real money is Thomas's call after that. ROI below 0
+  at the checkpoint means stop.
+- Credit guards: stop polling if the key drops under 100,000 credits, and pause for the rest of the month once
+  this log has used 160,000 credits in it (the plan is about 130,000 a month)."""
+import csv, gzip, json, os, re, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
+from datetime import datetime
+
+import nba_live_fav as F
+from nba_live_fav import ts, iso, nick, dec, et_date, odds_key, MON, CODE
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TRACK = os.path.join(HERE, "tracking")
+CSV = os.path.join(TRACK, "nba_live_props.csv")
+POLLS = os.path.join(TRACK, "nba_live_props_polls")     # one gzip file a day, every quote seen (for re-analysis)
+STATE = os.path.join(TRACK, "nba_live_props_state.json")
+LOG = os.path.join(TRACK, "nba_live_props.log")
+KALSHI = F.KALSHI
+EVENTS = "https://api.the-odds-api.com/v4/sports/basketball_nba/events"
+STATS = {"player_points": ("KXNBAPTS", "PTS"), "player_rebounds": ("KXNBAREB", "REB"),
+         "player_assists": ("KXNBAAST", "AST"), "player_threes": ("KXNBA3PT", "3PM")}
+SERIES = {v[1]: v[0] for v in STATS.values()}
+BOOKS = ["fanduel", "draftkings", "fanatics"]          # the books a bet can be logged at; order = tie-break
+OTHERS = ["betmgm", "williamhill_us", "espnbet", "hardrockbet", "betrivers", "novig"]   # recorded only
+EDGE, MAX_AGE, MAX_SPREAD, LIVE_AFTER = 0.10, 60, 0.04, 600
+FAIR_LO, FAIR_HI = 0.20, 0.80
+FAST, SLOW, MIN_CREDITS, MONTH_CAP = 60, 600, 100000, 160000
+CHECKPOINT = "2027-01-08"
+BAR = {"settled": 500, "roi": 0.0, "edge_5m": 3.0, "still_offered": 50}
+COLS = ["logged_at", "game", "tip", "min_in", "player", "stat", "side", "line", "market", "book", "american",
+        "decimal", "kalshi_fair", "edge", "quote_age_s", "kalshi_bid", "kalshi_ask", "others_n", "others_fair",
+        "next_poll_at", "next_american", "next_age_s", "still_offered", "kalshi_fair_5m", "edge_5m",
+        "result", "pl"]
+
+
+def log(s):
+    os.makedirs(TRACK, exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+
+
+def http(url, want_headers=False):
+    for i in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/json", "Accept-Encoding": "gzip",
+                                                       "User-Agent": "linesmith-paper"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                raw = r.read()
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                body = json.loads(raw)
+                return (body, dict(r.headers)) if want_headers else body
+        except urllib.error.HTTPError as e:
+            if e.code == 429 or e.code >= 500:
+                time.sleep(5 * (i + 1)); continue
+            log(f"HTTP {e.code} {url.split('?')[0]}"); break
+        except Exception as e:
+            log(f"{type(e).__name__}: {e} {url.split('?')[0]}"); time.sleep(3)
+    return (None, {}) if want_headers else None
+
+
+def norm(name):
+    """Player name as a match key: no accents, punctuation or Jr / III endings, lower case."""
+    n = unicodedata.normalize("NFKD", str(name or "")).encode("ascii", "ignore").decode().lower()
+    n = re.sub(r"[.'’]", "", n).strip()
+    n = re.sub(r"\b(jr|sr|ii|iii|iv|v)$", "", n)
+    return re.sub(r"[^a-z]+", " ", n).strip()
+
+
+def game_key(away, home, tip):
+    """Kalshi's event suffix for a game, e.g. 26DEC18UTABOS (US Eastern date, away then home)."""
+    d = et_date(tip)
+    return f"{d:%y}{MON[d.month - 1]}{d:%d}{away}{home}"
+
+
+def _num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+# ---------------------------------------------------------------- pure rule
+def fair_over(q):
+    """Kalshi fair for the Over from one market quote {"bid", "ask"}: the mid when two-sided and 4c or tighter."""
+    b, a = (q or {}).get("bid"), (q or {}).get("ask")
+    if b is None or a is None or b <= 0 or a <= 0 or a >= 1 or a < b or a - b > MAX_SPREAD + 1e-9:
+        return None
+    return (a + b) / 2
+
+
+def devig(over_am, under_am):
+    """No-vig Over probability from a two-way price, or None."""
+    try:
+        po, pu = 1 / dec(over_am), 1 / dec(under_am)
+        return po / (po + pu)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def candidates(book, kal):
+    """book: {(stat, player key, line): {"name": str, "q": {book: {"Over": (american, age), "Under": (...)}}}};
+    kal: {(stat, player key, strike): {"ticker", "bid", "ask"}}. Every qualifying quote, best edge first within
+    one player, stat and side, as dicts. The caller keeps the first per (player key, stat, side)."""
+    out = []
+    for (stat, pk, line), v in book.items():
+        k = kal.get((stat, pk, line))
+        fo = fair_over(k)
+        if fo is None:
+            continue
+        for side, fv in (("Over", fo), ("Under", 1 - fo)):
+            if not (FAIR_LO - 1e-9 <= fv <= FAIR_HI + 1e-9):
+                continue
+            for i, b in enumerate(BOOKS):
+                q = (v["q"].get(b) or {}).get(side)
+                if not q or q[0] is None or q[1] is None or q[1] > MAX_AGE:
+                    continue
+                d = dec(q[0]); e = fv * d - 1
+                if e < EDGE - 1e-12:
+                    continue
+                fairs = []
+                for ob, oq in v["q"].items():
+                    if ob == b or "Over" not in oq or "Under" not in oq:
+                        continue
+                    if oq["Over"][1] is None or oq["Over"][1] > MAX_AGE:
+                        continue
+                    p = devig(oq["Over"][0], oq["Under"][0])
+                    if p is not None:
+                        fairs.append(p if side == "Over" else 1 - p)
+                out.append({"stat": stat, "pk": pk, "player": v["name"], "side": side, "line": line, "book": b,
+                            "american": q[0], "decimal": d, "age": q[1], "fair": fv, "edge": e, "rank": i,
+                            "ticker": k["ticker"], "bid": k["bid"], "ask": k["ask"], "others_n": len(fairs),
+                            "others_fair": sum(fairs) / len(fairs) if fairs else None})
+    out.sort(key=lambda c: (c["pk"], c["stat"], c["side"], -round(c["edge"], 9), c["rank"], c["line"]))
+    return out
+
+
+def parse_book(e, now):
+    """One Odds API event answer as {(stat, player key, line): {"name", "q": {book: {side: (american, age)}}}}."""
+    out = {}
+    for b in (e or {}).get("bookmakers") or []:
+        bk = b.get("key")
+        if bk not in BOOKS and bk not in OTHERS:
+            continue
+        for m in b.get("markets") or []:
+            if m.get("key") not in STATS:
+                continue
+            stat = STATS[m["key"]][1]
+            lu = m.get("last_update") or b.get("last_update")
+            age = None if not lu else max(0, int(now - ts(lu)))
+            for o in m.get("outcomes") or []:
+                side, name, line, px = o.get("name"), o.get("description"), _num(o.get("point")), _num(o.get("price"))
+                if side not in ("Over", "Under") or not name or line is None or px is None:
+                    continue
+                v = out.setdefault((stat, norm(name), line), {"name": name, "q": {}})
+                v["q"].setdefault(bk, {})[side] = (px, age)
+    return out
+
+
+# ---------------------------------------------------------------- state / csv
+def load_rows():
+    if not os.path.exists(CSV):
+        return []
+    with open(CSV, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def save_rows(rows):
+    os.makedirs(TRACK, exist_ok=True)
+    tmp = CSV + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="") as f:
+        w = csv.DictWriter(f, COLS); w.writeheader(); w.writerows(rows)
+    os.replace(tmp, CSV)
+
+
+def load_state():
+    try:
+        return json.load(open(STATE, encoding="utf-8"))
+    except Exception:
+        return {"credits": None, "last_poll": 0, "polls": 0, "stopped": "", "month": "", "used_month": 0,
+                "used_total": 0, "settle_try": {}}
+
+
+def save_state(s):
+    os.makedirs(TRACK, exist_ok=True)
+    tmp = STATE + ".tmp"
+    json.dump(s, open(tmp, "w", encoding="utf-8")); os.replace(tmp, STATE)
+
+
+def archive(now, game, tip, book, kal):
+    """Every quote seen at this poll, one compact line, in a gzip file per US Eastern day."""
+    rows = []
+    for (stat, pk, line), v in sorted(book.items()):
+        if not any(b in v["q"] for b in BOOKS):
+            continue
+        k = kal.get((stat, pk, line)) or {}
+        rows.append([stat, v["name"], line, k.get("bid"), k.get("ask"),
+                     {b: [(q.get("Over") or (None,))[0], (q.get("Under") or (None,))[0],
+                          (q.get("Over") or q.get("Under"))[1]] for b, q in v["q"].items()}])
+    os.makedirs(POLLS, exist_ok=True)
+    with gzip.open(os.path.join(POLLS, f"{et_date(tip):%Y-%m-%d}.jsonl.gz"), "at", encoding="utf-8") as f:
+        f.write(json.dumps({"t": int(now), "g": game, "tip": int(tip), "rows": rows}, separators=(",", ":")) + "\n")
+
+
+# ---------------------------------------------------------------- Kalshi
+def _quote(m):
+    def f(k):
+        v = _num(m.get(k))
+        return v if v is not None and v > 0 else None
+    return {"ticker": m.get("ticker"), "bid": f("yes_bid_dollars"), "ask": f("yes_ask_dollars"),
+            "status": m.get("status"), "result": m.get("result") or ""}
+
+
+def kalshi_props():
+    """Every open Kalshi NBA prop market: {game: {(stat, player key, strike): quote}}. Four listings a poll."""
+    out = {}
+    for series, stat in STATS.values():
+        cur = ""
+        for _ in range(5):
+            d = http(f"{KALSHI}/markets?series_ticker={series}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
+            for m in (d or {}).get("markets") or []:
+                strike = _num(m.get("floor_strike"))
+                name = (m.get("yes_sub_title") or m.get("title") or "").rsplit(":", 1)[0]
+                parts = (m.get("event_ticker") or "").split("-")
+                if strike is None or not name or len(parts) < 2 or m.get("strike_type", "greater") != "greater":
+                    continue
+                out.setdefault(parts[1], {})[(stat, norm(name), strike)] = _quote(m)
+            cur = (d or {}).get("cursor") or ""
+            if not cur:
+                break
+    return out
+
+
+def kalshi_market(ticker):
+    m = (http(f"{KALSHI}/markets/{ticker}") or {}).get("market")
+    return _quote(m) if m else None
+
+
+def kalshi_event(event):
+    """{market ticker: quote} for one Kalshi event, finished markets included (used to settle)."""
+    d = http(f"{KALSHI}/markets?event_ticker={event}&limit=1000")
+    return None if d is None else {m["ticker"]: _quote(m) for m in d.get("markets") or []}
+
+
+def later_fair(q):
+    """Over fair from a quote that may have finished: 1 / 0 once Kalshi has a result, else the usual mid."""
+    if not q:
+        return None
+    if q["result"] in ("yes", "no"):
+        return 1.0 if q["result"] == "yes" else 0.0
+    return fair_over(q) if q.get("status") in ("active", "open") else None
+
+
+def settle(rows, st, now):
+    """Settle on the Kalshi result: one listing per Kalshi event, retried every 10 min until it is final."""
+    changed, todo = False, {}
+    for r in rows:
+        if r["result"] == "" and r["market"] and now > ts(r["tip"]) + 2 * 3600:
+            todo.setdefault("-".join(r["market"].split("-")[:2]), []).append(r)
+    tried = st.setdefault("settle_try", {})
+    for ev, rs in todo.items():
+        if now - tried.get(ev, 0) < SLOW:
+            continue
+        tried[ev] = now
+        mk = kalshi_event(ev)
+        for r in rs:
+            q = (mk or {}).get(r["market"])
+            if not q:
+                continue
+            if q["result"] in ("yes", "no"):
+                won = (q["result"] == "yes") == (r["side"] == "Over")
+                r["result"] = "won" if won else "lost"
+                r["pl"] = round(float(r["decimal"]) - 1 if won else -1.0, 4)
+                changed = True
+            elif q["status"] in ("finalized", "settled"):
+                r["result"], r["pl"] = "void", 0.0
+                changed = True
+    for ev in [e for e in tried if e not in todo]:
+        del tried[ev]
+    return changed
+
+
+# ---------------------------------------------------------------- one poll
+def _credits(st, hdr, now):
+    hdr = {k.lower(): v for k, v in (hdr or {}).items()}
+    rem, last = _num(hdr.get("x-requests-remaining")), _num(hdr.get("x-requests-last"))
+    if rem is not None:
+        st["credits"] = rem
+    month = f"{et_date(now):%Y-%m}"
+    if st.get("month") != month:
+        st["month"], st["used_month"] = month, 0
+    if last:
+        st["used_month"] = st.get("used_month", 0) + last
+        st["used_total"] = st.get("used_total", 0) + last
+    if st.get("credits") is not None and st["credits"] < MIN_CREDITS and not st.get("stopped"):
+        st["stopped"] = f"credit guard: {st['credits']:.0f} left"; log(st["stopped"])
+
+
+def poll(now=None):
+    """Events list (free) + Kalshi prop quotes + one Odds API call per live game. Returns seconds to the next poll."""
+    st = load_state()
+    if st.get("stopped"):        # credit guard hit: no more Odds API calls, open bets still settle (Kalshi, free)
+        rows = load_rows()
+        if settle(rows, st, now or time.time()):
+            save_rows(rows)
+        save_state(st)
+        return SLOW
+    k = odds_key()
+    if not k:
+        log("no ODDS_API_KEY"); return SLOW
+    evs, hdr = http(f"{EVENTS}?{urllib.parse.urlencode({'apiKey': k})}", want_headers=True)
+    now = now or time.time()
+    st["polls"] = st.get("polls", 0) + 1; st["last_poll"] = now
+    _credits(st, hdr, now)
+    if evs is None:
+        save_state(st); return FAST
+    rows = load_rows()
+    have = {(r["game"], norm(r["player"]), r["stat"], r["side"]) for r in rows}
+    changed, next_tip, live = False, None, []
+    for e in evs:
+        tip = ts(e["commence_time"])
+        if now < tip + LIVE_AFTER:
+            next_tip = tip if next_tip is None else min(next_tip, tip)
+        elif now <= tip + 5 * 3600:
+            home, away = CODE.get(nick(e["home_team"])), CODE.get(nick(e["away_team"]))
+            if home and away:
+                live.append((e["id"], game_key(away, home, tip), tip))
+    waiting = [r for r in rows if r["kalshi_fair_5m"] == "" and now >= ts(r["logged_at"]) + 300]
+    kal = kalshi_props() if live or waiting else {}
+    capped = st.get("used_month", 0) >= MONTH_CAP
+    any_live = False
+    for eid, game, tip in live:
+        kg = kal.get(game)
+        if not kg:
+            continue          # Kalshi has closed every prop market: the game is over (or was never listed)
+        any_live = True
+        if capped or st.get("stopped"):
+            continue
+        q = urllib.parse.urlencode({"apiKey": k, "regions": "us", "markets": ",".join(STATS), "oddsFormat": "american",
+                                    "bookmakers": ",".join(BOOKS + OTHERS)})
+        d, hdr = http(f"{EVENTS}/{eid}/odds?{q}", want_headers=True)
+        _credits(st, hdr, now)
+        if d is None:
+            continue
+        book = parse_book(d, now)
+        try:
+            archive(now, game, tip, book, kg)
+        except Exception as e:
+            log(f"archive error: {type(e).__name__}: {e}")
+        # the next poll after a bet: is the same book still offering the line at the same price or better?
+        for r in rows:
+            if r["game"] != game or r["next_poll_at"] != "" or now < ts(r["logged_at"]) + 45:
+                continue
+            v = book.get((r["stat"], norm(r["player"]), float(r["line"])))
+            nq = ((v or {}).get("q", {}).get(r["book"]) or {}).get(r["side"])
+            r["next_poll_at"] = iso(now)
+            r["next_american"] = "" if not nq else int(nq[0])
+            r["next_age_s"] = "" if not nq or nq[1] is None else nq[1]
+            ok = bool(nq) and nq[1] is not None and nq[1] <= MAX_AGE and dec(nq[0]) >= float(r["decimal"]) - 1e-9
+            r["still_offered"] = "1" if ok else "0"
+            changed = True
+        # the rule
+        for c in candidates(book, kg):
+            key = (game, c["pk"], c["stat"], c["side"])
+            if key in have:
+                continue
+            have.add(key)
+            rows.append({"logged_at": iso(now), "game": game, "tip": iso(tip), "min_in": round((now - tip) / 60),
+                         "player": c["player"], "stat": c["stat"], "side": c["side"], "line": c["line"],
+                         "market": c["ticker"], "book": c["book"], "american": int(c["american"]),
+                         "decimal": round(c["decimal"], 4), "kalshi_fair": round(c["fair"], 4),
+                         "edge": round(c["edge"], 4), "quote_age_s": c["age"], "kalshi_bid": c["bid"],
+                         "kalshi_ask": c["ask"], "others_n": c["others_n"],
+                         "others_fair": "" if c["others_fair"] is None else round(c["others_fair"], 4),
+                         "next_poll_at": "", "next_american": "", "next_age_s": "", "still_offered": "",
+                         "kalshi_fair_5m": "", "edge_5m": "", "result": "", "pl": ""})
+            changed = True
+            log(f"BET {game} {c['player']} {c['side']} {c['line']} {c['stat']} {c['book']} {int(c['american'])} "
+                f"fair {c['fair']:.3f} edge {c['edge']:+.1%}")
+    # Kalshi's fair 5 min after each bet (kept trying for 10 min, then left as no quote)
+    flat = {q["ticker"]: q for g in kal.values() for q in g.values()}
+    for r in waiting:
+        q = flat.get(r["market"]) or kalshi_market(r["market"])
+        fo = later_fair(q)
+        if fo is not None:
+            f5 = fo if r["side"] == "Over" else 1 - fo
+            r["kalshi_fair_5m"] = round(f5, 4); r["edge_5m"] = round(f5 * float(r["decimal"]) - 1, 4)
+            changed = True
+        elif now >= ts(r["logged_at"]) + 600:
+            r["kalshi_fair_5m"] = "-"; changed = True
+    changed = settle(rows, st, now) or changed
+    if changed:
+        save_rows(rows)
+    save_state(st)
+    if any_live and not capped:
+        return FAST
+    if next_tip is not None:
+        return max(FAST, min(SLOW, next_tip + LIVE_AFTER - now))
+    return SLOW
+
+
+def loop():
+    while True:
+        t0 = time.time()
+        try:
+            wait = poll()
+        except Exception:
+            log("poll error: " + traceback.format_exc().strip().splitlines()[-1]); wait = FAST
+        time.sleep(max(5, wait - (time.time() - t0)))
+
+
+def start():
+    os.makedirs(TRACK, exist_ok=True)
+    log("start")
+    threading.Thread(target=loop, daemon=True, name="nba_live_props").start()
+
+
+# ---------------------------------------------------------------- dashboard
+def _cut(rows):
+    s = [r for r in rows if r["result"] in ("won", "lost")]
+    pl = sum(_num(r["pl"]) or 0 for r in s)
+    e5 = [_num(r["edge_5m"]) for r in rows if _num(r["edge_5m"]) is not None and r["result"] != "void"]
+    so = [r for r in rows if r["still_offered"] in ("0", "1")]
+    return {"bets": len(rows), "settled": len(s), "w": sum(r["result"] == "won" for r in s), "units": round(pl, 2),
+            "roi": round(100 * pl / len(s), 1) if s else None,
+            "avg_edge": round(100 * sum(_num(r["edge"]) or 0 for r in rows) / len(rows), 1) if rows else None,
+            "avg_edge_5m": round(100 * sum(e5) / len(e5), 1) if e5 else None,
+            "still_offered_pct": round(100 * sum(r["still_offered"] == "1" for r in so) / len(so)) if so else None}
+
+
+def view():
+    rows = load_rows(); st = load_state()
+    v = _cut(rows)
+    done = sum(r["result"] != "" for r in rows)
+    paused = "" if st.get("used_month", 0) < MONTH_CAP else f"paused: {MONTH_CAP:,} credits used this month"
+    v.update({"running": time.time() - (st.get("last_poll") or 0) < 1200 and not st.get("stopped") and not paused,
+              "stopped": st.get("stopped", "") or paused, "credits": st.get("credits"), "polls": st.get("polls", 0),
+              "used_month": st.get("used_month", 0), "used_total": st.get("used_total", 0), "month_cap": MONTH_CAP,
+              "open": len(rows) - done, "void": sum(r["result"] == "void" for r in rows),
+              "by_book": {b: _cut([r for r in rows if r["book"] == b]) for b in BOOKS},
+              "by_stat": {s: _cut([r for r in rows if r["stat"] == s]) for s in SERIES},
+              "by_side": {s: _cut([r for r in rows if r["side"] == s]) for s in ("Over", "Under")},
+              "checkpoint": CHECKPOINT, "bar": BAR,
+              "passing": {"settled": v["settled"] >= BAR["settled"],
+                          "roi": v["roi"] is not None and v["roi"] > BAR["roi"],
+                          "edge_5m": v["avg_edge_5m"] is not None and v["avg_edge_5m"] >= BAR["edge_5m"],
+                          "still_offered": v["still_offered_pct"] is not None and v["still_offered_pct"] >= BAR["still_offered"]},
+              "rows": rows[::-1][:300]})
+    return v
+
+
+if __name__ == "__main__":
+    if "--poll" in sys.argv:
+        print("next poll in", poll()); print(json.dumps(view())[:3000])
+    else:
+        start()
+        while True:
+            time.sleep(3600)

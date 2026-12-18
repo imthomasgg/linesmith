@@ -364,10 +364,10 @@ const IC={
  stale:'<svg viewBox="0 0 24 24"><path d="M3 17l5-5 4 4 8-9"/><path d="M14 7h6v6"/></svg>',
  clv:'<svg viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="2 3"/><path d="M4 18l5-6 4 2 7-9"/></svg>'};
 const ROUTES={
- nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['fade','Spread fade']]},
+ nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['lprops','Live props'],['fade','Spread fade']]},
  stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['scratch','Late scratch'],['kalshi','Kalshi bot']]},
  clv:{label:'CLV',subs:[['clv','By market']]}};
-const SUBTITLE={threes:'3-pointer model',live:'Live favourites',fade:'Kalshi spread fade',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',kalshi:'Kalshi paper test',clv:'Closing-line value by market'};
+const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',fade:'Kalshi spread fade',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',kalshi:'Kalshi paper test',clv:'Closing-line value by market'};
 let R=parseRoute();
 function parseRoute(){
  const h=(location.hash||'').replace('#','').split('/');
@@ -382,7 +382,7 @@ addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 
 /* ---------------------------------------------------------------- data */
 const EP={nba:'/api/nba',kalshi:'/api/kalshi',stale:'/api/stale',km:'/api/kalshi_maker',scratch:'/api/scratch',clv:'/api/clv'};
-const NEED={threes:['nba'],live:['nba'],fade:['kalshi'],board:['stale'],log:['stale'],kalshi:['km'],scratch:['scratch'],clv:['clv']};
+const NEED={threes:['nba'],live:['nba'],lprops:['nba'],fade:['kalshi'],board:['stale'],log:['stale'],kalshi:['km'],scratch:['scratch'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
 async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
@@ -462,7 +462,7 @@ function meter(label,note,x,vd,target,showN){
 /* ---------------------------------------------------------------- chrome: nav, status */
 function counts(){const s=D.stale,n=D.nba,k=D.kalshi&&D.kalshi.nba,b=D.km;return{
  board:s&&s.board?s.board.length:null,log:s?s.logged:null,kalshi:b&&b.all?b.all.resting:null,
- live:n&&n.open!=null?n.open:null,scratch:D.scratch&&D.scratch.summary?D.scratch.summary.open:null,fade:k&&k.open!=null?k.open:null,threes:null,
+ live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,scratch:D.scratch&&D.scratch.summary?D.scratch.summary.open:null,fade:k&&k.open!=null?k.open:null,threes:null,
  clv:D.clv&&D.clv.count?D.clv.count.losing:null}}
 function chrome(){
  const C=counts(),cnt=k=>C[k]!=null&&C[k]!==0?`<span class="cnt">${C[k]}</span>`:'';
@@ -483,6 +483,7 @@ function chrome(){
   row('Late scratch',D.scratch?(D.scratch.running?'on':'off'):'',D.scratch&&D.scratch.status&&D.scratch.status.last_check?ago(D.scratch.status.last_check):'–')+
   row('Kalshi paper test',b&&b.state?(!b.on||(b.risk&&b.risk.killed)?'off':fresh(b.state.last_run)?'on':'idle'):'',b&&b.state?(!b.on?'off':b.risk&&b.risk.killed?'killed':ago(b.state.last_run)):'–')+
   row('Live favourites',n?(n.running?'on':'off'):'',n?(n.running?'running':'stopped'):'–')+
+  row('Live props',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'on':'off'):'',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'running':'stopped'):'–')+
   row('Spread fade',k?(k.running?'on':'off'):'',k?(k.running?'running':'stopped'):'–')+
   row('3PT nightly',p&&!p.error?(p.running?'on':'idle'):'',p&&p.status&&p.status.finished?ago(p.status.finished):'–')+
   `<div class="r" style="border-top:1px solid var(--line);padding-top:8px;margin-top:2px"><span class="mute">Odds API credits</span><span>${s&&s.status&&s.status.credits_left!=null?s.status.credits_left.toLocaleString():'–'}</span></div>`+(s&&s.status&&s.status.credits_month!=null?`<div class="r"><span class="mute">Credit pace</span><span>${(s.status.credits_month/1e6).toFixed(2)}M a month</span></div>`:'');
@@ -503,7 +504,7 @@ function render(keep){
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+e.message);console.error(e)}
  if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
-const VIEWS={threes,live,fade,board,log,kalshi,scratch,clv:clvv};
+const VIEWS={threes,live,lprops,fade,board,log,kalshi,scratch,clv:clvv};
 
 /* NBA: 3-pointers main lines */
 let P3V=localStorage.p3v||'blend25';
@@ -540,6 +541,25 @@ function live(){
  return head+kpis([['CLV, 5 min later',n.avg_edge_5m!=null?sg(n.avg_edge_5m,1,'%'):'–','Kalshi fair 5 min after · pass needs +5%'],['Units',n.settled?sg(n.units,2,'u'):'–',n.settled?`${n.w}-${n.settled-n.w} · ${n.settled} settled`:'none settled'],['ROI',n.roi!=null?sg(n.roi,1,'%'):'–',`${n.bets} bets · ${n.open} open`],['Avg edge',n.avg_edge!=null?sg(n.avg_edge,1,'%'):'–','at log'],['Still offered',n.still_offered_pct!=null?n.still_offered_pct+'%':'–','at next poll · pass 60%+'],['By book',`<span style="font-size:15px">FD ${n.by_book.fanduel} · DK ${n.by_book.draftkings} · FAN ${n.by_book.fanatics}</span>`,null],{spark:spark(settled),l:'Cumulative units'}])
   +about(`Live NBA favourite where the best of FanDuel, DraftKings and Fanatics (quote 60 s old or newer) beats Kalshi's fair price by 10%+. First time per game and team, 1 unit. <b>Checkpoint ${n.checkpoint}:</b> pass needs 40+ settled, ROI above 0, edge 5 minutes later still +5%, and 60%+ still offered at the next poll.<br><b>CLV</b> here is Kalshi's fair 5 minutes after the bet times our price, minus 1: an in-game bet has no closing line.`)
   +`<h2>Bets <span class="cnt">${rows.length}</span></h2>`+list}
+
+/* NBA: live player props vs Kalshi */
+function lprops(){
+ const n=D.nba;if(!n)return empty('Could not load the NBA tracker.');
+ const p=n.live_props;if(!p)return empty('The live props tracker is not set up on the server.');if(p.error)return empty('NBA live props: '+p.error);
+ const pc=v=>E(v)?'–':sg(v*100,1,'%'),rows=p.rows||[],B=p.bar||{},ST={PTS:'points',REB:'rebounds',AST:'assists','3PM':'threes'};
+ const gm=r=>r.game.slice(7,10)+' @ '+r.game.slice(10,13),bet=r=>`${r.side} ${r.line} ${ST[r.stat]||r.stat}`,res=r=>badge(r.result||'Open',resCls(r.result));
+ const c5=r=>r.edge_5m===''?'–':r.edge_5m==='-'?'<span class="mute" title="Kalshi had no tight quote 5 to 10 minutes later">no quote</span>':pc(r.edge_5m);
+ const nx=r=>r.next_poll_at===''?'–':(r.next_american!==''?odds(r.next_american):'gone')+(r.still_offered==='1'?' <span class="yes">✓</span>':' <span class="no">✗</span>');
+ const settled=rows.filter(r=>r.pl!==''&&r.result!=='void').slice().sort((a,b)=>a.logged_at<b.logged_at?-1:1).map(r=>+r.pl);
+ const head=lede(paper(),pill(p.running,'Tracker running',p.stopped||'Not running'),`<span class="num">${p.polls} polls</span>`,`<span class="num">${Math.round(p.used_month||0).toLocaleString()} / ${(p.month_cap||0).toLocaleString()} credits this month</span>`,`<span>Checkpoint ${p.checkpoint}</span>`);
+ const cuts=[['All',p],...Object.entries(p.by_stat||{}).map(([k,x])=>[ST[k][0].toUpperCase()+ST[k].slice(1),x]),...Object.entries(p.by_side||{}).map(([k,x])=>[k+'s',x]),...Object.entries(p.by_book||{}).map(([k,x])=>[BK[k]||k,x])];
+ const cut=table([['Slice',x=>`<b>${x[0]}</b>`],['Bets',x=>x[1].bets,'n'],['Record',x=>x[1].settled?`${x[1].w}-${x[1].settled-x[1].w}`:'–','n'],['Units',x=>x[1].settled?sg(x[1].units,2,'u'):'–','n'],['ROI',x=>x[1].roi!=null?sg(x[1].roi,1,'%'):'–','n'],['Avg edge',x=>x[1].avg_edge!=null?sg(x[1].avg_edge,1,'%'):'–','n'],['CLV 5m',x=>x[1].avg_edge_5m!=null?sg(x[1].avg_edge_5m,1,'%'):'–','n','Kalshi fair 5 min later x our price - 1'],['Still offered',x=>x[1].still_offered_pct!=null?x[1].still_offered_pct+'%':'–','n']],cuts);
+ const list=wide()?table([['Logged',r=>`<span class="num mute">${md(r.logged_at)}</span><span class="t2">${r.min_in}m in</span>`],['Player',r=>`<b>${r.player}</b><span class="t2">${gm(r)}</span>`],['Bet',r=>`${bet(r)}<span class="t2">${BK[r.book]||r.book}</span>`],['Price',r=>odds(r.american),'n'],['Kalshi',r=>ct(r.kalshi_fair),'n'],['Edge',r=>pc(r.edge),'n'],['Others',r=>r.others_fair!==''?`${ct(r.others_fair)} <span class="mute">(${r.others_n})</span>`:'–','n','No-vig price of the other books on the same line, and how many'],['Next poll',nx,'n'],['CLV 5m',c5,'n','Kalshi fair 5 min later x our price - 1'],['Result',res],['P/L',r=>r.pl!==''?sg(+r.pl,2):'–','n']],rows,{empty:'No live prop bets yet. The first ones log about 10 minutes into the next NBA game.'})
+  :rows.length?`<div class="slips">${rows.slice(0,60).map(r=>slip({c:resCls(r.result),meta:`${md(r.logged_at)} · ${r.min_in}m in`,badge:res(r),who:`${r.player}<div class="sub" style="font-weight:500">${bet(r)} · ${gm(r)} · ${BK[r.book]||r.book}</div>`,px:odds(r.american),
+   chips:[chip('Kalshi '+ct(r.kalshi_fair)),chip('Edge '+(r.edge*100).toFixed(1)+'%',r.edge>0?'g':''),r.next_poll_at!==''?chip('Next '+(r.next_american!==''?odds(r.next_american):'gone')+(r.still_offered==='1'?' ✓':' ✗')):'',r.edge_5m!==''&&r.edge_5m!=='-'?chip('CLV 5m '+(r.edge_5m>0?'+':'')+(r.edge_5m*100).toFixed(1)+'%',r.edge_5m>0?'g':'r'):'',r.pl!==''?chipv('P/L',(+r.pl).toFixed(2)):'']})).join('')}</div>`:empty('No live prop bets yet. The first ones log about 10 minutes into the next NBA game.');
+ return head+kpis([['CLV, 5 min later',p.avg_edge_5m!=null?sg(p.avg_edge_5m,1,'%'):'–',`Kalshi fair 5 min after · pass needs +${B.edge_5m}%`],['Units',p.settled?sg(p.units,2,'u'):'–',p.settled?`${p.w}-${p.settled-p.w} record`:'none settled'],['ROI',p.roi!=null?sg(p.roi,1,'%'):'–','pass needs above 0'],['Settled',`${p.settled} <span class="mute" style="font-size:15px">/ ${B.settled}</span>`,`${p.bets} bets · ${p.open} open${p.void?' · '+p.void+' void':''}`],['Avg edge',p.avg_edge!=null?sg(p.avg_edge,1,'%'):'–','at log'],['Still offered',p.still_offered_pct!=null?p.still_offered_pct+'%':'–',`at next poll · pass ${B.still_offered}%+`],{spark:spark(settled),l:'Cumulative units'}])
+  +about(`A live NBA player prop (points, rebounds, assists, threes) where the best of FanDuel, DraftKings and Fanatics beats Kalshi's price on the same player and exact line by 10%+. The book's quote must be 60 s old or newer, Kalshi's spread 4¢ or tighter, and Kalshi's fair between 20% and 80%. First time per game, player, stat and side, 1 unit, settled on the Kalshi result. Nothing is bet and no alert is sent.<br><b>Checkpoint ${p.checkpoint}:</b> pass needs ${B.settled}+ settled, ROI above 0, edge 5 minutes later still +${B.edge_5m}%, and ${B.still_offered}%+ still offered at the next poll. The backtest (257 games) made +7.4% at this rule, against −6.1% for a random live quote.<br><b>CLV</b> here is Kalshi's fair 5 minutes after the bet times our price, minus 1; a market that has already finished counts as 100¢ or 0¢. <b>Other books</b> is the no-vig price of the other books quoting the same line: recorded, not part of the rule.`)
+  +`<h2>By slice</h2>`+cut+`<h2>Bets <span class="cnt">${rows.length}</span></h2>`+list}
 
 /* NBA: Kalshi spread fade */
 function fade(){
@@ -713,7 +733,7 @@ function clvv(){
  const list=wide()?table([['Market',m=>`<b>${m.market}</b><span class="t2">${m.tracker} · close: ${m.close}</span>`],['Plays with a close',m=>nplay(m),'n'],['Avg CLV',m=>avg(m.clv),'n'],['95% band',m=>bnd(m.clv),'n'],['Beat close',m=>E(m.clv.beat)?'–':m.clv.beat+'%','n'],['Status',m=>clvBadge(m.clv,F,1)],['Graded',m=>m.graded||'–','n'],['Units',m=>m.graded?sg(m.units,2):'–','n'],['ROI',m=>E(m.roi)?'–':sg(m.roi,1,'%'),'n']],M,{row:m=>nav(m)?` class="click" onclick="${nav(m)}"`:'',empty:'No plays with a close yet.'})
   :M.length?`<div class="list">${M.map(m=>`<div class="li${nav(m)?' click':''}"${nav(m)?` onclick="${nav(m)}"`:''}><div class="l"><b>${m.market}</b><div>${m.tracker} · ${m.clv.n} with a close</div><div>${m.clv.beat!=null?m.clv.beat+'% beat the close':'no close yet'}${m.graded?' · '+sg(m.units,2,'u')+' · ROI '+sg(m.roi,1,'%'):''}</div></div><div class="r"><b>${avg(m.clv)}</b><div>${clvBadge(m.clv,F)}</div></div></div>`).join('')}</div>`:empty('No plays with a close yet.');
  return head+flag+kpis([['Losing to the close',`<span class="${C.losing?'neg':''}">${C.losing||0}</span>`,`${F}+ plays, avg CLV below 0`],['Beating the close',`<span class="${C.beating?'pos':''}">${C.beating||0}</span>`,`${F}+ plays, band above 0`],['Ahead, not proven',C.ahead||0,'above 0, band includes 0'],['Building',C.early||0,`under ${F} plays with a close`],['Plays with a close',(v.with_close||0).toLocaleString(),`of ${(v.plays||0).toLocaleString()} logged`]])
-  +about(`<b>CLV</b> = the closing fair probability times the price we took, minus 1: the EV of our price at the close. Positive means the play beat the close, win or lose, and it settles far faster than P/L. What the close is: <b>stale lines</b>, the sharp book's last devigged price before the start (Pinnacle for game lines, FanDuel for props); <b>late scratch</b>, FanDuel's devigged close at our exact line; <b>3PT model</b>, the no-vig close at our line; <b>live favourites</b>, Kalshi's fair 5 minutes after the bet (an in-game bet has no close); <b>spread fade</b>, Kalshi's last trade before tip against our cost, and FanDuel's last price before tip, devigged. Only started games count, because a pre-game CLV still moves.<br><b>Flag</b>: ${F}+ plays with a close and an average CLV below 0. The band is the mean ± 1.96 standard errors. Flagged markets keep running: dropping one is your call. The Kalshi paper test is left out because its markets finish at the result.`,'How CLV is measured')
+  +about(`<b>CLV</b> = the closing fair probability times the price we took, minus 1: the EV of our price at the close. Positive means the play beat the close, win or lose, and it settles far faster than P/L. What the close is: <b>stale lines</b>, the sharp book's last devigged price before the start (Pinnacle for game lines, FanDuel for props); <b>late scratch</b>, FanDuel's devigged close at our exact line; <b>3PT model</b>, the no-vig close at our line; <b>live favourites</b> and <b>live props</b>, Kalshi's fair 5 minutes after the bet (an in-game bet has no close); <b>spread fade</b>, Kalshi's last trade before tip against our cost, and FanDuel's last price before tip, devigged. Only started games count, because a pre-game CLV still moves.<br><b>Flag</b>: ${F}+ plays with a close and an average CLV below 0. The band is the mean ± 1.96 standard errors. Flagged markets keep running: dropping one is your call. The Kalshi paper test is left out because its markets finish at the result.`,'How CLV is measured')
   +`<h2>Markets <span class="cnt">${M.length}</span></h2>`+list}
 
 /* ---------------------------------------------------------------- boot */
