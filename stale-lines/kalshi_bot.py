@@ -693,7 +693,9 @@ def grade(rows, now):
             r["result"], r["payout"] = ("win" if won else "loss"), float(r["filled"]) if won else 0.0
         elif m.get("status") in ("settled", "finalized") and res:
             r["result"] = "void"
-            r["payout"] = round(float(r["filled"]) * _f(m.get("settlement_value_dollars"), _f(r["avg_cost"])), 2)
+            sv = _f(m.get("settlement_value_dollars"), None)  # the YES side's value; NO gets 1 - it
+            v = _f(r["avg_cost"]) if sv is None else sv if r["side"] == "yes" else 1 - sv
+            r["payout"] = round(float(r["filled"]) * v, 2)
         elif now - tip > GIVE_UP:
             r["result"], r["payout"] = "no result", ""
         else:

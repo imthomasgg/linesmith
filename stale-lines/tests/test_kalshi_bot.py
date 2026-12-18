@@ -272,4 +272,11 @@ assert K.fill_resting(rt, NOW + 300.7, NOW + 300.7) and rt["filled"] == 10 and r
 assert f"max_ts={int(NOW) + 301}" in calls[-1], calls[-1]  # asks Kalshi for everything through the window's last second
 assert K.fill_resting(rt, NOW + 600, NOW + 600) and rt["filled"] == 10, rt  # the same trade is not counted again
 
+# a void pays each side its own settlement value: Kalshi's settlement_value is the YES side's, NO gets 1 - it
+MARKET["KXV-1"] = {"status": "finalized", "result": "void", "settlement_value_dollars": "0.3000"}
+vr = {s: {"id": s, "ticker": "KXV-1", "side": s, "status": "filled", "filled": 10, "cost": 5.0, "avg_cost": 0.5,
+          "commence": S.iso(NOW - 3 * 3600), "result": "", "graded_at": ""} for s in ("yes", "no")}
+assert K.grade(vr, NOW) == 2
+assert (vr["yes"]["result"], vr["yes"]["payout"], vr["yes"]["profit"]) == ("void", 3.0, -2.0), vr["yes"]
+assert (vr["no"]["result"], vr["no"]["payout"], vr["no"]["profit"]) == ("void", 7.0, 2.0), vr["no"]
 print("ok")
