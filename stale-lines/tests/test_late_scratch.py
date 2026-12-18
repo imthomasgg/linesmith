@@ -266,6 +266,14 @@ assert g["target"] == L.SIGNAL_N and g["clv"]["n"] == 2 and g["pl"]["n"] == 2, g
 neg = [{"clv": c, "commence": TIP, "result": ""} for c in (-6, -5, -4, -5)]
 assert L.signal(neg)["clv_verdict"] == "negative_early" and L.signal(neg * 30)["clv_verdict"] == "negative"
 
+# box scores already on disk: no pause per game (0.1 s each, about 10 s a team on the news path); ESPN asks still pause
+naps = []
+L.time.sleep = naps.append
+assert len(L.team_games("1", NOW)) == 20 and naps == [], len(naps)
+os.remove(os.path.join(L.BOXDIR, "5.json"))
+assert len(L.team_games("1", NOW)) == 20 and naps == [0.1], naps
+L.time.sleep = lambda s: None
+
 # prewarm caches every team in today's games (it used to crash on the first team: KeyError 'warm_at')
 warm_ctx = {"games": [{"home_id": "1", "away_id": "2"}]}
 L.prewarm(warm_ctx, NOW)

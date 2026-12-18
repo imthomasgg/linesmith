@@ -203,6 +203,7 @@ def game_box(eid):
     except (OSError, ValueError):
         pass
     s = S.espn(f"/summary?event={eid}")
+    time.sleep(0.1)  # gentle on ESPN; only when it was asked
     if not s:
         return None
     b = parse_box(s)
@@ -228,7 +229,6 @@ def team_games(tid, now, seasons=None):
             b = game_box(e["id"])
             if b and str(tid) in b:
                 out.append({"id": e["id"], "date": e["date"], "season": yr, "rows": b[str(tid)]})
-            time.sleep(0.1)
     return sorted(out, key=lambda g: g["date"])
 
 
