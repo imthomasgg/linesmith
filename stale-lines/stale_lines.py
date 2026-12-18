@@ -169,6 +169,7 @@ ALT = True
 ALT_SPORTS = ["basketball_nba", "basketball_ncaab", "americanfootball_nfl", "icehockey_nhl", "americanfootball_ncaaf"]
 ALT_MARKETS = ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]
 ALT_MAIN = {"alternate_spreads": "spreads", "alternate_totals": "totals", "alternate_team_totals": "team_totals"}
+MAIN_ALT = {v: k for k, v in ALT_MAIN.items()}
 TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the player slot of the key
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
@@ -515,7 +516,10 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
             if r["event_id"] != ev["id"]:
                 continue
             pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
-            f = fair(sharp, (r["market"], r["player"], r["pick"], pt))
+            key = (r["market"], r["player"], r["pick"], pt)
+            f = fair(sharp, key)
+            if f is None and key[0] in MAIN_ALT:  # the sharp moved its main line off our number: its alternate ladder
+                f = fair1(sharp, (MAIN_ALT[key[0]],) + key[1:])  # still prices ours (else the close froze there)
             if f is not None:
                 r["close_fair"], r["close_at"] = round(f, 4), iso(now)
                 r["clv"] = round(100 * (f * dec(float(r["price"])) - 1), 2)
@@ -1232,7 +1236,8 @@ def daily(rows, now=None):
     grade_save(rows, now)
     with LOCK:
         snap = dict(rows)
-    post(url, daily_payload(snap, d.date() - timedelta(days=1)))
+    if not post(url, daily_payload(snap, d.date() - timedelta(days=1))):
+        return False  # not marked sent: tried again at the next poll
     os.makedirs(TRACK, exist_ok=True)
     with open(DAILY_STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": d.date().isoformat()}, f)
@@ -1242,7 +1247,8 @@ def daily(rows, now=None):
 
 def post(url, payload, what="discord post failed"):
     """Send a Discord webhook message: a dict payload (content + embeds) or plain text. Rate limited (429, nothing
-    posted): wait as Discord asks (10 s at most) and send again, twice at most; any other error is not retried."""
+    posted): wait as Discord asks (10 s at most) and send again, twice at most; any other error is not retried.
+    True if Discord took it."""
     if isinstance(payload, str):
         payload = {"content": payload}
     for i in range(3):
@@ -1250,7 +1256,7 @@ def post(url, payload, what="discord post failed"):
             req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                          headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
             urllib.request.urlopen(req, timeout=15).close()
-            return
+            return True
         except Exception as e:
             if isinstance(e, urllib.error.HTTPError) and e.code == 429 and i < 2:
                 try:
@@ -1260,7 +1266,7 @@ def post(url, payload, what="discord post failed"):
                 time.sleep(min(max(wait, 0.0), 10.0))
                 continue
             log(f"{what}: {type(e).__name__}: {e}")
-            return
+            return False
 
 
 def start():

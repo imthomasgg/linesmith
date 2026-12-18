@@ -227,13 +227,19 @@ S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
 # daily results message: once a day after 9 AM Eastern, only with a daily webhook set
 S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp, "daily_hook")
 posted = []
-S.post = lambda url, m, what="": posted.append((url, m))
+took = [True]  # whether Discord takes the post
+S.post = lambda url, m, what="": posted.append((url, m)) or took[0]
 GRADE = S.grade
 S.grade = lambda rows, now=None: 0
 rows = S.load_log()
 assert not S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))  # 10 AM ET but no webhook: nothing
 open(S.DAILY_FILE, "w").write("https://hook.example/daily\n")
 assert not S.daily(rows, now=S.ts("2026-12-14T13:00:00Z"))  # 8 AM ET: too early
+took[0] = False
+assert not S.daily(rows, now=S.ts("2026-12-14T14:05:00Z"))  # Discord didn't take it: not marked sent
+assert not os.path.exists(S.DAILY_STATE) and len(posted) == 1
+took[0] = True
+posted.clear()
 assert S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))      # 10 AM ET Dec 14: reports Dec 13
 assert not S.daily(rows, now=S.ts("2026-12-14T20:00:00Z"))  # once a day
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/daily", posted
