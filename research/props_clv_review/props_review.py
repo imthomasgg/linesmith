@@ -1,10 +1,13 @@
 """READ-ONLY second review of the stale-lines props pipeline (closing price, CLV, grading, matching).
-It reads the logs, pulls FanDuel's (and the other books') prop prices 1 minute before each game's start from the Odds
-API history (cached under /tmp/props_review_cache, so a second run costs nothing) and ESPN box scores (free).
 It writes nothing under /srv/linesmith.
-  python props_review.py           plan only: counts and the credit cost, no pulls
-  python props_review.py --go      pull (refuses above MAX_CREDITS) and print every section"""
-import csv, json, math, os, sys, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
+  python props_review.py            on the server, plan only: inventory and the credit cost of the history pull
+  python props_review.py --go       on the server, everything: pulls every game's props 1 minute before its start from
+                                    the Odds API history (cached under /tmp/props_review_cache), re-grades from ESPN
+  python props_review.py --server   on the server, no Odds API key and no credits: inventory, a compact copy of the
+                                    prop rows (each line with a checksum), the ESPN re-grade and the shadow test
+  python props_review.py --import FILE --go
+                                    anywhere with ODDS_API_KEY: the history check on the rows copied by --server"""
+import csv, hashlib, json, math, os, sys, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -246,21 +249,95 @@ def mins_frozen(r):
     return (S.ts(r["commence"]) - S.ts(r["close_at"])) / 60 if r.get("close_at") else None
 
 
-def main(go):
-    try:
-        import subprocess
-        head = subprocess.run(["git", "-C", R, "log", "-1", "--format=%h %s"], capture_output=True, text=True).stdout.strip()
-    except Exception:
-        head = "?"
-    print(f"server code: {head[:90]} | prop_close on the server: {hasattr(S, 'prop_close')} | now {S.iso(NOW)}")
-    raw = read_csv(S.LOG_CSV)
-    keep = [r for r in raw if r["book"] in S.ALL_TARGETS and S.agree(json.loads(r.get("confirm") or "{}")) == "yes"]
-    rows = list(S.dedupe({r["id"]: r for r in keep}).values())
-    props = [r for r in rows if r.get("kind") == "prop"]
-    started = [r for r in props if S.ts(r["commence"]) < NOW]
-    wc = [r for r in started if f_(r.get("clv")) is not None and r.get("close_at")]
-    print(f"log rows {len(raw)}, after the dashboard's filters {len(rows)}; props {len(props)}, started {len(started)}, "
-          f"with a close {len(wc)}; first flag {min((r['first_seen'] for r in props), default='-')}")
+MK = {"player_points": "pts", "player_rebounds": "reb", "player_assists": "ast", "player_threes": "3s",
+      "player_pass_yds": "pyd", "player_pass_attempts": "pat", "player_pass_completions": "pcm", "player_pass_tds": "ptd",
+      "player_rush_yds": "ryd", "player_reception_yds": "cyd", "player_receptions": "rec",
+      "player_rush_reception_yds": "rry", "player_shots_on_goal": "sog", "player_total_saves": "sv",
+      "player_blocked_shots": "bs"}  # "pts" / "ast" are NHL points / assists too: the sport is on the event line
+RES = {"win": "w", "loss": "l", "push": "p", "void": "v", "no result": "n", "": "o"}
+
+
+def crc(s):
+    return f"{zlib.crc32(s.encode()) & 0xffffff:06x}"
+
+
+def export(wc):
+    """The prop rows as short lines, each ending in a checksum of the line, so a copy can be verified."""
+    evs = {}
+    for r in wc:
+        evs.setdefault(r["event_id"], (len(evs), r["sport"], r["commence"]))
+    lines = [f"e|{i}|{sp}|{eid}|{com}" for eid, (i, sp, com) in evs.items()]
+    for r in wc:
+        c = S.ts(r["commence"])
+        cf = json.loads(r.get("confirm") or "{}")
+        lines.append("|".join(str(x) for x in (
+            "r", evs[r["event_id"]][0], MK.get(r["market"], r["market"]), r["player"], r["pick"][0], r["point"], r["book"][0],
+            int(float(r["price"])), r["fair"], r["ev"], int(c - S.ts(r["first_seen"])), int(c - S.ts(r["close_at"])),
+            r["close_fair"], r["clv"], RES.get(r.get("result") or "", "?"), r.get("actual", ""),
+            "".join(sorted(k[0] for k, v in cf.items() if v > 0)))))
+    print(f"--- rows: {len(lines)} lines, sha {hashlib.sha256(chr(10).join(lines).encode()).hexdigest()[:12]} ---")
+    for s in lines:
+        print(f"{s}|{crc(s)}")
+    print("--- end rows ---")
+
+
+def load_import(path):
+    """Rows from an export() copy; a line whose checksum doesn't match is reported and left out."""
+    evs, rows, bad, body = {}, [], [], []
+    rmk = {}
+    for k, v in MK.items():
+        rmk.setdefault(v, []).append(k)
+    res = {v: k for k, v in RES.items()}
+    books = {"d": "draftkings", "f": "fanatics"}
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        line = line.rstrip("\n").strip()
+        if not line or line[:2] not in ("e|", "r|"):
+            continue
+        s, _, c = line.rpartition("|")
+        if crc(s) != c:
+            bad.append((n, line)); continue
+        body.append(s)
+        p = s.split("|")
+        if p[0] == "e":
+            evs[p[1]] = (p[2], p[3], p[4])
+            continue
+        sport, eid, com = evs[p[1]]
+        mkt = next(m for m in rmk[p[2]] if (sport, m) in PROP_DISP)
+        c0 = S.ts(com)
+        price = float(p[7])
+        result = res[p[14]]
+        rows.append({"id": f"{eid}|{p[6]}|{mkt}|{p[3]}|{p[4]}|{p[5]}", "sport": sport, "kind": "prop", "event_id": eid,
+                     "game": "", "commence": com, "market": mkt, "player": p[3], "pick": {"O": "Over", "U": "Under"}[p[4]],
+                     "point": p[5], "book": books.get(p[6], p[6]), "price": p[7], "fair": p[8], "ev": p[9],
+                     "first_seen": S.iso(c0 - int(p[10])), "close_at": S.iso(c0 - int(p[11])), "close_fair": p[12],
+                     "clv": p[13], "result": result, "actual": p[15],
+                     "profit": {"win": round(S.dec(price) - 1, 4), "loss": -1.0, "push": 0.0}.get(result, ""),
+                     "confirm": json.dumps({{"n": "novig", "p": "pinnacle"}[x]: 1.0 for x in p[16]})})
+    print(f"imported {len(rows)} rows in {len(evs)} games; {len(bad)} lines failed their checksum; "
+          f"sha of the good lines {hashlib.sha256(chr(10).join(body).encode()).hexdigest()[:12]}")
+    for n, line in bad:
+        print(f"   BAD line {n}: {line[:120]}")
+    return rows
+
+
+def main(go, server=False, imp=None):
+    if imp:
+        props = started = wc = load_import(imp)
+    else:
+        try:
+            import subprocess
+            head = subprocess.run(["git", "-C", R, "log", "-1", "--format=%h %s"], capture_output=True, text=True).stdout.strip()
+        except Exception:
+            head = "?"
+        print(f"server code: {head[:90]} | prop_close on the server: {hasattr(S, 'prop_close')} | now {S.iso(NOW)}")
+        raw = read_csv(S.LOG_CSV)
+        keep = [r for r in raw if r["book"] in S.ALL_TARGETS and S.agree(json.loads(r.get("confirm") or "{}")) == "yes"]
+        rows = list(S.dedupe({r["id"]: r for r in keep}).values())
+        props = [r for r in rows if r.get("kind") == "prop"]
+        started = [r for r in props if S.ts(r["commence"]) < NOW]
+        wc = [r for r in started if f_(r.get("clv")) is not None and r.get("close_at")]
+        print(f"log rows {len(raw)}, after the dashboard's filters {len(rows)}; props {len(props)}, started {len(started)}, "
+              f"with a close {len(wc)}; first flag {min((r['first_seen'] for r in props), default='-')}")
 
     # ---------------------------------------------------------------- 1
     section("1. inventory (started props)")
@@ -314,6 +391,14 @@ def main(go):
     cached = sum(os.path.exists(os.path.join(CACHE, f"{e}_{int(S.ts(c) - 60)}_{'-'.join(sorted(m))}.json"))
                  for (_, e, c), m in ev.items())
     print(f"{len(wc)} props in {len(ev)} games; pull cost about {cost} credits ({cached} of {len(ev)} games already cached)")
+    if server:
+        export(wc)
+        for part in (part4, part5):
+            try:
+                part(props, started, wc, {}, None, None)
+            except Exception:
+                traceback.print_exc()
+        return
     if not go:
         print("plan only (run with --go to pull)")
         return
@@ -426,7 +511,7 @@ def main(go):
         p = pairs[g]
         print(f"   {g:24s} {len(p):5d} {100 * sum(a for a, _ in p) / len(p):9.1f} {100 * sum(b for _, b in p) / len(p):9.1f}")
 
-    for part in (part4, part5):
+    for part in (() if imp else (part4, part5)):
         try:
             part(props, started, wc, snap, closes, clv_of)
         except Exception:
@@ -520,7 +605,7 @@ def part5(props, started, wc, snap, closes, clv_of):
         fz = [r for r in c if mins_frozen(r) > 15]
         eq = [r for r in c if abs(f_(r["clv"]) - f_(r["ev"])) < 0.011]
         cov, kinds, old, new = 0, defaultdict(int), [], []
-        for r in c:
+        for r in (c if closes else []):
             q = snap.get(r["event_id"], ({}, None))[0].get("pinnacle")
             if q is None or not any(k[0] == r["market"] for k in q):
                 continue
@@ -535,6 +620,7 @@ def part5(props, started, wc, snap, closes, clv_of):
 
 if __name__ == "__main__":
     try:
-        main("--go" in sys.argv)
+        main("--go" in sys.argv, "--server" in sys.argv,
+             sys.argv[sys.argv.index("--import") + 1] if "--import" in sys.argv else None)
     except Exception:
         traceback.print_exc()
