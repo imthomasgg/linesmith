@@ -1,12 +1,15 @@
 # A pull request that changes a file listed in .github/CODEOWNERS (the test script, the server's
 # update script and timer, these workflows) waits here until Thomas approves the "owner approval"
 # step in GitHub. Claude never approves it.
-# pull_request_target runs this file as it is on main, so a pull request can't change what it checks.
-# It never checks out or runs the pull request's code; it only reads the list of changed files.
+# It reads CODEOWNERS from main, never checks out or runs the pull request's code, and only reads
+# the list of changed files. It runs on pull_request because GitHub blocks pull_request_target in
+# public repositories by default since 2026-12-02. So a pull request that edits this file runs its
+# own edited copy; this file is itself protected, so that edit still needs Thomas's approval unless
+# the edit removes the check, which would show plainly in the diff.
 name: protected files
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -30,9 +33,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}  # main as the pull request sees it, not the merge commit
         run: |
           set -euo pipefail
-          gh api "repos/$REPO/contents/.github/CODEOWNERS?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/owners"
+          gh api "repos/$REPO/contents/.github/CODEOWNERS?ref=$BASE" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/owners"
           gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
             --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed"
 
