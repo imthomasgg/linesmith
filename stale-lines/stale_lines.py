@@ -62,6 +62,9 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   game lines, alternate lines, props, late-scratch alerts and the dashboard. Its plays from before 2026-12-16 stay
   in OTHER_CSV. Costs no extra credits: still 1 region in every pull (8 books for game and alternate lines, 6 for
   props), and on 19 sampled per-event pulls (2026-12-18) Caesars returned no market the other books didn't.
+- Lateness (Thomas, 2026-12-18): every alert logs how old its two prices were in the feed, how long since the
+  previous pull of that game and how long the alert took to reach Discord (lateness.py, tracking/stale_lateness.csv).
+  A measurement only.
 view() feeds /api/stale."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -180,6 +183,7 @@ FAST_LAST = {}   # same keys -> last pull attempt (the fast loop's schedule)
 FAST_BOARD = {}  # same keys -> that pull's flags; BOARDS["fast"] is all of them
 EVENTS = {}      # props sport key -> (read at, the free events list), shared by both loops
 GAMES = {}       # game-line sport key -> (pulled at, [(event, quotes)]): the latest pull of either loop (alt lines use it)
+LAST_PULL = {}   # (event id, feed) -> when record() last saw that event in a pull of that feed (game / prop / alt): lateness.py
 # Alternate lines and team totals (Thomas, 2026-12-18), per event, from the fast loop
 ALT = True
 ALT_SPORTS = ["basketball_nba", "basketball_ncaab", "americanfootball_nfl", "icehockey_nhl", "americanfootball_ncaaf"]
@@ -545,8 +549,16 @@ def fid(ev_id, book, key):
     return f"{ev_id}|{book}|{mkt}|{player}|{name}|{'' if pt is None else pt}"
 
 
-def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
-    """Add or update this event's flags in the log; refresh the sharp fair (the close, once the game starts)."""
+def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
+    """Add or update this event's flags in the log; refresh the sharp fair (the close, once the game starts).
+    feed: which pull this is ("game", "prop" or "alt"; kind if not given), for the lateness measure: a new play
+    carries how old its two prices were and how long ago this event was last pulled (lateness.py)."""
+    feed = feed or kind
+    prev = LAST_PULL.get((ev["id"], feed))
+    LAST_PULL[(ev["id"], feed)] = now
+    if len(LAST_PULL) > 5000:  # events long over
+        for k in [k for k, t in LAST_PULL.items() if t < now - 12 * 3600]:
+            del LAST_PULL[k]
     sharp = q.get(PROP_SHARP if kind == "prop" else GAME_SHARP, {})
     game = f"{ev['away_team']} @ {ev['home_team']}"
     board = []
@@ -570,7 +582,10 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key=""):
                            "confirm": json.dumps(fl["confirm"]), "first_seen": iso(now), "polls": 0,
                            "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2), "link": fl["link"]}
             logged[play(r)] = r
-            NEW.append(dict(r, fair_odds=amer(fl["fair"]), playable_to=playable(fl["fair"], kind), confirm=fl["confirm"]))
+            NEW.append(dict(r, fair_odds=amer(fl["fair"]), playable_to=playable(fl["fair"], kind), confirm=fl["confirm"],
+                            late={"seen": now, "sharp_age": fl["sharp_age"], "book_age": fl["book_age"], "feed": feed,
+                                  "gap": None if prev is None else now - prev,
+                                  "loop": "fast" if threading.current_thread().name == "stale_lines_fast" else "main"}))
         r["last_seen"], r["polls"] = iso(now), int(r.get("polls") or 0) + 1
         if 100 * fl["ev"] > float(r["best_ev"]):
             r["best_price"], r["best_ev"] = int(fl["price"]), round(100 * fl["ev"], 2)
@@ -821,7 +836,12 @@ def alert(new):
         part = new[i:i + 10]
         head = (f"New stale line: {alert_text(part[0])}" if len(new) == 1
                 else f"{len(new)} new stale lines: " + " | ".join(alert_text(r) for r in part))
-        post(url, {"content": head[:1900], "embeds": [alert_embed(r) for r in part]}, "alert failed")
+        ok = post(url, {"content": head[:1900], "embeds": [alert_embed(r) for r in part]}, "alert failed")
+        try:  # how late the alert was (a measurement only, lateness.py); it must never cost an alert
+            import lateness
+            lateness.sent(part, bool(ok), time.time())
+        except Exception:
+            log("lateness crashed: " + traceback.format_exc().replace("\n", " | "))
 
 
 # ---------------------------------------------------------------- polling
@@ -1084,7 +1104,8 @@ def fast_poll(rows=None, now=None):
                 flags, q = scan_event(ev, "game", t, FAST_TARGETS, FAST_CONFIRM)
             with LOCK:
                 flags_all += record(rows, ev, sport, "game" if kind == "alt" else kind, flags, q, t,
-                                    key[1] if kind == "game" else ev.get("sport_key", "") if kind == "alt" else "")
+                                    key[1] if kind == "game" else ev.get("sport_key", "") if kind == "alt" else "",
+                                    feed=kind)
             got.append((ev, sport, kind, q))
             if kind == "prop":
                 snap_props(ev, sport, q, t, EVERY - 5)
@@ -1496,7 +1517,12 @@ def view(now=None):
     today = dict(label=et(now).strftime("%a %b %-d"), **summarise([r for r in rows if et(ts(r["commence"])).strftime("%Y-%m-%d") == day]))
     import clv as C  # CLV by market, flagged once a market has C.FLAG_N plays with a close (Thomas, 2026-12-17)
     cs = lambda g: C.stats([play_clv(r) for r in g])
-    return {"running": fresh, "status": st, "board": board, "names": NAMES, "markets": MKT,
+    try:  # how late the alerts are (Thomas, 2026-12-18)
+        import lateness
+        late = lateness.view(rows, now)
+    except Exception as e:
+        late = {"error": f"{type(e).__name__}: {e}"}
+    return {"running": fresh, "lateness": late, "status": st, "board": board, "names": NAMES, "markets": MKT,
             "min_ev": {k: 100 * v for k, v in MIN_EV.items()}, "flag_n": C.FLAG_N,
             "summary": summarise(done), "logged_summary": summarise(rows), "signal": signal(done), "open": len(rows) - len(done),
             "by_market": sorted([dict(sport=s, market=m, clv=cs(g), **summarise(g)) for (s, m), g in groups.items()],
