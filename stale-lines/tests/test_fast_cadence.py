@@ -195,6 +195,10 @@ assert 40_000 < S.STATUS["credits_day"] < 60_000, S.STATUS
 S.FAST_CACHE.clear(); S.FAST_LAST.clear(); S.FAST_BOARD.clear()
 S.STATUS["last_fast"] = None
 now0 = time.time()
+# This part runs on the real clock, so its prices must be fresh on the real clock too: with the fixed UP above they
+# turned an hour old at 22:59 UTC on 2026-12-18, the scanner (rightly) skipped the stale sharp quotes, and this test
+# began failing on every branch, which blocked every deploy.
+UP = iso(now0 - 60)
 live_feeds = {"basketball_nba/odds": [game("L1", now0 + 2 * H)], "icehockey_nhl/odds": [game("L2", now0 + 5 * H)]}
 live_events = [{"id": f"LP{i}", "commence_time": iso(now0 + (1 + i) * H), "home_team": "H", "away_team": "A"}
                for i in range(6)]
