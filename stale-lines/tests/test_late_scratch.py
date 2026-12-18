@@ -293,4 +293,9 @@ assert L.daily(rows, now=nine) and not L.daily(rows, now=nine + 60)
 assert len(posted) == 1 and posted[0]["content"].startswith("Late scratch, Wed Dec 16: 1-1"), posted
 assert "CLV +" in posted[0]["embeds"][0]["description"], posted
 assert any(f["name"] == "Avg CLV, all time" and "beat 100%" in f["value"] for f in posted[0]["embeds"][0]["fields"]), posted
+
+# a game over 6 h ago drops out of the in-memory snapshots (about 20 MB a game; they used to stay until a restart)
+assert "odds1" in L.HIST
+L.tick(L.load_state(), rows, ctx, now=S.ts(TIP) + 7 * 3600)
+assert "odds1" not in L.HIST, list(L.HIST)
 print("late_scratch OK")

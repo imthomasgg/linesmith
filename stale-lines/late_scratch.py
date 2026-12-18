@@ -837,6 +837,9 @@ def tick(state, rows, ctx, now=None):
         ensure_baseline(window, now, ctx.setdefault("base", {}))
     follow(state, rows, now, new)
     update_close(rows, now)
+    with _lock:  # games over 6 h ago: their close is final, so their snapshots (about 20 MB a game) go
+        for eid in [e for e in HIST if e in EVENTS and S.ts(EVENTS[e]["commence"]) < now - 6 * 3600]:
+            del HIST[eid]
     if new:
         save_rows(rows)
         alert(new)
