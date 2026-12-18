@@ -343,4 +343,37 @@ S.poll(late_rows)
 S.time = TIME
 assert list(late_rows) == ["u9"] and not any(sent), (list(late_rows), sent)  # the DK Over +110: not a play
 assert under["close_fair"] == "0.4" and under["clv"] == "-3.0", under  # the close stays the last pre-game one
+
+# Discord rate limit (429: nothing was posted): wait as Discord asks and send again, so a new play's alert isn't lost
+# (it is logged, so it would never be alerted again). Other errors may have been delivered: not sent twice.
+import io, json, socket, urllib.error, urllib.request
+tries, waits, fail = [], [], []
+
+
+def fake_open(req, timeout=None):
+    tries.append(json.loads(req.data))
+    if fail:
+        raise fail.pop(0)
+    return io.BytesIO(b"")
+
+
+def rate_limited(after):
+    return urllib.error.HTTPError("https://hook.example/alert", 429, "Too Many Requests", {},
+                                  io.BytesIO(json.dumps({"retry_after": after}).encode()))
+
+
+OPEN, urllib.request.urlopen = urllib.request.urlopen, fake_open
+S.time = types.SimpleNamespace(time=TIME.time, sleep=waits.append)
+fail[:] = [rate_limited(0.4)]
+POST("https://hook.example/alert", {"content": "New stale line"})
+assert len(tries) == 2 and tries[1] == {"content": "New stale line"} and waits == [0.4], (tries, waits)
+tries.clear(); waits.clear()
+fail[:] = [rate_limited(45), rate_limited(1), rate_limited(1)]  # still limited after two waits: given up, logged
+POST("https://hook.example/alert", "x")
+assert len(tries) == 3 and waits == [10.0, 1.0], (tries, waits)
+tries.clear(); waits.clear()
+fail[:] = [socket.timeout("timed out")]
+POST("https://hook.example/alert", "x")
+assert len(tries) == 1 and waits == [], (tries, waits)
+S.time, urllib.request.urlopen = TIME, OPEN
 print("ok")

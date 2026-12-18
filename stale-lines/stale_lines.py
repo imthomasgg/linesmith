@@ -1241,15 +1241,26 @@ def daily(rows, now=None):
 
 
 def post(url, payload, what="discord post failed"):
-    """Send a Discord webhook message: a dict payload (content + embeds) or plain text."""
+    """Send a Discord webhook message: a dict payload (content + embeds) or plain text. Rate limited (429, nothing
+    posted): wait as Discord asks (10 s at most) and send again, twice at most; any other error is not retried."""
     if isinstance(payload, str):
         payload = {"content": payload}
-    try:
-        req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                     headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
-        urllib.request.urlopen(req, timeout=15).close()
-    except Exception as e:
-        log(f"{what}: {type(e).__name__}: {e}")
+    for i in range(3):
+        try:
+            req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
+            urllib.request.urlopen(req, timeout=15).close()
+            return
+        except Exception as e:
+            if isinstance(e, urllib.error.HTTPError) and e.code == 429 and i < 2:
+                try:
+                    wait = float(json.loads(e.read())["retry_after"])
+                except Exception:
+                    wait = 2.0
+                time.sleep(min(max(wait, 0.0), 10.0))
+                continue
+            log(f"{what}: {type(e).__name__}: {e}")
+            return
 
 
 def start():
