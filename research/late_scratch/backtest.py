@@ -173,7 +173,7 @@ def main(outdir):
         me = next((r for r in g["rows"] if r["k"] == t.k), None)
         if me is not None and not me["dnp"]:
             continue  # he played after all (report misread or reversed): not a scratch
-        before = [x for x in games if x["tip"] < tip]
+        before = [x for x in games if x["tip"] < tip and x["season"] >= g["season"] - 1]  # live: this season and last
         ok, why = L.is_starter(before, t.k, g["season"])
         s = {"date": str(t.game_date), "team": t.team, "player": t.name, "before": t.before,
              "news_et": str(t.news_et), "prev_report_et": str(t.prev_report_et), "hours_before_tip": round(hrs, 2),
