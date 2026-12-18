@@ -195,6 +195,16 @@ assert len(odds_calls) == n_calls
 for a in added:
     INJ["injuries"][0]["injuries"].remove(a)
 
+# two starters ruled out in the same game at once (a rest day): one props fetch a minute between them, not one each
+st4 = {"espn": {}, "report": {}, "report_teams": {}, "report_urls": [], "triggers": [], "init": {}}
+two = [{"team": "Boston Celtics", "k": k, "name": nm, "source": "ESPN injury feed", "before": "Questionable"}
+       for k, nm in (("rolea", "Role A"), ("roleb", "Role B"))]
+got = L.process_news(st4, rows, two, ctx["games"], NOW + 1280, ctx["teams"])
+assert len(got) == 2 and all(x["event_id"] == "odds1" and x["teammates"] for x in got), got
+n_calls = len(odds_calls)
+L.follow(st4, {}, NOW + 1280, [])
+assert odds_calls[n_calls:] == ["basketball_nba/events/odds1/odds"], odds_calls[n_calls:]
+
 # official report: a player turning Out fires only if his team was already listed earlier that day
 REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"
         "12/16/2026 07:30 (ET) NYK@BOS Boston Celtics Man, Big Questionable Injury/Illness - Left Ankle; Sprain\n"

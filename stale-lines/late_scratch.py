@@ -554,13 +554,16 @@ def process_news(state, rows, news, games, now, team_cache):
 
 def follow(state, rows, now, new):
     """For each scratch still being followed: fetch its game's props, flag stale overs, log them."""
+    got = {}  # event id -> its props fetched in this pass: scratches in the same game share one fetch
     for t in state["triggers"]:
         if not (t.get("starter") and t.get("event_id") and t.get("teammates")):
             continue
         if now > S.ts(t["until"]) or now >= S.ts(t["commence"]) or now - t.get("last_fetch", 0) < FOLLOW_EVERY - 5:
             continue
         t["last_fetch"] = now
-        q = fetch_event(t["event_id"], now)
+        if t["event_id"] not in got:
+            got[t["event_id"]] = fetch_event(t["event_id"], now)
+        q = got[t["event_id"]]
         if q is None:
             continue
         pre_t, pre = pre_lines(t["event_id"], S.ts(t["detected"]) - 1)
