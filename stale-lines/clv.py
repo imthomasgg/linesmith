@@ -9,8 +9,6 @@ stood (Thomas, 2026-12-18); the NBA 3s model already leaves players who didn't p
 - NBA 3s model: the no-vig closing probability at our line (nba-props/nbaprops/grade.py).
 - Live favourites: in-game bets have no close, so Kalshi's fair 5 minutes after the bet stands in for it.
 - Live props: the same, on our player and exact line (1 or 0 when the Kalshi market had already finished).
-- Spread fade: Kalshi = the last trade on the faded side before tip (our cost includes the +1c and the fee);
-  FanDuel = FanDuel's last snapshot before tip, devigged, at our line.
 The Kalshi paper test is left out: its markets finish at the result, so their last price is the result itself.
 
 A market is flagged "losing to the close" once it has FLAG_N plays with a close and their average CLV is below 0.
@@ -20,7 +18,7 @@ import csv, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 NBA_PROPS = os.path.join(ROOT, "nba-props")
-TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba_live_props.py, nba_spread_fade.py
+TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba_live_props.py
 FLAG_N = 100  # plays with a close before a market is judged
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
@@ -130,19 +128,8 @@ def liveprops(now):
             for s, plays in by.items()]
 
 
-def fade(now):
-    _path(TENNIS)
-    import nba_spread_fade as N
-    rows = N.load_rows()
-    k = [(_f(r.get("clv_kalshi")), _f(r.get("pl_kalshi"))) for r in rows if r.get("fade_price") not in ("", None)]
-    fd = [(_f(r.get("clv_fd")), _f(r.get("pl_fd")) if r.get("fd_fade_result") in ("won", "lost", "push") else None)
-          for r in rows if r.get("fd_fade_line") not in ("", None)]
-    return ([market("NBA spread fade", "Fade at Kalshi", k, "nba/fade", "last Kalshi trade before tip")] if k else []) \
-        + ([market("NBA spread fade", "Fade at FanDuel", fd, "nba/fade", "FanDuel devigged before tip")] if fd else [])
-
-
 SOURCES = (("Stale lines", stale), ("Late scratch", scratch), ("NBA 3PT model", threes),
-           ("NBA live favourites", live), ("NBA live props", liveprops), ("NBA spread fade", fade))
+           ("NBA live favourites", live), ("NBA live props", liveprops))
 
 
 def scorecard(now=None):
