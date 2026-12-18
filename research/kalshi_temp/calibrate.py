@@ -1,7 +1,7 @@
 """Calibration of stale-lines/kalshi_temp.py (the fair values behind the paper temperature market-making test).
 Read-only, public data, no credentials, writes nothing but its printed report:
 
-    python research/kalshi_temp/calibrate.py [days=45]
+    python research/kalshi_temp/calibrate.py [days=45] [models, comma separated]
 
 - Airport readings (METAR, whole degrees C): Iowa State's archive (mesonet.agron.iastate.edu); if that can't be
   read, aviationweather.gov's last two weeks.
@@ -24,6 +24,8 @@ S.LOG = os.path.join(S.TRACK, "log")
 import kalshi_temp as T
 
 DAYS = int(sys.argv[1]) if len(sys.argv) > 1 else 45
+if len(sys.argv) > 2:
+    T.MODELS = sys.argv[2].split(",")
 IEM = "https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py"
 PREV = "https://previous-runs-api.open-meteo.com/v1/forecast"
 T.PACE.update({"iem": 2.5, "prev": 1.5})
@@ -88,7 +90,7 @@ def previous(icao):
         rest, vint = k[len("temperature_2m"):].lstrip("_"), 0
         if rest.startswith("previous_day"):
             vint, rest = int(rest[len("previous_day")]), rest[len("previous_dayN"):].lstrip("_")
-        out.setdefault(vint, {"t": ts, "m": {}})["m"][rest or "best_match"] = v
+        out.setdefault(vint, {"t": ts, "m": {}})["m"][rest or T.MODELS[0]] = v
     return out
 
 
@@ -164,13 +166,56 @@ def loglik(samples, p):
 
 
 def fit(samples):
-    grid = [[x / 20 for x in range(4, 41)], [x / 200 for x in range(0, 25)], [x / 10 for x in range(8, 41)],
+    grid = [[x / 20 for x in range(4, 41)], [x / 200 for x in range(0, 25)], [x / 10 for x in range(4, 41)],
             [x / 20 for x in range(14, 33)]]
     p = [0.7, 0.035, 1.8, 1.15]
     for _ in range(4):
         for i in range(4):
             p[i] = max(grid[i], key=lambda v: loglik(samples, p[:i] + [v] + p[i + 1:]))
     return p
+
+
+def reliability(st, vint):
+    """How often 2-degree bands of the METAR day happened against the model's probability, odd days only."""
+    # reliability of 2-degree band probabilities of the METAR day on the odd days
+    keep = T.MISMATCH
+    T.MISMATCH = {"high": {-1: 0.0, 0: 1.0, 1: 0.0}, "low": {-1: 0.0, 0: 1.0, 1: 0.0}}
+    buckets = {}
+    edges = [0, 0.03, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.97, 1.0001]
+    for icao, x in st.items():
+        fc = x["fc"].get(vint)
+        for d in range(1, DAYS + 1, 2):
+            t1 = x["t1"] - d * 86400
+            t0 = t1 - 86400
+            for kind in ("high", "low"):
+                whole = rest_extreme(x["obs"], t0 - 1, t1, kind)
+                if whole is None or not fc:
+                    continue
+                f0 = T.fair({"station": icao, "kind": kind, "unit": "C", "t0": t0, "t1": t1, "bands": []},
+                            dict(fc, at=t0 - 9 * H), x["obs"], t0 - 9 * H)
+                if f0.get("mu") is None:
+                    continue
+                c = 2 * round(f0["mu"] / 2)
+                for off in OFFS:
+                    now = t0 + off * H
+                    bands = [("a", None, c - 5), ("b", c - 4, c - 3), ("c", c - 2, c - 1), ("d", c, c + 1),
+                             ("e", c + 2, c + 3), ("f", c + 4, None)]
+                    f = T.fair({"station": icao, "kind": kind, "unit": "C", "t0": t0, "t1": t1, "bands": bands},
+                               dict(fc, at=now), x["obs"], now)
+                    if "probs" not in f:
+                        continue
+                    grp = "before the day" if off < 0 else "first half" if off < 12 else "second half"
+                    for tk, lo, hi in bands:
+                        pr = f["probs"][tk]
+                        hit = (lo is None or whole >= lo) and (hi is None or whole <= hi)
+                        k = next(i for i in range(len(edges) - 1) if edges[i] <= pr < edges[i + 1])
+                        b = buckets.setdefault((grp, k), [0, 0.0, 0])
+                        b[0] += 1; b[1] += pr; b[2] += hit
+    T.MISMATCH = keep
+    print(f"  RELIABILITY on odd days (vintage {vint}): bucket, n, mean model p, how often it happened")
+    for grp in ("before the day", "first half", "second half"):
+        row = [f"{edges[k]:.2f}+ n{b[0]} p{b[1] / b[0]:.3f} hit{b[2] / b[0]:.3f}" for (g, k), b in sorted(buckets.items()) if g == grp]
+        print(f"   {grp}: " + " | ".join(row))
 
 
 def main():
@@ -233,19 +278,22 @@ def main():
 
     # 3. station bias: mean error at 12 h or more to the extreme, day-old forecast, fade 6 h
     print("\nSTATION BIAS (actual - mu at lead >= 12 h, day-old forecast; and latest forecast):")
-    seed = {}
+    seed, seed0, fits = {}, {}, {}
     for icao in sorted(st):
         for kind in ("high", "low"):
             v1 = [s["err"] for s in runs[(1, 6 * H)] if s["icao"] == icao and s["kind"] == kind and s["lead"] >= 12]
             v0 = [s["err"] for s in runs[(0, 6 * H)] if s["icao"] == icao and s["kind"] == kind and s["lead"] >= 12]
             if v1:
                 seed[f"{icao}|{kind}"] = round(max(-1.5, min(1.5, sum(v1) / (len(v1) + 4))), 2)
+            if v0:
+                seed0[f"{icao}|{kind}"] = round(max(-1.5, min(1.5, sum(v0) / (len(v0) + 4))), 2)
             print(f"  {icao} {kind:4s} day-old {stats(v1)} | latest {stats(v0)}")
-    print("  BIAS_SEED =", json.dumps(seed, sort_keys=True))
+    print("  day-old:", json.dumps(seed, sort_keys=True))
+    print("  latest: ", json.dumps(seed0, sort_keys=True))
 
     # 4. fit on even days with the bias in, reliability on odd days
-    T.BIAS_SEED = seed
     for vint in (1, 0):
+        T.BIAS_SEED = seed if vint else seed0
         full = replay(st, vint, 6 * H, 2 * H)
         even, odd = [s for s in full if s["d"] % 2 == 0], [s for s in full if s["d"] % 2]
         p = fit(even)
@@ -254,46 +302,24 @@ def main():
               f"{loglik(odd, p) / max(1, len(odd)):.4f}; with the placeholders odd "
               f"{loglik(odd, [0.7, 0.035, 1.8, 1.15]) / max(1, len(odd)):.4f}")
         by_lead(full, f"  error by lead with the bias in (vintage {vint})")
-        # reliability of 2-degree band probabilities of the METAR day on the odd days
+        fits[vint] = p
         T.SIG0, T.SIG_SLOPE, T.SIG_MAX, T.LOW_MULT = p
-        keep = T.MISMATCH
-        T.MISMATCH = {"high": {-1: 0.0, 0: 1.0, 1: 0.0}, "low": {-1: 0.0, 0: 1.0, 1: 0.0}}
-        buckets = {}
-        edges = [0, 0.03, 0.1, 0.2, 0.35, 0.5, 0.65, 0.8, 0.9, 0.97, 1.0001]
-        for icao, x in st.items():
-            fc = x["fc"].get(vint)
-            for d in range(1, DAYS + 1, 2):
-                t1 = x["t1"] - d * 86400
-                t0 = t1 - 86400
-                for kind in ("high", "low"):
-                    whole = rest_extreme(x["obs"], t0 - 1, t1, kind)
-                    if whole is None or not fc:
-                        continue
-                    f0 = T.fair({"station": icao, "kind": kind, "unit": "C", "t0": t0, "t1": t1, "bands": []},
-                                dict(fc, at=t0 - 9 * H), x["obs"], t0 - 9 * H)
-                    if f0.get("mu") is None:
-                        continue
-                    c = 2 * round(f0["mu"] / 2)
-                    for off in OFFS:
-                        now = t0 + off * H
-                        bands = [("a", None, c - 5), ("b", c - 4, c - 3), ("c", c - 2, c - 1), ("d", c, c + 1),
-                                 ("e", c + 2, c + 3), ("f", c + 4, None)]
-                        f = T.fair({"station": icao, "kind": kind, "unit": "C", "t0": t0, "t1": t1, "bands": bands},
-                                   dict(fc, at=now), x["obs"], now)
-                        if "probs" not in f:
-                            continue
-                        grp = "before the day" if off < 0 else "first half" if off < 12 else "second half"
-                        for tk, lo, hi in bands:
-                            pr = f["probs"][tk]
-                            hit = (lo is None or whole >= lo) and (hi is None or whole <= hi)
-                            k = next(i for i in range(len(edges) - 1) if edges[i] <= pr < edges[i + 1])
-                            b = buckets.setdefault((grp, k), [0, 0.0, 0])
-                            b[0] += 1; b[1] += pr; b[2] += hit
-        T.MISMATCH = keep
-        print(f"  RELIABILITY on odd days (vintage {vint}): bucket, n, mean model p, how often it happened")
-        for grp in ("before the day", "first half", "second half"):
-            row = [f"{edges[k]:.2f}+ n{b[0]} p{b[1] / b[0]:.3f} hit{b[2] / b[0]:.3f}" for (g, k), b in sorted(buckets.items()) if g == grp]
-            print(f"   {grp}: " + " | ".join(row))
+        reliability(st, vint)
+    # the constants to ship: the tracker's forecasts are hours old, between the two vintages. Zero-lead sigma from the
+    # latest vintage, the day-old vintage's level at 18 h, a straight line between; biases the mean of the two.
+    p1, p0 = fits[1], fits[0]
+    top = min(p1[2], p1[0] + p1[1] * 18)
+    ship = [p0[0], round(max(0.0, top - p0[0]) / 18, 3), round(top, 2), round((p1[3] + p0[3]) / 2, 2)]
+    T.BIAS_SEED = {k: round((seed.get(k, 0.0) + seed0.get(k, 0.0)) / 2, 2) for k in sorted(set(seed) | set(seed0))}
+    T.SIG0, T.SIG_SLOPE, T.SIG_MAX, T.LOW_MULT = ship
+    print(f"\nSHIPPED: MODELS {T.MODELS} SIG0 {ship[0]} SIG_SLOPE {ship[1]} SIG_MAX {ship[2]} LOW_MULT {ship[3]}")
+    print("  BIAS_SEED =", json.dumps(T.BIAS_SEED, sort_keys=True))
+    for vint in (1, 0):
+        full = replay(st, vint, 6 * H, 2 * H)
+        odd = [x for x in full if x["d"] % 2]
+        print(f"  vintage {vint}: loglik/n odd {loglik(odd, ship) / max(1, len(odd)):.4f}, rmse "
+              f"{math.sqrt(sum(x['err'] ** 2 for x in full) / max(1, len(full))):.3f}")
+        reliability(st, vint)
     # 5. official value against the METAR extreme, settled Kalshi days
     print("\nOFFICIAL vs METAR extreme (settled Kalshi days):")
     cnt = {"high": {}, "low": {}}
