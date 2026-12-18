@@ -18,9 +18,10 @@ GitHub `main` is the source of truth. The server runs whatever is on `main`, onc
 Data (`tracking/`, `data/`, `analysis/out`, `analysis/data`, `analysis/ext`, `props_v2_bets.csv`) stays on the server and is never committed.
 
 ## How changes go live
-1. Push to `main` (bug fixes directly after their tests pass; features through a pull request).
-2. Every 2 minutes the server (`deploy/update.sh`) fetches `main`. A new commit is tested in a scratch copy (`deploy/test.sh`).
-3. Pass: the live copy moves to it, and only what changed restarts (the dashboard waits for a running scan to finish; a change to the page alone (`app.html`) needs no restart). Fail: the old version keeps running and Discord gets one message.
+1. Every change, bug fixes included, goes through a pull request; nobody can push straight to `main`. GitHub runs `deploy/test.sh` on each pull request (the "tests" check, same Ubuntu and Python as the server), and `main` only accepts it once that passes.
+2. A pull request that changes a file listed in `.github/CODEOWNERS` (the test script, `deploy/update.sh` and its timer, the GitHub workflows) also waits in the "protected files" check until Thomas approves it in GitHub (the pull request's Checks, "Review deployments", `owner-approval`). Claude never approves that step and never changes the rule. The rule is "main: tests must pass" under Settings, Rules; Thomas can switch it off there in an emergency.
+3. Every 2 minutes the server (`deploy/update.sh`) fetches `main`. A new commit is tested again in a scratch copy (`deploy/test.sh`).
+4. Pass: the live copy moves to it, and only what changed restarts (the dashboard waits for a running scan to finish; a change to the page alone (`app.html`) needs no restart). Fail: the old version keeps running and Discord gets one message.
 
 ## Server
 - Hetzner CX33, Ubuntu 24.04, time zone America/New_York, reachable only over Tailscale (`https://linesmith.<tailnet>.ts.net`).

@@ -1,0 +1,36 @@
+# Runs deploy/test.sh, the same checks the server runs before anything goes live,
+# on every pull request and every push to main. main only accepts a pull request once "tests" passes.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: tests
+    runs-on: ubuntu-24.04  # same Ubuntu and Python (3.12) as the server
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install the pinned packages (requirements.txt)
+        run: |
+          python3 --version
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q --upgrade pip
+          "$RUNNER_TEMP/venv/bin/pip" install -q -r requirements.txt
+
+      - name: deploy/test.sh
+        run: deploy/test.sh "$GITHUB_WORKSPACE" "$RUNNER_TEMP/venv/bin/python"
