@@ -593,38 +593,12 @@ def follow(state, rows, now, new):
             new.append(r)
 
 
-def p_over(mu, line, phi):
-    """P(stat > line) for a count with mean mu and variance phi * mu (negative binomial; Poisson when phi <= 1).
-    A whole-number line gives P(over | no push), as a devigged two-way price does."""
-    import math
-    k = math.floor(line)
-    if phi <= 1.0001:
-        pm, step = math.exp(-mu), lambda j, pm: pm * mu / (j + 1)
-    else:
-        p, r = 1 / phi, mu / (phi - 1)
-        pm, step = p ** r, lambda j, pm: pm * (j + r) / (j + 1) * (1 - p)
-    cdf = 0.0
-    for j in range(k + 1):
-        cdf += pm
-        if j < k:
-            pm = step(j, pm)
-    over = max(0.0, 1 - cdf)
-    if line == k:  # push possible: cdf includes P(X = k) = pm
-        return over / max(1e-12, 1 - pm)
-    return over
+p_over = S.p_over  # the count model lives in stale_lines.py, which moves its own prop closes the same way
 
 
 def shift_fair(p0, l0, l1, stat):
     """Fair chance of over l1, given a fair chance p0 of over l0 for the same player and stat (see NB_DISP)."""
-    if l0 == l1:
-        return p0
-    if not 0.002 < p0 < 0.998:
-        return None
-    phi, lo, hi = NB_DISP.get(stat, 1.2), 1e-3, 150.0
-    for _ in range(80):  # P(over l0) rises with the mean: bisect for the mean that prices l0 at p0
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if p_over(mid, l0, phi) < p0 else (lo, mid)
-    return p_over((lo + hi) / 2, l1, phi)
+    return S.shift_fair(p0, l0, l1, NB_DISP.get(stat, 1.2))
 
 
 def close_fair_of(quotes, market, k, point):
@@ -908,9 +882,9 @@ def summary(rs):
     g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
     w, l, p = (sum(r["result"] == k for r in g) for k in ("win", "loss", "push"))
     units = sum(S._f(r.get("profit")) or 0 for r in g)
-    lc = [S._f(r.get("line_clv")) for r in rs]
+    lc = [S._f(r.get("line_clv")) for r in rs if r.get("result") != "void"]  # a void has no close that counts
     lc = [x for x in lc if x is not None]
-    clv = [S._f(r.get("clv")) for r in rs]
+    clv = [S.play_clv(r) for r in rs]
     clv = [x for x in clv if x is not None]
     lag = sorted((S.ts(r["first_seen"]) - S.ts(r["news_at"])) / 60 for r in rs if r.get("news_at") and r.get("first_seen"))
     return {"n": len(rs), "graded": len(g), "open": sum(not r.get("result") for r in rs),
@@ -932,7 +906,7 @@ BACKTEST = os.path.join(os.path.dirname(HERE), "research", "late_scratch", "summ
 
 def signal(rs):
     """Is it beating the close yet? CLV % and P/L per alert with 95% bands, verdicts as the stale scanner's."""
-    clv = [c for c in (S._f(r.get("clv")) for r in rs) if c is not None]
+    clv = [c for c in (S.play_clv(r) for r in rs) if c is not None]
     pl = [100 * S._f(r["profit"]) for r in rs if r.get("result") in ("win", "loss", "push") and S._f(r.get("profit")) is not None]
     c, p = S.ci95(clv), S.ci95(pl)
 
@@ -974,7 +948,7 @@ def view(now=None):
             by_before.setdefault(r["before"], []).append(r)
     started = [r for r in rows if S.ts(r["commence"]) <= now]  # their close is final
     import clv as C  # CLV by market on started games, flagged at C.FLAG_N plays with a close (Thomas, 2026-12-17)
-    cs = lambda g: C.stats([r.get("clv") for r in g if S.ts(r["commence"]) <= now])
+    cs = lambda g: C.stats([S.play_clv(r) for r in g if S.ts(r["commence"]) <= now])
     return {"running": running, "status": ST, "summary": summary(rows), "rows": rows[:1000], "triggers": trig,
             "signal": signal(started), "backtest": backtest(),
             "by_market": sorted([dict(market=k, clv=cs(v), **summary(v)) for k, v in by_mkt.items()],
