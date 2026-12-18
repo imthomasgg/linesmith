@@ -1,18 +1,38 @@
-"""READ-ONLY second review of the stale-lines props pipeline (closing price, CLV, grading, matching).
-It writes nothing under /srv/linesmith.
-  python props_review.py            on the server, plan only: inventory and the credit cost of the history pull
-  python props_review.py --go       on the server, everything: pulls every game's props 1 minute before its start from
-                                    the Odds API history (cached under /tmp/props_review_cache), re-grades from ESPN
-  python props_review.py --server   on the server, no Odds API key and no credits: inventory, a compact copy of the
-                                    prop rows (each line with a checksum), the ESPN re-grade and the shadow test
+"""READ-ONLY review of the stale-lines props pipeline: closing price, CLV, grading, matching (second review of the
+props CLV fix, pull requests 74 and 78, 2026-12-18). It writes nothing under the checkout; nothing running imports it.
+
+What it prints:
+1. Inventory of the started props (by sport, market, side, book, which second source agreed).
+2. When each stored close was last read before the start (a close read long before the start is frozen).
+3. Every close against the Odds API history 1 minute before the start (10 credits a market a game, cached under
+   /tmp/props_review_cache): A = FanDuel still quoted our number, B = FanDuel on another line (stale_lines.prop_close
+   moves it to ours), C = no FanDuel line for the player. Then the stored CLV against the corrected one, how much that
+   leans on the spread values (PROP_DISP), the count model against other books' prices at a neighbouring line, and
+   the same plays against each book's own close.
+4. Voids and grading: every graded prop graded again from a fresh ESPN box score, and why each void is void.
+5. The Pinnacle shadow test's closes.
+
+  python props_review.py            plan only: sections 1-2 and the credit cost of the history pull
+  python props_review.py --go       everything (refuses a pull above MAX_CREDITS)
+  python props_review.py --server   no Odds API key and no credits: sections 1-2, a compact copy of the prop rows
+                                    (each line with a checksum), then sections 4-5
   python props_review.py --import FILE --go
-                                    anywhere with ODDS_API_KEY: the history check on the rows copied by --server"""
-import csv, hashlib, json, math, os, sys, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
+                                    anywhere with ODDS_API_KEY: sections 1-3 on the rows copied by --server
+The key comes from ODDS_API_KEY, else /etc/linesmith.env. The log is read from this checkout's stale-lines/tracking
+(or LINESMITH=/path/to/checkout).
+
+Run of 2026-12-18 (212 props since 2026-12-13, 1,130 credits): 30 closes frozen 15+ min before the start (25 B, 5 C);
+average props CLV +2.64% stored, +2.74% with the fix (26 plays change, +3.01% to +3.89%); the same plays against
+Pinnacle's close +2.61%, Novig's +2.90%; stored closes within 0.3 points of the history where FanDuel kept our
+number; 178 graded props re-graded, no wrong results."""
+import csv, hashlib, json, os, sys, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
 from collections import defaultdict
 from datetime import datetime, timezone
 
 sys.dont_write_bytecode = True
-R = os.environ.get("LINESMITH", "/srv/linesmith")
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))  # the checkout this script sits in (research/props_clv_review/)
+R = os.environ.get("LINESMITH") or (ROOT if os.path.isdir(os.path.join(ROOT, "stale-lines")) else "/srv/linesmith")
 sys.path.insert(0, os.path.join(R, "stale-lines"))
 import stale_lines as S
 
@@ -20,70 +40,10 @@ MAX_CREDITS = 4000
 CACHE = "/tmp/props_review_cache"
 SK = {"NBA": "basketball_nba", "NHL": "icehockey_nhl", "NFL": "americanfootball_nfl"}
 BOOKS = "fanduel,draftkings,fanatics,pinnacle,novig"
-fair1 = S.fair1
 NOW = time.time()
 
-# ---- copied unchanged from pull request 74 (stale_lines.py at 3c4b0a2): the fix under review
-PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("NBA", "player_assists"): 1.15,
-             ("NBA", "player_threes"): 1.1,
-             ("NFL", "player_pass_yds"): 24.0, ("NFL", "player_pass_attempts"): 2.5, ("NFL", "player_pass_completions"): 1.8,
-             ("NFL", "player_pass_tds"): 1.0, ("NFL", "player_rush_yds"): 18.0, ("NFL", "player_reception_yds"): 20.0,
-             ("NFL", "player_receptions"): 1.1, ("NFL", "player_rush_reception_yds"): 20.0,
-             ("NHL", "player_shots_on_goal"): 1.1, ("NHL", "player_points"): 1.0, ("NHL", "player_assists"): 1.0,
-             ("NHL", "player_total_saves"): 1.4, ("NHL", "player_blocked_shots"): 1.2}
-
-
-def p_over(mu, line, phi):
-    """P(stat > line) for a count with mean mu and variance phi * mu (negative binomial; Poisson when phi <= 1).
-    A whole-number line gives P(over | no push), as a devigged two-way price does."""
-    import math
-    k = math.floor(line)
-    if phi <= 1.0001:
-        pm, step = math.exp(-mu), lambda j, pm: pm * mu / (j + 1)
-    else:
-        p, r = 1 / phi, mu / (phi - 1)
-        pm, step = p ** r, lambda j, pm: pm * (j + r) / (j + 1) * (1 - p)
-    cdf = 0.0
-    for j in range(k + 1):
-        cdf += pm
-        if j < k:
-            pm = step(j, pm)
-    over = max(0.0, 1 - cdf)
-    if line == k:  # push possible: cdf includes P(X = k) = pm
-        return over / max(1e-12, 1 - pm)
-    return over
-
-
-def shift_fair(p0, l0, l1, phi):
-    """Fair chance of over l1, given a fair chance p0 of over l0 for the same player and stat: the mean that prices
-    l0 at p0 (variance phi x mean), read at l1. None at the extremes."""
-    if l0 == l1:
-        return p0
-    if not 0.002 < p0 < 0.998:
-        return None
-    lo, hi = 1e-3, max(150.0, 3 * max(l0, l1) + 10)
-    for _ in range(80):  # P(over l0) rises with the mean: bisect for the mean that prices l0 at p0
-        mid = (lo + hi) / 2
-        lo, hi = (mid, hi) if p_over(mid, l0, phi) < p0 else (lo, mid)
-    return p_over((lo + hi) / 2, l1, phi)
-
-
-def prop_close(q, key, sport):
-    """(fair chance of a prop pick, the sharp's line it was read at) once the sharp no longer quotes our number: its
-    nearest two-way line for the same player and stat, moved to ours (shift_fair). (None, None) if there is none."""
-    mkt, player, pick, pt = key
-    phi = PROP_DISP.get((sport, mkt))
-    if phi is None or pt is None or pick not in ("Over", "Under"):
-        return None, None
-    near = sorted((k for k in q or {} if k[0] == mkt and k[1] == player and k[2] == "Over" and k[3] is not None),
-                  key=lambda k: (abs(k[3] - pt), k[3]))
-    for k in near:
-        f = fair1(q, k)
-        if f is not None:
-            o = shift_fair(f, k[3], pt, phi)
-            return (None, None) if o is None else (o if pick == "Over" else 1 - o, k[3])
-    return None, None
-
+# the fix under review (pull requests 74 and 78): the live code's own count model and spread values
+PROP_DISP, shift_fair, prop_close = S.PROP_DISP, S.shift_fair, S.prop_close
 
 
 def f_(v):
@@ -419,7 +379,7 @@ def main(go, server=False, imp=None):
         if f is not None:
             return "A", f, pt
         old = dict(PROP_DISP)
-        try:
+        try:  # PROP_DISP is the live module's own dict: scaled for the sensitivity rows, then put back
             for k in PROP_DISP:
                 PROP_DISP[k] = max(1.0, old[k] * mult)
             f, at = prop_close(q, key, r["sport"])
