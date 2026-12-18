@@ -41,6 +41,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   - game lines of the 4 main sports: every 20 s while the sport has a game within 3 h, 30 s within 12 h, else 60 s
     (FAST_TIERS; one call covers every game of the sport, so the cost is per sport, not per game);
   - props and the extra sports' game lines: every 60 s within HOT_HOURS (3 h) of the start, every 5 min before that;
+    NBA props every 30 s since 2026-12-18 (PROP_EVERY: our own wait was the largest measured part of the lateness);
   - the 5-minute poll reuses what the fast loop pulled (no second pull of the same lines) and takes back anything the
     fast loop hasn't refreshed in FAST_STALE seconds;
   - fewer than CREDIT_FLOOR credits left: back to the old cadence (game lines 60 s, the rest every 5 min).
@@ -127,6 +128,13 @@ FAST = True  # fast loop for game lines (Thomas, 2026-12-16), its own thread wit
 FAST_EVERY = 60  # slowest game-line cadence of the fast loop (and its whole cadence with few credits left)
 FAST_TIERS = [(3, 20), (12, 30)]  # hours to a sport's next start -> seconds between its game-line pulls (Thomas, 2026-12-17)
 HOT_HOURS, HOT_EVERY = 3, 60  # props and the extra sports' game lines: every 60 s within 3 h of the start
+# Hot props of these sports faster than HOT_EVERY (Thomas, 2026-12-18). The first night of the lateness measure
+# (lateness.py, 12 prop alerts): the fair price was about 9 s old and the alert took 0.2 s, but the previous pull was
+# 60 s back, so our own wait was the largest part of a typical 43 s; 5 of the first 10 alerted lines were gone by the
+# next pull. 30 s halves that wait. Not lower: the feed itself only looks at a book's props once a minute, so a
+# faster pull mostly re-reads the same prices. NBA only (86% of the plays): about 150k credits a month more
+# (4 credits a pull, 180 more pulls a game); NHL and NFL props would add about 290k.
+PROP_EVERY = {"basketball_nba": 30}
 FAST_TICK = 2       # the fast loop wakes this often and pulls whatever is due
 FAST_PASS = 10      # a pass stops starting pulls after this long, to refresh the board and status
 FAST_STALE = 180    # the 5-minute poll takes back what the fast loop hasn't refreshed in this long
@@ -1001,7 +1009,8 @@ def game_every(starts, now):
 
 
 def hot(start, now):
-    """True within HOT_HOURS of the start (and not short of credits): the fast loop pulls it every HOT_EVERY."""
+    """True within HOT_HOURS of the start (and not short of credits): the fast loop pulls it every HOT_EVERY
+    (props: PROP_EVERY for its sport)."""
     return FAST and not saver() and now < start <= now + HOT_HOURS * 3600
 
 
@@ -1020,7 +1029,7 @@ def fast_jobs(now):
     for sk, cfg in PROPS.items():
         for e in (EVENTS.get(sk) or (0, []))[1] or []:  # read every 5 minutes by poll() (fast_poll if it stops)
             if hot(ts(e["commence_time"]), now):
-                jobs.append((("prop", e["id"]), cfg["sport"], "prop", HOT_EVERY,
+                jobs.append((("prop", e["id"]), cfg["sport"], "prop", PROP_EVERY.get(sk, HOT_EVERY),
                              lambda sk=sk, e=e, cfg=cfg: get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks,
                                                              markets=",".join(cfg["markets"]), oddsFormat="american",
                                                              includeLinks="true")))
