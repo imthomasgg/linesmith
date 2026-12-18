@@ -1,5 +1,5 @@
 """Offline test for late_scratch (fake ESPN, fake Odds API, fake injury report, temp files)."""
-import os, sys, tempfile
+import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import stale_lines as S
 import late_scratch as L
@@ -213,6 +213,24 @@ L.process_news(st5, {}, sg, ctx["games"], NOW + 1400, ctx["teams"])
 n_calls = len(odds_calls)
 L.follow(st5, {}, NOW + 1400, [])
 assert len(odds_calls) == n_calls and st5["triggers"][0]["note"] == "no props snapshot from before the news", st5
+
+# a restart mid-window (a deploy): the line from before the news is kept with the scratch, so the minutes left still alert
+L.HIST.clear()
+L.add_snap("odds1", NOW + 1500, S.quotes(ev(10.5, 10.5), "prop"))
+st6 = {"espn": {}, "report": {}, "report_teams": {}, "report_urls": [], "triggers": [], "init": {}}
+L.process_news(st6, {}, sg, ctx["games"], NOW + 1560, ctx["teams"])
+rows6, new6 = {}, []
+LIVE["ev"] = ev(10.5, 13.5, 4.5)  # FanDuel moved points; DraftKings has assists up a point
+L.follow(st6, rows6, NOW + 1560, new6)
+assert [r["market"] for r in new6] == ["player_points"], new6
+st6 = json.loads(json.dumps(st6))  # restart: the state from disk, no snapshots in memory
+L.HIST.clear()
+LIVE["ev"] = ev(10.5, 13.5)  # DraftKings assists back at 3.5
+new6 = []
+L.follow(st6, rows6, NOW + 1620, new6)
+assert [(r["market"], r["pre_point"], r["pre_at"]) for r in new6] == [("player_assists", 3.5, S.iso(NOW + 1500))], new6
+L.follow(st6, rows6, NOW + 1560 + L.FOLLOW_MIN * 60 + 5, [])
+assert "pre" not in st6["triggers"][0]  # dropped once the window is over
 
 # official report: a player turning Out fires only if his team was already listed earlier that day
 REP1 = ["Injury Report: 12/16/26 05:30 PM\nGame Date Game Time Matchup Team Player Name Current Status Reason\n"

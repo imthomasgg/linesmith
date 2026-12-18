@@ -558,12 +558,19 @@ def follow(state, rows, now, new):
     for t in state["triggers"]:
         if not (t.get("starter") and t.get("event_id") and t.get("teammates")):
             continue
-        if now > S.ts(t["until"]) or now >= S.ts(t["commence"]) or now - t.get("last_fetch", 0) < FOLLOW_EVERY - 5:
+        if now > S.ts(t["until"]) or now >= S.ts(t["commence"]):
+            t.pop("pre", None)  # the baseline kept for a restart: no longer needed
+            continue
+        if now - t.get("last_fetch", 0) < FOLLOW_EVERY - 5:
             continue
         pre_t, pre = pre_lines(t["event_id"], S.ts(t["detected"]) - 1)
+        if pre_t is None and t.get("pre"):  # restarted since the news (HIST is only in memory): the baseline kept below
+            pre_t, pre = t["pre"][0], {(b, k, m): (pt,) for b, k, m, pt in t["pre"][1]}
         if pre_t is None:  # nothing to tell a move from, so no alert is possible: don't pay for a fetch
             t["note"] = "no props snapshot from before the news"
             continue
+        ks = {x["k"] for x in t["teammates"]}
+        t.setdefault("pre", [pre_t, [[b, k, m, v[0]] for (b, k, m), v in pre.items() if k in ks]])
         t["last_fetch"] = now
         if t["event_id"] not in got:
             got[t["event_id"]] = fetch_event(t["event_id"], now)
@@ -946,7 +953,7 @@ def view(now=None):
     now = now or time.time()
     rows = sorted(load_rows().values(), key=lambda r: r["first_seen"], reverse=True)
     st = load_state()
-    trig = [{k: v for k, v in t.items() if k not in ("espn_game",)} for t in reversed(st["triggers"][-60:])]
+    trig = [{k: v for k, v in t.items() if k not in ("espn_game", "pre")} for t in reversed(st["triggers"][-60:])]
     for t in trig:
         t["teammates"] = [{"player": x["player"], "n_without": x["n_without"], "min_with": x["min_with"],
                            "min_without": x["min_without"],
