@@ -1,0 +1,109 @@
+# A pull request that changes a file listed in .github/CODEOWNERS (the test script, the server's
+# update script and timer, these workflows) waits here until Thomas approves the "owner approval"
+# step in GitHub. Claude never approves it.
+# pull_request_target runs this file as it is on main, so a pull request can't change what it checks.
+# It never checks out or runs the pull request's code; it only reads the list of changed files.
+name: guard-debug-prt-as-pr
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: debug-${{ github.event.pull_request.number }}
+  cancel-in-progress: true  # a new push needs a new approval
+
+jobs:
+  changes:
+    name: debug changed files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      touched: ${{ steps.match.outputs.touched }}
+    steps:
+      - name: Read CODEOWNERS on main and the pull request's changed files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$REPO/contents/.github/CODEOWNERS?ref=$GITHUB_SHA" -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/owners"
+          gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed"
+
+      - id: match
+        name: Does it change a protected file?
+        shell: python3 {0}
+        env:
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+        run: |
+          import os, sys
+          tmp = os.environ["RUNNER_TEMP"]
+          paths = []
+          for line in open(f"{tmp}/owners"):
+              line = line.split("#", 1)[0].strip()
+              if not line:
+                  continue
+              p = line.split()[0]
+              if any(c in p for c in "*?[]!\\"):
+                  sys.exit(f"CODEOWNERS line {p!r} uses a wildcard; this check only understands plain paths and folders")
+              paths.append(p.strip("/"))
+          if not paths:
+              sys.exit("CODEOWNERS on main lists no files")
+          changed = [f for f in open(f"{tmp}/changed").read().splitlines() if f]
+          hits = sorted({f for f in changed if any(f == p or f.startswith(p + "/") for p in paths)})
+          too_many = int(os.environ["CHANGED_FILES"]) >= 3000  # GitHub lists at most 3000 files
+          touched = bool(hits) or too_many
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"touched={'true' if touched else 'false'}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as s:
+              if touched:
+                  s.write("Changes protected files, so it needs Thomas's approval (owner approval):\n\n")
+                  s.write("".join(f"- `{f}`\n" for f in hits) or "- too many files to list\n")
+              else:
+                  s.write("No protected files changed.\n")
+          print("touched:", touched, hits)
+
+  owner-approval:
+    name: debug owner approval
+    needs: changes
+    if: needs.changes.outputs.touched == 'true'
+    runs-on: ubuntu-24.04
+    environment: owner-approval  # required reviewer: imthomasgg
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Confirm the approval came from a required reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # If the environment ever loses its reviewer, GitHub would start this job without asking. Fail instead.
+          n=$(gh api "repos/$REPO/environments/owner-approval" \
+                --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')
+          [ "${n:-0}" -ge 1 ] || { echo "The owner-approval environment has no required reviewer."; exit 1; }
+          echo "Approved by a required reviewer."
+
+  protected-files:
+    name: debug final
+    needs: [changes, owner-approval]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          TOUCHED: ${{ needs.changes.outputs.touched }}
+          APPROVAL: ${{ needs.owner-approval.result }}
+        run: |
+          if [ "$CHANGES" != success ]; then echo "Could not read which files changed ($CHANGES)."; exit 1; fi
+          if [ "$TOUCHED" = false ]; then echo "No protected files changed."; exit 0; fi
+          if [ "$APPROVAL" = success ]; then echo "Protected files changed and Thomas approved."; exit 0; fi
+          echo "Protected files changed without Thomas's approval ($APPROVAL)."; exit 1
