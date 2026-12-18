@@ -511,6 +511,39 @@ def main(go, server=False, imp=None):
         p = pairs[g]
         print(f"   {g:24s} {len(p):5d} {100 * sum(a for a, _ in p) / len(p):9.1f} {100 * sum(b for _, b in p) / len(p):9.1f}")
 
+    # the same plays against each book's own close: FanDuel is the reference for the flag AND for the stored close, so
+    # a second opinion on the close shows whether the edge is real or only FanDuel disagreeing with the rest
+    print("\n3f. CLV of the same plays against each book's close 1 minute before the start (our number, or its line moved to ours):")
+    print(f"   {'close taken from':22s} {'plays':>5s} {'exact':>5s} {'avg CLV':>8s} {'se':>5s} {'beat':>5s} | FanDuel-close CLV on the same plays (corrected)")
+    per = {}
+    for b in ("fanduel", "pinnacle", "novig", "draftkings", "fanatics"):
+        got = {}
+        for r in wc:
+            k, f, _ = closes(r, 1.0, b)
+            if f is not None:
+                got[r["id"]] = (clv_of(r, f), k)
+        per[b] = got
+        same = [fix(r) for r in wc if r["id"] in got]
+        print(f"   {b:22s} {len(got):5d} {sum(k == 'A' for _, k in got.values()):5d} {avg([c for c, _ in got.values()]):>8s} "
+              f"{se([c for c, _ in got.values()]):>5s} {beat([c for c, _ in got.values()]):>5s} | {avg(same):>8s}")
+    for name, bs in (("pinnacle + novig (mean)", ("pinnacle", "novig")), ("the book we bet at", None)):
+        vals, same = [], []
+        for r in wc:
+            src = bs or (r["book"],)
+            v = [per[b][r["id"]][0] for b in src if r["id"] in per.get(b, {})]
+            if v:
+                vals.append(sum(v) / len(v)); same.append(fix(r))
+        print(f"   {name:22s} {len(vals):5d} {'':5s} {avg(vals):>8s} {se(vals):>5s} {beat(vals):>5s} | {avg(same):>8s}")
+    mv = {"our way": [], "against us": [], "same line": [], "no line": []}
+    for r in wc:
+        q = snap.get(r["event_id"], ({}, None))[0].get(r["book"]) or {}
+        pt = round(float(r["point"]), 1)
+        ls = sorted((k[3] for k in q if k[0] == r["market"] and k[1] == r["player"] and k[2] == "Over" and k[3] is not None),
+                    key=lambda x: abs(x - pt))
+        d = None if not ls else (ls[0] - pt) * (1 if r["pick"] == "Over" else -1)
+        mv["no line" if d is None else "same line" if d == 0 else "our way" if d > 0 else "against us"].append(r)
+    print("   the bet book's own line 1 minute before the start: " + ", ".join(
+        f"{k} {len(v)} (FanDuel-close CLV {avg([fix(r) for r in v])})" for k, v in mv.items()))
     for part in (() if imp else (part4, part5)):
         try:
             part(props, started, wc, snap, closes, clv_of)
@@ -604,6 +637,8 @@ def part5(props, started, wc, snap, closes, clv_of):
         c = [r for r in rs if f_(r.get("clv")) is not None and r.get("close_at")]
         fz = [r for r in c if mins_frozen(r) > 15]
         eq = [r for r in c if abs(f_(r["clv"]) - f_(r["ev"])) < 0.011]
+        g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
+        rec = f"{sum(r['result'] == 'win' for r in g)}-{sum(r['result'] == 'loss' for r in g)}, {sum(f_(r.get('profit')) or 0 for r in g):+.2f}u"
         cov, kinds, old, new = 0, defaultdict(int), [], []
         for r in (c if closes else []):
             q = snap.get(r["event_id"], ({}, None))[0].get("pinnacle")
@@ -615,7 +650,7 @@ def part5(props, started, wc, snap, closes, clv_of):
             old.append(f_(r["clv"])); new.append(clv_of(r, f) if k == "B" else f_(r["clv"]))
         print(f"{role:8s} {len(rs):5d} {len(c):5d} {len(fz):7d} {len(eq):6d} {avg([f_(r['ev']) for r in rs]):>6s} {avg([f_(r['clv']) for r in c]):>10s} "
               f"{avg([f_(r['clv']) for r in c if r not in fz]):>9s} {avg([f_(r['clv']) for r in fz]):>11s} | "
-              f"{'':14s}{kinds['A']:4d} {kinds['B']:4d} {kinds['C']:4d} {cov:7d} {avg(old):>7s} {avg(new):>7s}")
+              f"{'':14s}{kinds['A']:4d} {kinds['B']:4d} {kinds['C']:4d} {cov:7d} {avg(old):>7s} {avg(new):>7s} | {rec}")
 
 
 if __name__ == "__main__":
