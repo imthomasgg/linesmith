@@ -159,7 +159,7 @@ finally:
 assert M.fav_side(E1, MK[B], T0) == "fav_maker_no" and M.fav_side(E1, MK[C], T0) == "fav_maker_no"
 for t in ("KXPOL-E1-D", "KXPOL-E1-F", "KXPOL-E1-Y", "KXPOL-E1-Z"):
     assert M.fav_side(E1, MK[t], T0) is None, t
-assert M.fav_side(E1, MK["KXPOL-E1-Y"], T0 + 40 * 86400) == "fav_maker_no"  # within a year of its close: in
+assert M.fav_side(E1, MK["KXPOL-E1-Y"], T0 + 345 * 86400) == "fav_maker_no"  # within 60 days of its close: in
 assert M.fav_side(PAGE1["events"][1], MK["KXNBAX-E2-A"], T0) is None  # Sports
 assert M.fav_side(PAGE1["events"][2], MK["KXELEC-E6-A"], T0) is None  # Elections
 assert M.fav_side(E1, dict(MK[B], mve_collection_ticker="KXMVE"), T0) is None  # multivariate combo
@@ -474,3 +474,14 @@ v = M.view()
 assert [x[1] for x in v["settled"]] and abs(sum(x[2] for x in v["settled"]) - (v["risk"]["pl"] + v["ndx_hourly"]["all"]["pl"])) < 0.01, v["settled"]
 assert v["settled"] == sorted(v["settled"])
 print("settled ok")
+
+# ---- 60-day close limit: a resting longshot bid whose market closes later is cancelled (fills kept); a near one stays
+far = dict(id="fav_maker_no|FAR", strategy="fav_maker_no", ticker="FAR", status="resting", qty="3", filled="1", opt_filled="1",
+           last_check=iso(T0), last_vol="5", last_mid="", close_time=iso(T0 + 200 * 86400), note="")
+near = dict(far, id="fav_maker_no|NEAR", ticker="NEAR", close_time=iso(T0 + 20 * 86400))
+rs = {r["id"]: r for r in (far, near)}
+mk2 = {t: {"ticker": t, "status": "active", "volume_fp": "5", "yes_bid_dollars": "0.04", "yes_ask_dollars": "0.06"} for t in ("FAR", "NEAR")}
+M.manage(rs, mk2, T0 + 3600, False, {"trades": 0, "t0": T0}, T0 + 3600, T0 + 3600)
+assert rs["fav_maker_no|FAR"]["status"] == "cancelled" and "60 days" in rs["fav_maker_no|FAR"]["note"] and rs["fav_maker_no|FAR"]["filled"] == "1"
+assert rs["fav_maker_no|NEAR"]["status"] == "resting"
+print("close cap ok")
