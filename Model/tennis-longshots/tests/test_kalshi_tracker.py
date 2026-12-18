@@ -73,3 +73,17 @@ assert r["result"] == "won", r
 c = 0.33 + 0.07 * 0.33 * 0.67
 assert abs(float(r["pl_next"]) - (1 - c) / c) < 1e-3, r
 print("ALL OK")
+
+# an order under 5 s old waits for the next cycle; it must still be read then, even if no later trade moves the volume
+K.CSV = os.path.join(tmp, "b2.csv")
+STATE["open"], STATE["result"] = True, None
+T = K.Tracker()
+T.cycle()  # seed
+STATE["A"].append(tr("young", time.time() - 2, "yes", 0.40, 3000))  # $1,200, about 2 s old at the next cycle
+STATE["vol"] = "3"
+T.cycle()
+assert T.rows == [], T.rows  # too fresh this cycle
+time.sleep(3.5)
+T.cycle()  # same volume as last cycle
+assert len(T.rows) == 1 and abs(T.rows[0]["usd"] - 1200) < 1e-6, T.rows
+print("ALL OK (fresh order read next cycle)")

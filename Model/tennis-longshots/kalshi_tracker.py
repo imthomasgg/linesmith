@@ -218,12 +218,13 @@ class Tracker:
         m = self.mk[ticker]
         now = time.time()
         # aggregate to orders (same second, same taker side); only trades at least 5 s old, the rest wait for next cycle
-        orders = []
+        orders, waiting = [], False
         for t in new:
             if t["trade_id"] in m["seen"]:
                 continue
             u = ts(t["created_time"])
             if not seed and u > now - 5:
+                waiting = True
                 continue
             m["seen"].add(t["trade_id"])
             yp, c, side = float(t["yes_price_dollars"]), float(t["count_fp"]), t["taker_side"]
@@ -270,6 +271,7 @@ class Tracker:
                    "first_of_match": first, "next_price": "", "next_time": "", "result": "", "pl_next": "", "pl_own": ""}
             self.rows.append(row)
             self.pending.append((row, ticker, on_yes, u))
+        return waiting  # True: some trades were too fresh and must be fetched again
 
     def reclassify(self):
         """Re-check each pre-match / unknown row against the latest OddsPapi fixtures (a real start often appears
@@ -441,8 +443,8 @@ class Tracker:
             if m.get("volume_fp") != x["vol"]:
                 tr = self.trades(t, min_ts=max(0, x["last_ts"] - 2), pages=5)
                 if tr is not None:
-                    self.on_trades(t, tr)
-                    x["vol"] = m.get("volume_fp")
+                    # trades left for the next cycle are already in this volume: fetch again even if it doesn't move
+                    x["vol"] = None if self.on_trades(t, tr) else m.get("volume_fp")
         self.fill_next()
         self.reclassify()
         self.fix_pre()
