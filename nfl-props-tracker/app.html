@@ -379,7 +379,7 @@ addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 const EP={nba:'/api/nba',kalshi:'/api/kalshi',stale:'/api/stale',km:'/api/kalshi_maker',scratch:'/api/scratch',clv:'/api/clv'};
 const NEED={threes:['nba'],live:['nba'],fade:['kalshi'],board:['stale'],log:['stale'],kalshi:['km'],scratch:['scratch'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
-async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null}catch(e){ERR[k]=String(e)}AT[k]=Date.now()}
+async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
  const ks=NEED[R.sub];busy++;spin();
  await Promise.all(ks.map(get));busy--;spin();
@@ -468,7 +468,8 @@ function chrome(){
  $('crumb').innerHTML=`<b>${ROUTES[R.s].label}</b> / ${ROUTES[R.s].subs.find(x=>x[0]===R.sub)[1]}`;
  $('title').textContent=SUBTITLE[R.sub];$('mtitle').textContent=ROUTES[R.s].label;
  const at=Math.max(0,...NEED[R.sub].map(k=>AT[k]||0));
- $('upd').textContent=$('mupd').textContent=at?'Updated '+tm(at):'Loading…';
+ const fail=NEED[R.sub].some(k=>ERR[k]);  // last refresh failed: say so, the page still shows the older data
+ $('upd').textContent=$('mupd').textContent=at?'Updated '+tm(at)+(fail?' · refresh failed':''):fail?'Could not load':'Loading…';
  const s=D.stale,n=D.nba,k=D.kalshi&&D.kalshi.nba,b=D.km,p=n&&n.props3;
  const row=(l,st,r)=>`<div class="r"><span style="display:flex;align-items:center"><i class="dot ${st}"></i>${l}</span><span>${r}</span></div>`;
  const fresh=t=>t&&(Date.now()-new Date(t))<20*60000;
