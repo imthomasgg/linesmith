@@ -8,6 +8,7 @@ stood (Thomas, 2026-12-18); the NBA 3s model already leaves players who didn't p
   line with each stat's usual spread (late_scratch.shift_fair), else the alert book's own close.
 - NBA 3s model: the no-vig closing probability at our line (nba-props/nbaprops/grade.py).
 - Live favourites: in-game bets have no close, so Kalshi's fair 5 minutes after the bet stands in for it.
+- Live props: the same, on our player and exact line (1 or 0 when the Kalshi market had already finished).
 - Spread fade: Kalshi = the last trade on the faded side before tip (our cost includes the +1c and the fee);
   FanDuel = FanDuel's last snapshot before tip, devigged, at our line.
 The Kalshi paper test is left out: its markets finish at the result, so their last price is the result itself.
@@ -19,7 +20,7 @@ import csv, os, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 NBA_PROPS = os.path.join(ROOT, "nba-props")
-TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py and nba_spread_fade.py live here
+TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba_live_props.py, nba_spread_fade.py
 FLAG_N = 100  # plays with a close before a market is judged
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
@@ -116,6 +117,19 @@ def live(now):
     return [market("NBA live favourites", "In-game moneyline", plays, "nba/live", "Kalshi fair 5 min later")] if plays else []
 
 
+def liveprops(now):
+    _path(TENNIS)
+    import nba_live_props as L
+    by = {}
+    for r in L.load_rows():
+        by.setdefault(r.get("stat") or "", []).append(
+            (None if _f(r.get("edge_5m")) is None or r.get("result") == "void" else 100 * _f(r["edge_5m"]),
+             _f(r.get("pl")) if r.get("result") in ("won", "lost") else None))
+    names = {"PTS": "points", "REB": "rebounds", "AST": "assists", "3PM": "threes"}
+    return [market("NBA live props", f"In-game {names.get(s, s)}", plays, "nba/lprops", "Kalshi fair 5 min later")
+            for s, plays in by.items()]
+
+
 def fade(now):
     _path(TENNIS)
     import nba_spread_fade as N
@@ -128,7 +142,7 @@ def fade(now):
 
 
 SOURCES = (("Stale lines", stale), ("Late scratch", scratch), ("NBA 3PT model", threes),
-           ("NBA live favourites", live), ("NBA spread fade", fade))
+           ("NBA live favourites", live), ("NBA live props", liveprops), ("NBA spread fade", fade))
 
 
 def scorecard(now=None):

@@ -174,6 +174,14 @@ class H(BaseHTTPRequestHandler):
                 v = nba_live_fav.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}", "rows": []}
+            try:  # NBA live player props vs Kalshi paper log (paper only)
+                import tennis
+                if tennis.DIR not in sys.path:
+                    sys.path.insert(0, tennis.DIR)
+                import nba_live_props
+                v["live_props"] = nba_live_props.view()
+            except Exception as e:
+                v["live_props"] = {"error": f"{type(e).__name__}: {e}", "rows": []}
             try:  # NBA 3s main-line paper test (experiment row 9)
                 if NBA_PROPS not in sys.path:
                     sys.path.insert(0, NBA_PROPS)
@@ -311,6 +319,10 @@ if __name__ == "__main__":
             import nba_live_fav; nba_live_fav.start()
         except Exception as e:
             print(f"nba_live_fav not started: {e}")
+        try:  # NBA live player props vs Kalshi paper log (Thomas, 2026-12-18): 4 credits a live game a minute
+            import nba_live_props; nba_live_props.start()
+        except Exception as e:
+            print(f"nba_live_props not started: {e}")
         try:  # NBA 3s main-line paper test (Thomas, 2026-12-12): nightly run at 09:30 ET in its own process
             if NBA_PROPS not in sys.path:
                 sys.path.insert(0, NBA_PROPS)

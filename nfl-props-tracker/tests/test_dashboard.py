@@ -23,10 +23,12 @@ def strict(body):  # what JSON.parse in the browser accepts
 nan, inf = float("nan"), float("inf")
 # the NBA live favourites tracker and the 3s paper test, as the handler imports them
 sys.modules["nba_live_fav"] = types.SimpleNamespace(view=lambda: {"rows": [{"pl": 1.5, "edge": nan}], "avg_edge": nan, "n": 3})
+sys.modules["nba_live_props"] = types.SimpleNamespace(view=lambda: {"rows": [], "roi": nan, "by_stat": {"PTS": {"roi": inf}}})
 sys.modules["paper_view"] = types.SimpleNamespace(view=lambda: {"summary": {"avg_clv": nan, "logloss_model": inf, "bets": 2},
                                                                     "variants": [{"key": "blend25", "summary": {"z": -inf}}]})
 v = strict(get("/api/nba"))
 assert v["avg_edge"] is None and v["rows"] == [{"pl": 1.5, "edge": None}] and v["n"] == 3, v
+assert v["live_props"] == {"rows": [], "roi": None, "by_stat": {"PTS": {"roi": None}}}, v["live_props"]
 assert v["props3"]["summary"] == {"avg_clv": None, "logloss_model": None, "bets": 2}, v["props3"]
 assert v["props3"]["variants"][0]["summary"]["z"] is None
 

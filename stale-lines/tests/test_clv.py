@@ -6,10 +6,11 @@ import clv as C
 import stale_lines as S
 import late_scratch as L
 C._path(C.NBA_PROPS); C._path(C.TENNIS)
-import paper_view as P, nba_live_fav as F, nba_spread_fade as N
+import paper_view as P, nba_live_fav as F, nba_spread_fade as N, nba_live_props as LP
 
 tmp = tempfile.mkdtemp()
-S.TRACK = L.TRACK = F.TRACK = N.TRACK = tmp
+S.TRACK = L.TRACK = F.TRACK = N.TRACK = LP.TRACK = tmp
+LP.CSV = os.path.join(tmp, "lp.csv")
 S.LOG_CSV, S.BOARD, S.LOG, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "o.csv", "d.csv"))
 L.CSV, F.CSV, N.CSV = (os.path.join(tmp, f) for f in ("a.csv", "lf.csv", "sf.csv"))
 P.PAPER = tmp
@@ -68,6 +69,12 @@ with open(F.CSV, "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=F.COLS); w.writeheader()
     w.writerows([{"edge_5m": 0.06, "result": "won", "pl": 0.3}, {"edge_5m": "", "result": "", "pl": ""}])
 
+# ---- live props: by stat, Kalshi's fair 5 min later; "-" (no quote) and a void have no CLV
+with open(LP.CSV, "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=LP.COLS); w.writeheader()
+    w.writerows([{"stat": "PTS", "edge_5m": 0.05, "result": "won", "pl": 1.1}, {"stat": "PTS", "edge_5m": "-", "result": "lost", "pl": -1.0},
+                 {"stat": "REB", "edge_5m": 0.5, "result": "void", "pl": 0.0}])
+
 # ---- spread fade: one bet at both venues
 with open(N.CSV, "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=N.COLS); w.writeheader()
@@ -96,10 +103,13 @@ assert th["clv"]["n"] == 2 and th["clv"]["mean"] == 1.5 and th["units"] == 0.2 a
 assert not any(m["market"].startswith("3s, calibration") for m in v["markets"])
 lf = M[("NBA live favourites", "In-game moneyline")]
 assert lf["plays"] == 2 and lf["clv"]["n"] == 1 and lf["clv"]["mean"] == 6.0 and lf["graded"] == 1, lf
+lp = M[("NBA live props", "In-game points")]
+assert lp["plays"] == 2 and lp["clv"]["n"] == 1 and lp["clv"]["mean"] == 5.0 and lp["graded"] == 2 and lp["units"] == 0.1, lp
+assert lp["tab"] == "nba/lprops" and M[("NBA live props", "In-game rebounds")]["clv"]["n"] == 0
 assert M[("NBA spread fade", "Fade at Kalshi")]["clv"]["mean"] == 18.23
 assert M[("NBA spread fade", "Fade at FanDuel")]["clv"]["mean"] == -4.42
 assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": len(v["markets"]) - 2}, v["count"]
-assert v["with_close"] == 120 + 110 + 30 + 1 + 2 + 1 + 2 and v["flag_n"] == 100
+assert v["with_close"] == 120 + 110 + 30 + 1 + 2 + 1 + 1 + 2 and v["flag_n"] == 100
 
 # the stale-lines and late-scratch tabs carry the same CLV status per market
 sv = S.view(now=NOW)
