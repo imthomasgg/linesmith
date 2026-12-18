@@ -125,6 +125,11 @@ tr:last-child td{border-bottom:0}
 tbody tr:hover td{background:color-mix(in srgb,var(--acc) 4%,transparent)}
 th.n,td.n{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 td.n{font-size:12.5px}
+td.w{white-space:normal;min-width:140px}
+/* a table marked cq folds its .wd columns into the .nar sub-lines when it is too narrow to show them on one line */
+.tbl.cq{container-type:inline-size}.tbl .nar,.tbl .nar2{display:none}
+@container (max-width:1750px){.tbl .wd{display:none}.tbl .nar{display:block}}
+@container (max-width:1300px){.tbl .wd2{display:none}.tbl .nar2{display:block}.tbl th,.tbl td{padding-left:8px;padding-right:8px}}
 td .t2{display:block;font-size:11.5px;color:var(--mute);white-space:normal;max-width:360px}
 tr.sel td{background:color-mix(in srgb,var(--acc) 7%,transparent)}
 tr.click{cursor:pointer}
@@ -234,7 +239,7 @@ tr.click{cursor:pointer}
  body{background-image:repeating-linear-gradient(180deg,transparent 0 31px,color-mix(in srgb,var(--ink) 3.5%,transparent) 31px 32px);background-size:auto;background-attachment:scroll}
  .app{grid-template-columns:252px 1fr}
  .side{background:var(--bg);backdrop-filter:none;border-right:0;padding:24px 14px 18px;gap:18px}
- .main{border-left:1px solid var(--line);padding:30px 36px 40px}
+ .main{border-left:1px solid var(--line);padding:30px 36px 40px;max-width:none}
  .brand{gap:9px;padding:0 6px}.mark{width:24px;height:24px}.word b{font-size:20px}
  .brand-sub{display:block;font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--mute);padding:0 6px;margin-top:-8px}
  #sidenav{gap:16px!important}
@@ -420,7 +425,7 @@ const badge=(t,c)=>`<span class="badge ${c||''}">${t}</span>`;
 const resCls=r=>r==='win'||r==='won'||r===1||r==='1'?'win':r==='loss'||r==='lost'||r===0||r==='0'?'loss':(r===''||r==null)?'open':'';
 function table(cols,rows,o={}){
  if(!rows.length)return empty(o.empty||'Nothing here yet.');
- return `<div class="tbl"${o.h?` style="max-height:${o.h}"`:''}><table><thead><tr>${cols.map(c=>`<th class="${c[2]||''}"${c[3]?` title="${c[3]}"`:''}>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr${o.row?o.row(r,i):''}>${cols.map(c=>`<td class="${c[2]||''}">${c[1](r,i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
+ return `<div class="tbl${o.cls?' '+o.cls:''}"${o.h?` style="max-height:${o.h}"`:''}><table><thead><tr>${cols.map(c=>`<th class="${c[2]||''}"${c[3]?` title="${c[3]}"`:''}>${c[0]}</th>`).join('')}</tr></thead><tbody>${rows.map((r,i)=>`<tr${o.row?o.row(r,i):''}>${cols.map(c=>`<td class="${c[2]||''}">${c[1](r,i)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`}
 function slip(x){return `<div class="slip ${x.c||''}"><div class="hd"><div class="meta"><span>${x.meta}</span>${x.badge||''}</div>
  <div class="main2"><div class="who">${x.who}</div><div class="px">${x.px??''}</div></div>${(x.sub||[]).filter(Boolean).map(s=>`<div class="sub">${s}</div>`).join('')}</div>
  ${x.chips&&x.chips.filter(Boolean).length?`<div class="ft">${x.chips.filter(Boolean).join('')}</div>`:''}</div>`}
@@ -555,16 +560,16 @@ function fade(){
 /* Stale lines: shared */
 const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads'||r.market==='alternate_spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals'||r.market==='alternate_totals')return `${r.pick} ${pt}`;return r.pick};
 const slA=r=>r.link?`<a class="lnk" href="${r.link}" target="_blank" rel="noopener">${slPick(r)}</a>`:slPick(r);
-const slAgree=(c,N,short)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`${N[b]||b} ${c[b]>0?'<span class="yes">✓</span>':'<span class="no">✗</span>'}${short?'':` <span class="mute num">${c[b]>0?'+':''}${c[b]}%</span>`}`).join(' · '):'<span class="mute">no second source</span>'};
+const slAgree=(c,N,short)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`<span style="white-space:nowrap">${N[b]||b} ${c[b]>0?'<span class="yes">✓</span>':'<span class="no">✗</span>'}${short?'':` <span class="mute num">${c[b]>0?'+':''}${c[b]}%</span>`}</span>`).join(' · '):'<span class="mute">no second source</span>'};
 const spt=s=>`<span class="sp">${s}</span>`;
 
 function board(){
- const v=D.stale;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);
+ const v=D.stale;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);if(v.markets)Object.assign(SLM,v.markets);
  const N=v.names||{},st=v.status||{},s=v.summary||{},b=v.board||[],g=v.signal,pc=x=>E(x)?'–':(x>0?'+':'')+(+x).toFixed(1)+'%';
  const head=lede(paper(),pill(v.running,'Scanner running','Scanner not running'),st.last_poll?`<span>Last poll ${wd(st.last_poll)} <span class="mute">(${ago(st.last_poll)})</span></span>`:'<span>No poll yet</span>',st.credits_used_poll!=null?`<span class="num">${st.credits_used_poll} credits that poll</span>`:'',st.credits_left!=null?`<span class="num">${st.credits_left.toLocaleString()} credits left</span>`:'',st.credits_month!=null?`<span class="num" title="All Odds API use on the key, last ${st.credits_window_h} h">${st.credits_day.toLocaleString()} credits a day (${(st.credits_month/1e6).toFixed(2)}M a month)</span>`:'',st.error?`<span class="err">Failed: ${st.error}</span>`:'');
  const sig=g?`<h2>Is it a real edge yet?</h2><div class="panel" style="padding:4px 16px">${meter('CLV vs sharp close','The main test.',g.clv,g.clv_verdict,g.target,1)}${meter('P/L per flag (ROI)','Much noisier: expect 1,000+ graded flags.',g.pl,g.pl_verdict,g.target,0)}</div><div class="note">The band is the mean ± 1.96 standard errors, in %. The scanner is a reliable signal once the CLV band's lower bound is above 0 with ${g.target}+ flags.</div>`:'';
  const ML=s.median_life||27;
- const live=wide()?table([['Pick',r=>`<b>${slA(r)}</b>${r.repeat?' '+badge('logged'):''}<span class="t2">${spt(r.sport)}${r.game} · ${SLM[r.market]||r.market}</span>${cool(life(r,ML).f)}`],['EV',r=>heat(r.ev),'n'],['Price',r=>`<b>${odds(r.price)}</b>`,'n'],['Playable to',r=>odds(r.playable_to),'n','Worst price that still clears the flag bar'],['Fair',r=>`${odds(r.fair_odds)} <span class="mute">${r.fair}%</span>`,'n'],['Book',r=>N[r.book]||r.book],['Start',r=>`<span class="num">${wd(r.commence)}</span><span class="t2 num" style="color:var(--acc)" title="Flagged ${wd(r.first_seen)}">struck ${ago(r.first_seen)}</span>`],['Second source',r=>slAgree(r.confirm,N)],['Book / sharp',r=>`<span class="mute">${r.book_age} / ${r.sharp_age}m</span>`,'n','Minutes since each price last changed']],b,{row:()=>' class="strike"',empty:'No stale lines right now. The scanner polls every 60 seconds.'})
+ const live=wide()?table([['Pick',r=>`<b>${slA(r)}</b>${r.repeat?' '+badge('logged'):''}<span class="t2">${spt(r.sport)}${r.game} · ${SLM[r.market]||r.market}</span>${cool(life(r,ML).f)}`],['EV',r=>heat(r.ev),'n'],['Price',r=>`<b>${odds(r.price)}</b>`,'n'],['Playable to',r=>odds(r.playable_to),'n','Worst price that still clears the flag bar'],['Fair',r=>`${odds(r.fair_odds)} <span class="mute">${r.fair}%</span>`,'n'],['Book',r=>N[r.book]||r.book],['Start',r=>`<span class="num">${wd(r.commence)}</span><span class="t2 num" style="color:var(--acc)" title="Flagged ${wd(r.first_seen)}">struck ${ago(r.first_seen)}</span>`],['Second source',r=>slAgree(r.confirm,N),'w'],['Book / sharp',r=>`<span class="mute">${r.book_age} / ${r.sharp_age}m</span>`,'n','Minutes since each price last changed']],b,{row:()=>' class="strike"',empty:'No stale lines right now. The scanner polls every 60 seconds.'})
   :b.length?`<div class="slips">${b.map(r=>slip({c:'hot',meta:`${r.sport} · ${wd(r.commence)} · ${SLM[r.market]||r.market}`,badge:badge('+'+(+r.ev).toFixed(1)+'% EV','hot'),who:slA(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book}${r.repeat?' · already logged':''} · ${r.game}</div>`,px:odds(r.price),
    chips:[chip('to '+odds(r.playable_to)),chip(`fair ${odds(r.fair_odds)} (${r.fair}%)`),chip(slAgree(r.confirm,N,1)),chip(`upd ${r.book_age}m`)]})).join('')}</div>`:empty('No stale lines right now.');
  const F=v.flag_n||100,bnd=c=>c&&!E(c.lo)?`<span class="mute num">${c.lo.toFixed(2)} to ${c.hi.toFixed(2)}</span>`:'–';
@@ -583,14 +588,14 @@ let LQ='',LS='All',LN=150;
 function logq(v){LQ=v;LN=150;render()}
 function logs(v){LS=v;LN=150;render()}
 function log(){
- const v=D.stale;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);
+ const v=D.stale;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);if(v.markets)Object.assign(SLM,v.markets);
  const N=v.names||{},L=v.logged_summary||{},all=v.recent||[];
  const sports=['All',...new Set(all.map(r=>r.sport))],q=LQ.toLowerCase();
  const rows=all.filter(r=>(LS==='All'||r.sport===LS)&&(!q||[r.game,r.player,r.pick,N[r.book]||r.book,SLM[r.market]||r.market,r.result].join(' ').toLowerCase().includes(q)));
  const M=v.month||{},T=v.today||{};
  const shown=rows.slice(0,LN);
  const res=r=>r.result?badge(r.result,resCls(r.result))+(r.actual!==''&&r.actual!=null?` <span class="mute num">(${+r.actual})</span>`:''):badge('Open','open');
- const list=wide()?table([['Flagged',r=>`<span class="num mute">${wd(r.first_seen)}</span>`],['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Game',r=>spt(r.sport)+r.game],['Market',r=>SLM[r.market]||r.market],['Pick',r=>`<b>${slA(r)}</b>`],['Book',r=>N[r.book]||r.book],['Price',r=>odds(+r.price),'n'],['Playable to',r=>odds(r.playable_to),'n'],['Fair',r=>r.fair?(100*r.fair).toFixed(1)+'%':'–','n'],['EV',r=>sg(+r.ev),'n'],['Best EV',r=>sg(+r.best_ev),'n'],['Polls',r=>r.polls,'n'],['Second source',r=>slAgree(r.confirm,N)],['Close fair',r=>r.close_fair?(100*r.close_fair).toFixed(1)+'%':'–','n'],['CLV',clvCell,'n','Close fair x price first flagged - 1 (grey = so far, final at the start)'],['Result',res],['Units',r=>E(r.profit)?'–':sg(+r.profit,2),'n']],shown,{empty:all.length?'No logged lines match that filter.':'Nothing flagged yet.'})
+ const list=wide()?table([['Flagged',r=>`<span class="num mute">${wd(r.first_seen)}</span>`,'wd'],['Start',r=>`<span class="num">${wd(r.commence)}</span><span class="t2 nar num" style="white-space:nowrap">flagged ${wd(r.first_seen)}</span>`],['Game',r=>spt(r.sport)+r.game,'w wd'],['Market',r=>SLM[r.market]||r.market,'wd'],['Pick',r=>`<b>${slA(r)}</b><span class="t2 nar">${spt(r.sport)}${r.game} · ${SLM[r.market]||r.market}</span>`,'w'],['Book',r=>N[r.book]||r.book],['Price',r=>odds(+r.price),'n'],['Playable to',r=>odds(r.playable_to),'n'],['Fair',r=>r.fair?(100*r.fair).toFixed(1)+'%':'–','n'],['EV',r=>sg(+r.ev)+`<span class="t2 nar2 num" style="white-space:nowrap">best ${sg(+r.best_ev)}</span>`,'n'],['Best EV',r=>sg(+r.best_ev),'n wd2'],['Polls',r=>r.polls,'n wd2'],['Second source',r=>slAgree(r.confirm,N),'w'],['Close fair',r=>r.close_fair?(100*r.close_fair).toFixed(1)+'%':'–','n'],['CLV',clvCell,'n','Close fair x price first flagged - 1 (grey = so far, final at the start)'],['Result',res],['Units',r=>E(r.profit)?'–':sg(+r.profit,2),'n']],shown,{cls:'cq',empty:all.length?'No logged lines match that filter.':'Nothing flagged yet.'})
   :shown.length?`<div class="slips">${shown.map(r=>slip({c:r.result?resCls(r.result):'open',meta:`${r.sport} · ${wd(r.commence)} · ${SLM[r.market]||r.market}`,badge:r.result?badge(r.result,resCls(r.result)):badge('Open','open'),who:slA(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book} · ${r.game}</div>`,px:odds(+r.price),
    chips:[chip('to '+odds(r.playable_to)),chip('EV '+(+r.ev).toFixed(1)+'%','g'),clvChip(r),!E(r.profit)?chipv('',(+r.profit>0?'+':'')+(+r.profit).toFixed(2)+'u'):'',r.actual!==''&&r.actual!=null?chip('actual '+(+r.actual)):'',chip(slAgree(r.confirm,N,1))]})).join('')}</div>`:empty(all.length?'No logged lines match that filter.':'Nothing flagged yet.');
  return lede(paper(),`<span>Each play logged once, the first time it hit; later hits at other books or numbers are not logged.</span>`)
