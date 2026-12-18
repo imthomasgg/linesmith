@@ -33,7 +33,7 @@ T0 = S.ts("2026-12-17T12:00:00Z")  # a Thursday, 7 am ET
 CLK = [T0]
 M.clock = lambda: CLK[0]
 iso = S.iso
-CL = iso(T0 + 30 * 86400)
+CL = iso(T0 + 86400)
 
 
 def mk(tk, b, a, vol=5000, status="active", **kw):
@@ -50,6 +50,8 @@ def ev(et, cat, ms):
 SERIES = {"KXPOL": ("one_off", "quadratic", 1, 500000, "Politics"),
           "KXFEE": ("custom", "quadratic_with_maker_fees", 1, 3000, "Companies"),
           "KXWEEKLY": ("weekly", "quadratic", 1, 900000, "Economics"),
+          "KXBTCD": ("hourly", "quadratic", 1, 900000, "Crypto"),
+          "KXWX": ("daily", "quadratic", 1, 900000, "Crypto"),
           "KXTHIN": ("one_off", "quadratic", 1, 500, "Politics"),
           "KXNBAX": ("one_off", "quadratic", 1, 900000, "Sports"),
           "KXELEC": ("one_off", "quadratic", 1, 900000, "Elections"),
@@ -67,7 +69,9 @@ E1 = ev("KXPOL-E1", "Politics", [
 PAGE1 = {"cursor": "p2", "events": [
     E1, ev("KXNBAX-E2", "Sports", [mk("KXNBAX-E2-A", 0.06, 0.08)]),       # Sports: skipped before any lookup
     ev("KXELEC-E6", "Elections", [mk("KXELEC-E6-A", 0.06, 0.08)]),        # Elections: skipped before any lookup
-    ev("KXWEEKLY-E3", "Economics", [mk("KXWEEKLY-E3-A", 0.06, 0.08)]),    # recurring series: no
+    ev("KXWEEKLY-E3", "Economics", [mk("KXWEEKLY-E3-A", 0.06, 0.08)]),    # recurring weekly, closes within 48 h: yes
+    ev("KXBTCD-E4", "Crypto", [mk("KXBTCD-E4-A", 0.06, 0.08)]),           # hourly series: no
+    ev("KXWX-E5", "Crypto", [mk("KXWX-E5-A", 0.06, 0.08)]),               # recurring Crypto: no
     ev("KXTHIN-E4", "Politics", [mk("KXTHIN-E4-A", 0.06, 0.08)])]}        # series volume under 1,000: no
 PAGE2 = {"cursor": "", "events": [ev("KXFEE-E5", "Companies", [mk(f"KXFEE-E5-M{i}", 0.08, 0.09) for i in range(1, 5)])]}
 CL30, CL60 = iso(T0 + 30 * 3600), iso(T0 + 60 * 3600)
@@ -159,7 +163,7 @@ finally:
 assert M.fav_side(E1, MK[B], T0) == "fav_maker_no" and M.fav_side(E1, MK[C], T0) == "fav_maker_no"
 for t in ("KXPOL-E1-D", "KXPOL-E1-F", "KXPOL-E1-Y", "KXPOL-E1-Z"):
     assert M.fav_side(E1, MK[t], T0) is None, t
-assert M.fav_side(E1, MK["KXPOL-E1-Y"], T0 + 40 * 86400) == "fav_maker_no"  # within a year of its close: in
+assert M.fav_side(E1, MK["KXPOL-E1-Y"], T0 + 399 * 86400) == "fav_maker_no"  # within 48 h of its close: in
 assert M.fav_side(PAGE1["events"][1], MK["KXNBAX-E2-A"], T0) is None  # Sports
 assert M.fav_side(PAGE1["events"][2], MK["KXELEC-E6-A"], T0) is None  # Elections
 assert M.fav_side(E1, dict(MK[B], mve_collection_ticker="KXMVE"), T0) is None  # multivariate combo
@@ -170,7 +174,7 @@ assert M.bid(MK[B], "no") == 0.92 and M.quote(MK[B]) == (0.06, 0.08, 0.07, 0.02)
 # ---- cycle 1: listing page 1 + the gas ladder + the LIP list
 p = M.run()
 rows = M.load()
-assert set(rows) == {f"fav_maker_no|{B}", f"fav_maker_no|{C}", f"gas_weekly|{G1}", f"gas_weekly|{G2}"}, set(rows)
+assert set(rows) == {f"fav_maker_no|{B}", f"fav_maker_no|{C}", "fav_maker_no|KXWEEKLY-E3-A", f"gas_weekly|{G1}", f"gas_weekly|{G2}"}, set(rows)
 b, c = rows[f"fav_maker_no|{B}"], rows[f"fav_maker_no|{C}"]
 assert b["side"] == "no" and float(b["price"]) == 0.92 and float(b["mid"]) == 0.07 and b["placed_at"] == iso(T0)
 assert c["side"] == "no" and float(c["price"]) == 0.8 and b["close_time"] == CL
@@ -241,8 +245,8 @@ assert m1["result"] == "loss" and float(m1["profit"]) == -91.15, m1
 assert g2["status"] == "cancelled" and g2["note"] == "market closed" and g2["result"] == "unfilled", g2
 rk = M.risk(rows)
 assert rk["pl"] == round(4.0 + 15.0 - 91.15, 2) and rk["bankroll"] == round(30000 + rk["pl"], 2)
-# two fav_maker_no orders still resting on KXFEE-E5 (no fills): their exposure is 100 x 91c + maker fee each
-assert abs(rk["open_exposure"] - 2 * 100 * 0.91 * (1 + 0.0175 * 0.09)) < 0.006, rk["open_exposure"]
+# two fav_maker_no orders still resting on KXFEE-E5 (no fills): 100 x 91c + maker fee each; plus the weekly one, 100 x 92c
+assert abs(rk["open_exposure"] - 2 * 100 * 0.91 * (1 + 0.0175 * 0.09) - 100 * 0.92) < 0.006, rk["open_exposure"]
 
 # ---- kill switch: a new qualifying market is blocked (no order, logged once), resting orders cancelled
 E1["markets"].append(mk("KXPOL-E1-G", 0.05, 0.06))
@@ -281,7 +285,7 @@ MK[B].update(yes_bid_dollars="0.0600", yes_ask_dollars="0.0800", no_bid_dollars=
 GAS[:] = [ev("KXAAAGASW-26DEC18", "Economics", [mk(G1, 0.85, 0.86, close_time=CL30), mk(G2, 0.08, 0.10, close_time=CL30)])]
 M.run()
 assert set(M.load()) == {f"gas_weekly|{G1}", f"gas_weekly|{G2}", f"fav_maker_no|{B}"}, set(M.load())
-assert M.BLOCKED == {f"fav_maker_no|{C}": "total cap"}, M.BLOCKED
+assert M.BLOCKED == {f"fav_maker_no|{C}": "total cap", "fav_maker_no|KXWEEKLY-E3-A": "total cap"}, M.BLOCKED
 
 # LIP list never read (Kalshi down): no new fav_maker_no bids, gas still placed
 M.ORDERS, M.STATE["cursor"], M.MARKET_CAP, M.BANKROLL = os.path.join(tmp, "o3.csv"), "", 0.01, 30000.0
@@ -322,7 +326,7 @@ bs = {x["strategy"]: x for x in v["by_strategy"]}
 assert v["paper"] and v["on"] and set(bs) == set(M.STRATS) and v["stop"] == "ok"
 assert bs["fav_maker_no"]["filled"] == 2 and bs["fav_maker_no"]["settled"] == 2 and bs["fav_maker_no"]["record"] == "1-1"
 assert bs["fav_maker_no"]["pl"] == round(4.0 - 91.15, 2) and bs["fav_maker_no"]["opt_filled"] == 2
-assert bs["fav_maker_no"]["orders"] == 5 and bs["fav_maker_no"]["fill_rate"] == 40.0
+assert bs["fav_maker_no"]["orders"] == 6 and bs["fav_maker_no"]["fill_rate"] == 33.3  # + the weekly bid, never filled
 assert bs["gas_weekly"]["record"] == "1-0" and bs["gas_weekly"]["roi"] == round(100 * 15 / 85, 1)
 assert v["all"]["orders"] == sum(x["orders"] for x in v["by_strategy"]) and v["all"]["open_exposure"] == 0
 json.dumps(v)
@@ -474,3 +478,14 @@ v = M.view()
 assert [x[1] for x in v["settled"]] and abs(sum(x[2] for x in v["settled"]) - (v["risk"]["pl"] + v["ndx_hourly"]["all"]["pl"])) < 0.01, v["settled"]
 assert v["settled"] == sorted(v["settled"])
 print("settled ok")
+
+# ---- 48-hour close limit: a resting longshot bid whose market closes later is cancelled (fills kept); a near one stays
+far = dict(id="fav_maker_no|FAR", strategy="fav_maker_no", ticker="FAR", status="resting", qty="3", filled="1", opt_filled="1",
+           last_check=iso(T0), last_vol="5", last_mid="", close_time=iso(T0 + 200 * 86400), note="")
+near = dict(far, id="fav_maker_no|NEAR", ticker="NEAR", close_time=iso(T0 + 86400))
+rs = {r["id"]: r for r in (far, near)}
+mk2 = {t: {"ticker": t, "status": "active", "volume_fp": "5", "yes_bid_dollars": "0.04", "yes_ask_dollars": "0.06"} for t in ("FAR", "NEAR")}
+M.manage(rs, mk2, T0 + 3600, False, {"trades": 0, "t0": T0}, T0 + 3600, T0 + 3600)
+assert rs["fav_maker_no|FAR"]["status"] == "cancelled" and "48 h" in rs["fav_maker_no|FAR"]["note"] and rs["fav_maker_no|FAR"]["filled"] == "1"
+assert rs["fav_maker_no|NEAR"]["status"] == "resting"
+print("close cap ok")

@@ -19,9 +19,13 @@ REPORT.md). Each order is tagged with its strategy, so results split:
   liquidity-reward program (LIP; +0.7% in the research), from the public GET /incentive_programs (status=active,
   type liquidity), cached in memory and refreshed every LIP_EVERY (1 h). Until that list has been read once, no new
   fav_maker_no bids are placed.
-  Scheduled-close cap: the market's scheduled close_time must be within CLOSE_CAP (365 days). This reads the close time
-  (the research never did), which is allowed for a live test: it only drops markets whose money would be tied up for
-  years (2030s elections and the like); it is not used to pick, order or cancel anything else.
+  Today and tomorrow only (Thomas, 2026-12-18: "I care about today and tomorrow", fast turnarounds; was 365 days, which
+  locked the $1,000 paper bankroll until 2027): the market's scheduled close_time must be within CLOSE_CAP (48 h), and
+  a resting bid whose market closes later than that is cancelled (its fills, if any, are kept and graded). To have
+  enough markets that close that soon, recurring series (daily, weekly, monthly...) count too, except hourly /
+  15-minute ones and the Crypto, Financials and Commodities categories, where the research found fast professional
+  makers and no edge. NOTE: the research's edge was measured on one-off markets at any horizon; this short-dated,
+  recurring-included version is untested, so the paper results are the test.
   Cancel: when the YES mid rises above NO_CANCEL (12c). The research's cancel test (tape subset) was neutral (+2.50% ->
   +2.57% hourly, +2.57% minute-checked): it neither helps nor hurts much; kept to cap stale exposure.
   At most EVENT_MAX orders per event. Candidates are taken in Kalshi's own listing order.
@@ -98,7 +102,8 @@ SKIP_CATS = {"Sports", "Elections"}
 ONE_OFF = {"one_off", "custom"}
 SERIES_MIN_VOL, MIN_VOL = 1000, 1000
 NO_MID_MAX, NO_CANCEL = 0.10, 0.12
-CLOSE_CAP = 365 * 86400
+CLOSE_CAP = 48 * 3600
+RECUR_SKIP, FAST = {"Crypto", "Financials", "Commodities"}, {"hourly", "fifteen_min"}
 LIP_EVERY, LIP_PAGES = 3600, 20
 STOP_N, STOP_RATE = 300, 0.05
 EVENT_MAX = 3
@@ -328,9 +333,11 @@ def fav_side(e, m, now):
 
 
 def one_off(m, s):
-    """The research's universe: one-off non-sports, non-election series with volume, a market with volume."""
-    return (bool(s) and s["frequency"] in ONE_OFF and s.get("category") not in SKIP_CATS
-            and s["volume"] >= SERIES_MIN_VOL and num(m.get("volume_fp")) >= MIN_VOL)
+    """The universe: non-sports, non-election series with volume and a market with volume; one-off series, or recurring
+    ones that aren't hourly / 15-minute or in RECUR_SKIP (since 2026-12-18, for today-and-tomorrow markets)."""
+    return (bool(s) and s.get("category") not in SKIP_CATS and s["volume"] >= SERIES_MIN_VOL
+            and num(m.get("volume_fp")) >= MIN_VOL
+            and (s["frequency"] in ONE_OFF or (s["frequency"] not in FAST and s.get("category") not in RECUR_SKIP)))
 
 
 def gas_side(m, now):
@@ -525,6 +532,8 @@ def manage(rows, mk, now, kill, budget, t_mk, upto):
             cancel(r, now, "market closed")
         elif r["strategy"] == "fav_maker_no" and r["last_mid"] > NO_CANCEL + 1e-9:
             cancel(r, now, f"mid above {round(100 * NO_CANCEL)}c")
+        elif r["strategy"] == "fav_maker_no" and r.get("close_time") and S.ts(r["close_time"]) - now > CLOSE_CAP:
+            cancel(r, now, f"closes after {round(CLOSE_CAP / 3600)} h")
 
 
 def grade_due(r, now):
