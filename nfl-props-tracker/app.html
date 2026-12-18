@@ -383,7 +383,7 @@ async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=awa
 async function refresh(force){
  const ks=NEED[R.sub];busy++;spin();
  await Promise.all(ks.map(get));busy--;spin();
- render();chrome();
+ render(1);chrome();
  if(!refresh.warm){refresh.warm=1;setTimeout(()=>Promise.all(Object.keys(EP).filter(k=>!(k in D)).map(get)).then(chrome),1200)}}
 function spin(){['rf1','rf2'].forEach(i=>{const b=document.getElementById(i);if(b)b.classList.toggle('spin',busy>0)})}
 setInterval(()=>{if(!document.hidden)refresh()},60000);
@@ -489,11 +489,14 @@ function cycleTheme(){const o=['auto','dark','light'];localStorage.ls_theme=o[(o
 applyTheme();
 
 /* ---------------------------------------------------------------- views */
-function render(){
+function render(keep){
  const el=$('view'),ks=NEED[R.sub];
  if(ks.some(k=>!(k in D))){el.innerHTML=ks.some(k=>ERR[k])?empty('Could not reach the server. Is it reachable over Tailscale?'):'<div class="skel"></div><div class="skel" style="height:300px"></div>';return}
  const ae=document.activeElement,fid=ae&&ae.id,sel=fid&&ae.selectionStart;
+ // a data refresh (keep) leaves open what the reader opened and keeps their place inside scrolling tables
+ const q=s=>[...el.querySelectorAll(s)],op=keep?q('details').map(d=>d.open):[],sc=keep?q('.tbl').map(t=>[t.scrollTop,t.scrollLeft]):[];
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+e.message);console.error(e)}
+ if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
 const VIEWS={threes,live,fade,board,log,kalshi,scratch,clv:clvv};
 
