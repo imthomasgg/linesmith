@@ -21,7 +21,7 @@ for k in ("KALSHI_NEW_DIGEST", "KALSHI_NEW_WEBHOOK", "STALE_DAILY_WEBHOOK", "DIS
 src = open(W.__file__.replace(".pyc", ".py")).read()
 for bad in ("method=", "POST", "DELETE", "data=", "KALSHI-ACCESS", "private_key", "Authorization", "api_key", "urlopen"):
     assert bad not in src, bad
-assert (W.TAKE_EDGE, W.TAKE_QTY, W.EVENT_TAKES, W.BAR_EDGE, W.BAR_N, W.CHECKPOINT) == (0.10, 5, 2, 0.03, 200, "2027-01-09")
+assert (W.TAKE_EDGE, W.TAKE_QTY, W.EVENT_TAKES, W.BAR_EDGE, W.BAR_N, W.FUTILE_N, W.CHECKPOINT) == (0.10, 5, 2, 0.03, 200, 100, "2027-03-13")
 
 iso = S.iso
 NOW = [S.ts("2026-12-18T20:00:00Z")]
@@ -136,7 +136,8 @@ W.run()
 assert len(POSTS) == 1 and POSTS[0][0] == "https://discord.test/hook"
 txt = POSTS[0][1]
 assert "5 new since the last digest, 3 worth a look" in txt and "`KXGASDAILY`" in txt and "GAP" in txt
-assert "KXNHLGAME" not in txt and "KXHIGHCEGLL" not in txt and "0 of 300 fills" in txt and "0 of 200 trades" in txt
+assert "KXNHLGAME" not in txt and "KXHIGHCEGLL" not in txt and "0 fills" in txt and "0 trades" in txt
+assert "final check on 2027-03-13; next check 2027-01-09." in txt
 NOW[0] += 3600
 W.run()
 assert len(POSTS) == 1                                      # one a day
@@ -212,14 +213,23 @@ json.dumps(v, allow_nan=False)
 assert v["taker"]["trades"] == 1 and v["taker"]["contracts"] == 5 and v["taker"]["per_contract"] == round((5 - 1.65 - 0.08) / 5, 4)
 assert v["by_side"][0]["side"] == "yes" and v["by_side"][0]["wins"] == 1 and len(v["takes"]) == 1
 
-# the verdict: 200 trades at +3c or better by the checkpoint
+# the verdict: the market-making test's significance bar, on 200+ trades
 def row(i, profit, when="2026-12-25T00:00:00Z"):
-    return {"id": str(i), "placed_at": when, "qty": 5, "profit": profit, "result": "win", "net_edge": 0.1, "side": "yes"}
+    return {"id": str(i), "placed_at": when, "event": f"KXHIGHCS{i % 10}-D{i // 10}", "station": f"S{i % 10}", "qty": 1,
+            "profit": profit, "result": "win" if profit > 0 else "loss", "net_edge": 0.1, "side": "yes"}
 
 
-after = S.ts(MM.CHECK_AT) + 1
-assert W.verdict([row(i, 0.2) for i in range(200)], after)["state"] == "PASS"
-assert W.verdict([row(i, 0.2) for i in range(200)], after - 10)["state"] == "running"
-assert W.verdict([row(i, 0.1) for i in range(200)], after)["state"] == "FAIL"
-assert W.verdict([row(i, 0.2) for i in range(199)], after)["state"].startswith("not proven")
+def rows(n, wins):
+    return [row(i, 0.5 if (i * 37) % 100 < wins else -0.5) for i in range(n)]
+
+
+jan, fin = S.ts("2027-01-09T17:00:00Z") + 1, S.ts(MM.CHECK_AT) + 1
+assert W.verdict(rows(300, 65), jan - 10)["state"] == "running" and W.verdict(rows(300, 65), jan - 10)["next_check"] == "2027-01-09"
+assert W.verdict(rows(300, 65), jan)["state"] == "PASS"              # +15c, z over 3: an early pass
+assert W.verdict(rows(300, 58), jan)["state"] == "running"           # +8c, z 2.8: alive, not proven
+assert W.verdict(rows(300, 58), fin)["state"] == "PASS" and W.verdict(rows(300, 58), fin)["trades"] == 300
+assert W.verdict(rows(200, 53), fin)["state"] == "NOT PROVEN"        # the old bar's pass: +3c over 200 is z 0.8
+assert W.verdict(rows(199, 70), fin)["state"] == "NOT PROVEN"        # under 200 trades never passes
+assert W.verdict(rows(300, 40), jan)["state"] == "FAIL" and W.verdict(rows(99, 30), jan)["state"] == "running"
+json.dumps(W.verdict(rows(300, 58), fin), allow_nan=False)
 print("kalshi_new_series ok")

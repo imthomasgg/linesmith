@@ -55,7 +55,7 @@ for name in ("kalshi_temp_mm", "kalshi_new_series", "kalshi_maker_paper"):
     del sys.modules[name]
 # the page has the Kalshi section and asks those paths
 page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf-8").read()
-for need in ("kt:'/api/kalshi_temp'", "kn:'/api/kalshi_new'", "function ktemp()", "function knew()", "ktemp:['kt']", "knew:['kn']"):
+for need in ("kt:'/api/kalshi_temp'", "kn:'/api/kalshi_new'", "function ktemp()", "function knew()", "ktemp:['kt']", "knew:['kn']", "const kbar=", "kbar(V,'fills')", "kbar(V,'trades')"):
     assert need in page, need
 
 print("dashboard tests passed")

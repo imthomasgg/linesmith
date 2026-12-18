@@ -40,10 +40,25 @@ REWARDS: hourly, Kalshi's public list of liquidity-reward programs for these ser
 LEARNING: when an event settles, the official value, the airport readings' extreme and the model's mean at the start
   of the day go into tracking/kalshi_temp_cal.json, from which kalshi_temp.learned() updates the station bias and the
   official-vs-readings weights by fixed formula.
-PASS BAR (the report's, fixed in advance): at least +3c a contract at settlement (BAR_EDGE) over 300 or more paper
-  fills (BAR_N), counting quotes that took a contract or more, filled before the checkpoint. Fail: less than that,
-  or fewer than 300 fills. A pass earns a small real-money trial, not scale.
-CHECKPOINT: 2027-01-09 (three weeks of fills from 2026-12-19; read at noon ET once the last days have settled).
+PASS BAR (tightened 2026-12-18 on Thomas's say-so, an hour after the start and before any fill had settled; the
+  quoting RULE above is untouched). The report's bar was "+3c a contract over 300+ fills in three weeks", but a
+  contract bought near 50c swings about 50c at settlement, so 300 fills measure the edge to about +-3c at best: a
+  +3c result there is one standard error from zero, and fills on the same city and day move together. The bar is
+  now a significance test (judge()):
+  - The number: P/L per contract at settlement, contract-weighted, over fills of a contract or more.
+  - Its standard error treats all fills of one city and local day as one bet, or all fills of one day across cities
+    if that is wider (edge_stats()).
+  - PASS at the final check: +3c or more (BAR_EDGE), z = estimate / standard error of Z_FINAL (1.96) or more, i.e. the
+    95% band is above zero, and 300+ fills (BAR_N). A true 3c edge needs roughly 900-1,100 fills for that; a bigger
+    one clears it sooner.
+  - Interim "not dead yet" checks (INTERIM: 2027-01-09, the original checkpoint, and 2027-02-06): PASS early only on
+    overwhelming evidence (+3c or more, z of Z_EARLY 3.0 or more, 300+ fills: the stricter early threshold keeps three
+    looks from adding up to a false pass). FAIL early if even the top of the 95% band is under +3c after FUTILE_N
+    (150) fills. Otherwise the test is alive, not proven, and carries on.
+  - Final check with neither: NOT PROVEN, which is not a pass. The -10% stop still fails the test at any time.
+  A pass earns a small real-money trial, not scale.
+CHECKPOINT: the final check, 2027-03-13 (twelve weeks of fills from 2026-12-19); each check is read at noon ET on
+  fills made before it, once they have settled.
 
 Kill switch: the file tracking/kalshi_temp_mm_KILL or KALSHI_TEMP_MM_OFF=1 (no quotes; grading carries on).
 One daemon thread inside the dashboard (start()). Files: tracking/kalshi_temp_mm_fills.csv (one row per quote that
@@ -71,9 +86,11 @@ QTY, MIN_FILL = 5, 1.0
 BANKROLL = 1000.0
 EVENT_CAP, TOTAL_CAP, STOP_LOSS = 0.015, 0.25, 0.10
 COOLDOWN = 1800
-BAR_EDGE, BAR_N = 0.03, 300
-STARTED, CHECKPOINT = "2026-12-19", "2027-01-09"
-CHECK_AT = "2027-01-09T17:00:00Z"  # noon ET
+BAR_EDGE, BAR_N, FUTILE_N = 0.03, 300, 150
+Z_FINAL, Z_EARLY = 1.96, 3.0
+STARTED, INTERIM, CHECKPOINT = "2026-12-19", ["2027-01-09", "2027-02-06"], "2027-03-13"
+CHECK_HOUR = "T17:00:00Z"  # noon ET
+CHECK_AT = CHECKPOINT + CHECK_HOUR
 DROP_AFTER, METAR_WAIT = 4 * 86400, 1200
 COLS = ["id", "placed_at", "series", "event", "ticker", "station", "kind", "band", "side", "price", "qty", "fair",
         "fair_last", "mu", "sigma", "lead_h", "obs", "yes_bid", "yes_ask", "filled", "cost", "fees", "strict_filled",
@@ -544,23 +561,95 @@ def start():
 
 
 # ---------------------------------------------------------------- dashboard
+def day_of(r):
+    """The day part of a row's event ticker ("26DEC19" of KXHIGHCEGLL-26DEC19)."""
+    return r["event"].split("-", 1)[1] if "-" in r["event"] else r["event"]
+
+
+def edge_stats(rs, qty="filled"):
+    """P/L per contract of settled rows (contract-weighted) with a standard error that treats the rows of one city
+    and day as one bet, or those of one day across all cities if that is wider. {"per", "se", "z", "lo", "hi"} (95%
+    band), None where there is too little to say."""
+    c, pnl = sum(num(r[qty]) for r in rs), sum(num(r["profit"]) for r in rs)
+    out = {"contracts": c, "per": None, "se": None, "z": None, "lo": None, "hi": None, "clusters": 0, "days": 0}
+    if c <= 0:
+        return out
+    per = pnl / c
+
+    def se(key):
+        by = {}
+        for r in rs:
+            x = by.setdefault(key(r), [0.0, 0.0])
+            x[0] += num(r["profit"]); x[1] += num(r[qty])
+        g = len(by)
+        return g, (math.sqrt(g / (g - 1) * sum((a - per * b) ** 2 for a, b in by.values())) / c if g > 1 else None)
+
+    (g1, s1), (g2, s2) = se(lambda r: (r.get("station"), day_of(r))), se(day_of)
+    out.update(per=per, clusters=g1, days=g2)
+    if s1 is not None and s2 is not None:
+        sd = max(s1, s2)
+        out.update(se=sd, lo=per - Z_FINAL * sd, hi=per + Z_FINAL * sd, z=max(-99.0, min(99.0, per / max(sd, 1e-9))))
+    return out
+
+
+def look(s, n, final, floor_n, futile_n):
+    """What one scheduled check says of the settled record so far: "PASS", "FAIL", at the final check "NOT PROVEN",
+    or None (alive, carry on)."""
+    if s["z"] is not None and n >= floor_n and s["per"] >= BAR_EDGE and s["z"] >= (Z_FINAL if final else Z_EARLY):
+        return "PASS"
+    if s["hi"] is not None and n >= futile_n and s["hi"] < BAR_EDGE:
+        return "FAIL"
+    return "NOT PROVEN" if final else None
+
+
+def judge(rows, now, qty, when, floor_n, futile_n, min_qty=0.0):
+    """The pass bar. Each check in INTERIM, then the final one, is read on the rows made before it (when(r), ISO)
+    once they have all settled; the first PASS or FAIL stands."""
+    r4 = lambda v: None if v is None else round(v, 4)
+    settled = lambda rs: [r for r in rs if r.get("result") in ("win", "loss", "void")]
+    count = lambda rs: sum(1 for r in rs if num(r[qty]) >= min_qty)
+    checks, state, nxt = [], None, None
+    for d, final in [(x, False) for x in INTERIM] + [(CHECKPOINT, True)]:
+        at = d + CHECK_HOUR
+        if now < S.ts(at):
+            nxt = d
+            break
+        rs = [r for r in rows if when(r) < at]
+        if len(settled(rs)) < len(rs):
+            state, nxt = "waiting for the last days to settle", d
+            break
+        st = edge_stats(settled(rs), qty)
+        out = look(st, count(settled(rs)), final, floor_n, futile_n)
+        checks.append({"date": d, "final": final, "result": out or "alive, not proven", "n": count(settled(rs)),
+                       "per_contract": r4(st["per"]), "z": None if st["z"] is None else round(st["z"], 2)})
+        if out:
+            state = out
+            break
+    st, n = edge_stats(settled(rows), qty), count(settled(rows))
+    today = look(st, n, False, floor_n, futile_n)
+    return {"state": state or "running", "next_check": nxt, "checkpoint": CHECKPOINT, "interim": list(INTERIM),
+            "checks": checks, "n": n,
+            "need_n": floor_n, "per_contract": r4(st["per"]), "need_per_contract": BAR_EDGE, "se": r4(st["se"]),
+            "z": None if st["z"] is None else round(st["z"], 2), "need_z": Z_FINAL, "early_z": Z_EARLY,
+            "lo": r4(st["lo"]), "hi": r4(st["hi"]), "ci95": None if st["se"] is None else round(Z_FINAL * st["se"], 4),
+            "city_days": st["clusters"], "futile_n": futile_n,
+            "today": "nothing settled yet" if not n else {"PASS": "would pass an interim check today",
+                                                         "FAIL": "would fail an interim check today"}.get(today, "alive, not proven yet"),
+            "days_left": max(0, math.ceil((S.ts(nxt + CHECK_HOUR) - now) / 86400)) if nxt else 0}
+
+
 def summarise(rs):
-    """Totals of fill rows. P/L per contract is contract-weighted; its +-95% treats each event as one bet."""
+    """Totals of fill rows. P/L per contract is contract-weighted; its +-95% is edge_stats()'s."""
     done = [r for r in rs if r.get("result") in ("win", "loss", "void")]
     full = [r for r in done if num(r["filled"]) >= MIN_FILL]
     n, c, pnl = len(full), sum(num(r["filled"]) for r in done), sum(num(r["profit"]) for r in done)
     sc, sp = sum(num(r["strict_filled"]) for r in done), sum(num(r["strict_profit"]) for r in done)
     per = pnl / c if c else None
-    ci = None
-    if c and len({r["event"] for r in done}) > 1:
-        by = {}
-        for r in done:
-            x = by.setdefault(r["event"], [0.0, 0.0])
-            x[0] += num(r["profit"]); x[1] += num(r["filled"])
-        ci = round(1.96 * math.sqrt(sum((a - per * b) ** 2 for a, b in by.values())) / c, 4)
+    es = edge_stats(done)
     edge = [num(r["fair"]) - num(r["price"]) for r in done]
     return {"rows": len(rs), "open": len(rs) - len(done), "fills": n, "contracts": round(c, 2), "profit": round(pnl, 2),
-            "per_contract": None if per is None else round(per, 4), "ci95": ci,
+            "per_contract": None if per is None else round(per, 4),
+            "ci95": None if es["se"] is None else round(Z_FINAL * es["se"], 4),
             "wins": sum(1 for r in done if r["result"] == "win"), "cost": round(sum(num(r["cost"]) for r in done), 2),
             "model_edge": round(sum(edge) / len(edge), 4) if edge else None,
             "strict_fills": sum(1 for r in done if num(r["strict_filled"]) >= MIN_FILL),
@@ -569,23 +658,15 @@ def summarise(rs):
 
 
 def verdict(rows, now):
-    """The pass bar, on fills made before the checkpoint; decided once the checkpoint has passed."""
-    cut = S.ts(CHECK_AT)
-    rs = [r for r in rows if (r.get("first_fill_at") or r["placed_at"]) < CHECK_AT]
-    s = summarise(rs)
-    ok = s["fills"] >= BAR_N and (s["per_contract"] or 0) >= BAR_EDGE
+    """judge() on the fill rows, plus the stop."""
+    v = judge(rows, now, "filled", lambda r: r.get("first_fill_at") or r["placed_at"], BAR_N, FUTILE_N, MIN_FILL)
     if stopped({r["id"]: r for r in rows}):
-        state = "FAIL (stopped: the paper loss limit was hit)"
-    elif now < cut:
-        state = "running"
-    elif s["open"]:
-        state = "waiting for the last days to settle"
-    else:
-        state = "PASS" if ok else "FAIL"
-    return {"state": state, "fills": s["fills"], "need_fills": BAR_N, "per_contract": s["per_contract"],
-            "need_per_contract": BAR_EDGE, "ci95": s["ci95"], "strict_per_contract": s["strict_per_contract"],
-            "strict_fills": s["strict_fills"], "checkpoint": CHECKPOINT, "days_left": max(0, math.ceil((cut - now) / 86400)),
-            "bar": f"+{BAR_EDGE * 100:.0f}c a contract at settlement over {BAR_N}+ paper fills by {CHECKPOINT}"}
+        v["state"] = "FAIL (stopped: the paper loss limit was hit)"
+    s = summarise(rows)
+    v.update(fills=v["n"], need_fills=BAR_N, strict_per_contract=s["strict_per_contract"], strict_fills=s["strict_fills"],
+             bar=f"+{BAR_EDGE * 100:.0f}c a contract at settlement with the 95% band above zero, over {BAR_N}+ paper "
+                 f"fills, at the final check on {CHECKPOINT}")
+    return v
 
 
 def view(now=None):
