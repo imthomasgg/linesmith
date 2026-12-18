@@ -57,6 +57,18 @@ assert S.game_every([NOW - H, NOW + 2.9 * H, NOW + 20 * H], NOW) == 20  # a game
 assert S.game_every([NOW + 3.5 * H], NOW) == 30 and S.game_every([NOW + 11.9 * H], NOW) == 30
 assert S.game_every([NOW + 13 * H], NOW) == 60 and S.game_every([], NOW) == 60
 assert S.hot(NOW + 2 * H, NOW) and not S.hot(NOW + 4 * H, NOW) and not S.hot(NOW - 60, NOW)
+# hot NBA props every 30 s (Thomas, 2026-12-18: our own 60 s wait was the largest part of an alert's lateness);
+# the other sports' props stay on HOT_EVERY
+assert S.PROP_EVERY == {"basketball_nba": 30}
+_ev = dict(S.EVENTS)
+S.EVENTS.clear()
+S.EVENTS.update({sk: (NOW, [{"id": "e" + sk, "commence_time": iso(NOW + 2 * H), "home_team": "H", "away_team": "A"}])
+                 for sk in S.PROPS})
+_every = {S.PROPS[sk]["sport"]: every for (kd, _), sp, _, every, _ in S.fast_jobs(NOW) if kd == "prop"
+          for sk in S.PROPS if S.PROPS[sk]["sport"] == sp}
+assert _every == {"NBA": 30, "NHL": 60, "NFL": 60}, _every
+S.EVENTS.clear()
+S.EVENTS.update(_ev)
 
 # ------------------------------------------------ the fast loop
 NBA_HOT, NBA_WARM, NHL_LATER = NOW + 2 * H, NOW + 4 * H, NOW + 20 * H
@@ -183,6 +195,10 @@ assert 40_000 < S.STATUS["credits_day"] < 60_000, S.STATUS
 S.FAST_CACHE.clear(); S.FAST_LAST.clear(); S.FAST_BOARD.clear()
 S.STATUS["last_fast"] = None
 now0 = time.time()
+# This part runs on the real clock, so its prices must be fresh on the real clock too: with the fixed UP above they
+# turned an hour old at 22:59 UTC on 2026-12-18, the scanner (rightly) skipped the stale sharp quotes, and this test
+# began failing on every branch, which blocked every deploy.
+UP = iso(now0 - 60)
 live_feeds = {"basketball_nba/odds": [game("L1", now0 + 2 * H)], "icehockey_nhl/odds": [game("L2", now0 + 5 * H)]}
 live_events = [{"id": f"LP{i}", "commence_time": iso(now0 + (1 + i) * H), "home_team": "H", "away_team": "A"}
                for i in range(6)]
