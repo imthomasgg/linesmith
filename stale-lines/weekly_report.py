@@ -14,12 +14,13 @@ started (as in the daily message); a Kalshi paper result counts in the week it s
    P/L this week and since the start with the paper bankroll, each strategy (Longshot NO, Weekly gas, Nasdaq-100
    hourly): orders, fills, settled record, P/L, ROI, and the Longshot NO pre-set stop check.
 Webhook: WEEKLY_WEBHOOK (environment), else the file WEEKLY_FILE, else the daily results webhook (STALE_DAILY_WEBHOOK
-or its file), else the server's DISCORD_WEBHOOK. Sent once a week (STATE file). If the dashboard is down at 9:30 on
-Monday the report goes out when it is back, through the end of Tuesday; later than that it waits for next week.
+or its file), else the server's DISCORD_WEBHOOK. Sent once a week (STATE file). If the dashboard is down (or Discord
+can't be reached) at 9:30 on Monday the report goes out when it is back, through the end of Tuesday; later than that it
+waits for next week.
 Runs as one thread inside the dashboard (start()). By hand:
   python weekly_report.py --preview [--week 2026-12-14]   print the message (JSON), send nothing
   python weekly_report.py --send [--week 2026-12-14]      post it now (doesn't touch the weekly schedule)"""
-import json, math, os, sys, threading, time, traceback
+import json, math, os, sys, threading, time, traceback, urllib.request
 from datetime import date, datetime, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,6 +76,19 @@ def due(now):
 def url():
     return (os.environ.get("WEEKLY_WEBHOOK") or S.webhook_file(WEEKLY_FILE) or os.environ.get("STALE_DAILY_WEBHOOK")
             or S.webhook_file(S.DAILY_FILE) or os.environ.get("DISCORD_WEBHOOK"))
+
+
+def post(hook, msg):
+    """S.post, but True only if Discord took it (S.post logs a failure and carries on), so a report that didn't go
+    out isn't marked sent: it is tried again at the next check, through Tuesday."""
+    try:
+        req = urllib.request.Request(hook, data=json.dumps(msg).encode(),
+                                     headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
+        urllib.request.urlopen(req, timeout=15).close()
+        return True
+    except Exception as e:
+        log(f"post failed: {type(e).__name__}: {e}")
+        return False
 
 
 # ---------------------------------------------------------------- formatting
@@ -294,7 +308,8 @@ def send(now=None):
     hook = url()
     if not hook:
         return False
-    S.post(hook, payload(wk, now), "weekly report failed")
+    if not post(hook, payload(wk, now)):
+        return False
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": wk.isoformat(), "at": S.iso(now)}, f)
@@ -324,7 +339,6 @@ if __name__ == "__main__":
         hook = url()
         if not hook:
             sys.exit("no webhook: set WEEKLY_WEBHOOK or write one to " + WEEKLY_FILE)
-        S.post(hook, msg, "weekly report failed")
-        print("sent")
+        print("sent" if post(hook, msg) else "failed: see " + S.LOG)
     else:
         print(json.dumps(msg, indent=1, ensure_ascii=False))

@@ -1,5 +1,5 @@
 """Offline test for the weekly Discord report (temp files, fake webhook, fake clock)."""
-import json, os, sys, tempfile
+import io, json, os, sys, tempfile, urllib.error, urllib.request
 from datetime import date
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import stale_lines as S
@@ -16,8 +16,17 @@ import weekly_report as W
 W.STATE, W.WEEKLY_FILE = os.path.join(tmp, "weekly.json"), os.path.join(tmp, "weekly_hook")
 for k in ("WEEKLY_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK", "KALSHI_MAKER_ON", "KALSHI_MAKER_OFF"):
     os.environ.pop(k, None)
-posted = []
-S.post = lambda url, m, what="": posted.append((url, m))
+posted, down = [], [False]
+
+
+def urlopen(req, timeout=None):  # no network: keep what would be posted, or fail like an unreachable Discord
+    if down[0]:
+        raise urllib.error.URLError("network is unreachable")
+    posted.append((req.full_url, json.loads(req.data)))
+    return io.BytesIO()
+
+
+urllib.request.urlopen = urlopen
 
 SEND = S.ts("2026-12-21T14:30:00Z")  # Monday Dec 21, 9:30 AM ET
 MON = date(2026, 12, 14)
@@ -176,6 +185,9 @@ W.kalshi_card = real
 
 # ---- send: once a week, to the weekly webhook, then waits for the next Monday
 assert not W.send(S.ts("2026-12-21T14:00:00Z"))   # 9 AM: not yet
+down[0] = True                                     # Discord unreachable at 9:30: not marked sent, tried again
+assert not W.send(SEND) and not os.path.exists(W.STATE) and not posted
+down[0] = False
 assert W.send(SEND) and not W.send(SEND + 600) and not W.send(S.ts("2026-12-22T15:00:00Z"))
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/weekly" and posted[0][1]["embeds"][0]["title"].endswith("Dec 14 – 20")
 assert json.load(open(W.STATE))["sent"] == "2026-12-14"
