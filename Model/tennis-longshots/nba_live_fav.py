@@ -105,6 +105,35 @@ def et_date(u):
     return d - timedelta(hours=4 if dst0 <= d < dst1 else 5)
 
 
+DAY_ENDS = 3  # Eastern hour the dashboard's day rolls over, as on the Stale lines tab: late games finish after midnight
+
+
+def bet_day(u):
+    """The dashboard's day for a time: its Eastern date, except that midnight to 3 AM still counts as the day before."""
+    return (et_date(u) - timedelta(hours=DAY_ENDS)).date()  # wall-clock hours, so a DST night still rolls over at 3 AM
+
+
+def day_of(r):
+    """The dashboard day a bet counts on: the day its game started (bet_day of the tip), "" without a tip."""
+    try:
+        return bet_day(ts(r["tip"])).isoformat()
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return ""
+
+
+def today(rows, now=None):
+    """Today's bets for the dashboard's Today box (Thomas, 2026-12-19): record, units and ROI on the settled ones,
+    plus open and void counts. Today runs to 3 AM Eastern and a bet counts on the day its game started (day_of)."""
+    day = bet_day(time.time() if now is None else now)
+    t = [r for r in rows if day_of(r) == day.isoformat()]
+    s = [r for r in t if r["result"] in ("won", "lost")]
+    pl = sum(_f(r["pl"]) or 0 for r in s)
+    return {"label": f"{day:%a %b} {day.day}", "day": day.isoformat(), "bets": len(t), "settled": len(s),
+            "w": sum(r["result"] == "won" for r in s), "units": round(pl, 2),
+            "roi": round(100 * pl / len(s), 1) if s else None,
+            "open": sum(r["result"] == "" for r in t), "void": sum(r["result"] == "void" for r in t)}
+
+
 def event_ticker(away, home, tip):
     d = et_date(tip)
     return f"KXNBAGAME-{d:%y}{MON[d.month - 1]}{d:%d}{away}{home}"
@@ -355,7 +384,8 @@ def view():
             "avg_edge": round(100 * sum(_f(r["edge"]) for r in rows) / len(rows), 1) if rows else None,
             "avg_edge_5m": round(100 * sum(e5) / len(e5), 1) if e5 else None,
             "still_offered_pct": round(100 * sum(r["still_offered"] == "1" for r in so) / len(so)) if so else None,
-            "by_book": by, "checkpoint": "2027-01-01", "rows": rows[::-1][:200]}
+            "by_book": by, "checkpoint": "2027-01-01", "today": today(rows),
+            "rows": [dict(r, day=day_of(r)) for r in rows[::-1][:200]]}
 
 
 if __name__ == "__main__":
