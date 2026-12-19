@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
-# One-time server setup (safe to re-run). Run as root after /srv/linesmith is cloned.
-#   sudo /srv/linesmith/deploy/setup.sh               full setup
-#   sudo /srv/linesmith/deploy/setup.sh --units-only  just reinstall systemd units (used by update.sh)
+# One-time server setup (safe to re-run). Run as root after /srv/linesmith is cloned, always from root's own copy of
+# main, never from /srv/linesmith (the app's user can edit that one):
+#   sudo /var/lib/linesmith/src/deploy/setup.sh       full setup (linesmith-finish from cloud-config.yaml runs it)
+#   .../deploy/setup.sh --units-only                  just reinstall systemd units and root's two entry points
+#                                                     (update.sh runs this from root's copy when they differ from it)
 set -euo pipefail
 R=/srv/linesmith
+HERE=$(cd "$(dirname "$0")/.." && pwd)   # the copy this script runs from
+cd /
 install_units() {
-  cp "$R"/deploy/systemd/*.service "$R"/deploy/systemd/*.timer /etc/systemd/system/
+  cp "$HERE"/deploy/systemd/*.service "$HERE"/deploy/systemd/*.timer /etc/systemd/system/
+  # What root runs on a timer, as root-owned copies: the app's user (linesmith) owns /srv/linesmith and must never
+  # be able to edit a file root runs. linesmith-update keeps root's own copy of main and runs update.sh from it.
+  install -o root -g root -m 755 "$HERE/deploy/linesmith-update" /usr/local/sbin/linesmith-update
+  install -o root -g root -m 755 "$HERE/deploy/backup.sh" /usr/local/sbin/linesmith-backup
+  # cloud-config's first-boot helper on servers set up before 2026-12-19 ran setup.sh from /srv: point it at root's copy
+  if [ -f /usr/local/sbin/linesmith-finish ]; then
+    sed -i 's#^\$R/deploy/setup.sh$#/var/lib/linesmith/src/deploy/setup.sh#' /usr/local/sbin/linesmith-finish
+  fi
   systemctl daemon-reload
 }
 if [ "${1:-}" = "--units-only" ]; then install_units; exit 0; fi

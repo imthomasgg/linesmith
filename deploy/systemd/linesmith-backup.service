@@ -3,4 +3,5 @@ Description=Nightly snapshot of tracking data
 
 [Service]
 Type=oneshot
-ExecStart=/srv/linesmith/deploy/backup.sh
+# root-owned copy of deploy/backup.sh (setup.sh installs it); root never runs a file in /srv/linesmith
+ExecStart=/usr/local/sbin/linesmith-backup

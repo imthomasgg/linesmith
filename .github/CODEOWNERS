@@ -5,6 +5,7 @@
 # The check reads this file from main. Use plain paths, or folders ending in /, no wildcards.
 /deploy/test.sh                            @imthomasgg
 /deploy/update.sh                          @imthomasgg
+/deploy/linesmith-update                    @imthomasgg
 /deploy/systemd/linesmith-update.service   @imthomasgg
 /deploy/systemd/linesmith-update.timer     @imthomasgg
 /deploy/setup.sh                           @imthomasgg
