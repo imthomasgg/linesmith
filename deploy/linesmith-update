@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Root's entry point for updates: the linesmith-update timer runs it as root every 2 minutes.
+# setup.sh installs it as /usr/local/sbin/linesmith-update (root-owned), and again whenever deploy/ changes.
+#
+# Root never runs a file the app's user (linesmith) can edit. linesmith owns the live checkout /srv/linesmith and runs
+# the dashboard, the scanner and Remote Control there; until 2026-12-19 root ran /srv/linesmith/deploy/update.sh
+# itself, so anything running as linesmith could edit that file and become root within 2 minutes (self-audit).
+# Now root keeps its own copy of GitHub main in /var/lib/linesmith/src, fetched straight from GitHub (the repo is
+# public, so no key is needed), and runs update.sh from that copy. update.sh deploys exactly that commit.
+set -uo pipefail
+URL=${LINESMITH_REPO_URL:-https://github.com/imthomasgg/linesmith.git}  # the unit could point it elsewhere; root-owned
+STATE=/var/lib/linesmith
+SRC=$STATE/src
+umask 022
+mkdir -p "$STATE"
+exec 8>"$STATE/src.lock"; flock -n 8 || exit 0   # held through update.sh too (exec keeps it): nobody resets SRC under it
+
+notify() {  # same one-line Discord message as update.sh; the webhook comes from /etc/linesmith.env, never printed
+  [ -n "${DISCORD_WEBHOOK:-}" ] || return 0
+  python3 - "$1" <<'PY'
+import json, os, sys, urllib.request
+req = urllib.request.Request(os.environ["DISCORD_WEBHOOK"], data=json.dumps({"content": sys.argv[1][:1900]}).encode(),
+                             headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
+try: urllib.request.urlopen(req, timeout=15)
+except Exception as e: print("discord:", e)
+PY
+}
+
+if [ ! -d "$SRC/.git" ]; then  # first run (or the copy was deleted): clone it
+  rm -rf "$SRC.tmp"
+  if ! timeout 300 git clone -q "$URL" "$SRC.tmp"; then
+    rm -rf "$SRC.tmp"
+    N=$(( $(cat "$STATE/src_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/src_fails"
+    if [ "$N" = 30 ]; then
+      echo "$(date -Is) could not clone root's copy of GitHub main for an hour; no updates until it can" >> "$STATE/deploy.log"
+      notify "Linesmith: the server couldn't copy GitHub main for an hour (30 tries), so no new code can go live. It keeps trying."
+    fi
+    exit 1
+  fi
+  mv "$SRC.tmp" "$SRC"
+  rm -f "$STATE/src_fails"
+fi
+
+# A failed fetch keeps the last good copy, and update.sh deploys nothing that run (it counts the failure and says so
+# on Discord after an hour, as it always has).
+if timeout 120 git -C "$SRC" fetch -q origin main && git -C "$SRC" reset -q --hard origin/main; then
+  export LINESMITH_SRC_FETCH=ok
+else
+  export LINESMITH_SRC_FETCH=failed
+fi
+echo "$(git -C "$SRC" rev-parse HEAD) $(date -Is) fetch $LINESMITH_SRC_FETCH" > "$STATE/src_head"
+exec "$SRC/deploy/update.sh"

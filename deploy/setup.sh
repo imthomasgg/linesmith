@@ -1,11 +1,18 @@
 #!/usr/bin/env bash
 # One-time server setup (safe to re-run). Run as root after /srv/linesmith is cloned.
-#   sudo /srv/linesmith/deploy/setup.sh               full setup
-#   sudo /srv/linesmith/deploy/setup.sh --units-only  just reinstall systemd units (used by update.sh)
+#   sudo /srv/linesmith/deploy/setup.sh               full setup (first time)
+#   sudo /var/lib/linesmith/src/deploy/setup.sh       re-run later from root's own copy of main (see linesmith-update)
+#   .../deploy/setup.sh --units-only                  just reinstall systemd units and root's two entry points
+#                                                     (update.sh runs this from root's copy when deploy/ changes)
 set -euo pipefail
 R=/srv/linesmith
+HERE=$(cd "$(dirname "$0")/.." && pwd)   # the copy this script runs from
 install_units() {
-  cp "$R"/deploy/systemd/*.service "$R"/deploy/systemd/*.timer /etc/systemd/system/
+  cp "$HERE"/deploy/systemd/*.service "$HERE"/deploy/systemd/*.timer /etc/systemd/system/
+  # What root runs on a timer, as root-owned copies: the app's user (linesmith) owns /srv/linesmith and must never
+  # be able to edit a file root runs. linesmith-update keeps root's own copy of main and runs update.sh from it.
+  install -o root -g root -m 755 "$HERE/deploy/linesmith-update" /usr/local/sbin/linesmith-update
+  install -o root -g root -m 755 "$HERE/deploy/backup.sh" /usr/local/sbin/linesmith-backup
   systemctl daemon-reload
 }
 if [ "${1:-}" = "--units-only" ]; then install_units; exit 0; fi

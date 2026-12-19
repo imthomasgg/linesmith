@@ -1,12 +1,20 @@
 #!/usr/bin/env bash
-# Runs every 2 minutes (linesmith-update.timer, as root).
+# Runs every 2 minutes as root, from root's own copy of GitHub main (/var/lib/linesmith/src), started by
+# /usr/local/sbin/linesmith-update (deploy/linesmith-update), which fetches that copy first.
 # If GitHub main has a new commit: test it in a scratch copy, and only if the tests pass,
 # move the live checkout to it and restart just the services whose code changed.
 # A failing commit is never deployed; Discord gets one message per failing commit.
+# Root runs nothing from the live checkout: it belongs to linesmith (the app's user), and root touches it only
+# through git and pip run as linesmith.
 set -uo pipefail
 R=/srv/linesmith
+SRC=$(cd "$(dirname "$0")/.." && pwd)   # root's copy, the one this script runs from
 PY=$R/.venv/bin/python
 STATE=/var/lib/linesmith
+if [ "$SRC" = "$R" ] || [ "$(stat -c %u "$SRC")" != 0 ] || [ "$(stat -c %u "$0")" != 0 ]; then
+  echo "update.sh runs only from root's own copy: use /usr/local/sbin/linesmith-update (see deploy/linesmith-update)" >&2
+  exit 1
+fi
 mkdir -p "$STATE"
 exec 9>"$STATE/update.lock"; flock -n 9 || exit 0
 as() { runuser -u linesmith -- "$@"; }
@@ -22,14 +30,17 @@ PY
 }
 
 # A fetch that hangs would hold the lock and stop every later run; one that keeps failing would stop deploys silently.
-if ! as timeout 120 git -C "$R" fetch -q origin main; then
+# Both copies fetch: root's (linesmith-update, just before this ran) decides which commit goes live; the live
+# checkout's own fetch brings that commit's files to it.
+if [ "${LINESMITH_SRC_FETCH:-}" != ok ] || ! as timeout 120 git -C "$R" fetch -q origin main; then
   N=$(( $(cat "$STATE/fetch_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/fetch_fails"
   [ "$N" = 30 ] && notify "Linesmith: the server hasn't reached GitHub for an hour (30 tries), so no new code can go live. It keeps trying."
   exit 0
 fi
 rm -f "$STATE/fetch_fails"
-OLD=$(as git -C "$R" rev-parse HEAD); NEW=$(as git -C "$R" rev-parse origin/main)
+OLD=$(as git -C "$R" rev-parse HEAD); NEW=$(git -C "$SRC" rev-parse HEAD)
 [ "$OLD" = "$NEW" ] && exit 0
+as git -C "$R" cat-file -e "$NEW^{commit}" 2>/dev/null || exit 0   # the live checkout's fetch hasn't got it yet: next run
 [ "$(cat "$STATE/bad_commit" 2>/dev/null)" = "$NEW" ] && exit 0   # already failed, wait for a newer push
 CHANGED=$(as git -C "$R" diff --name-only "$OLD" "$NEW")
 
@@ -50,7 +61,8 @@ if echo "$CHANGED" | grep -qx requirements.txt; then
     TPY=""
   fi
 fi
-# the tests never see the server's keys (GitHub's run has none either): no test can spend credits or post to Discord
+# the tests run without the server's keys in their environment (GitHub's run has none either), so no test spends
+# credits or posts to Discord by accident (they run as linesmith, who can read /etc/linesmith.env: not a secret barrier)
 if [ -n "$TPY" ] && as env -u ODDS_API_KEY -u ODDSPAPI_KEY -u DISCORD_WEBHOOK -u HC_NFL -u HC_TENNIS -u HC_KALSHI -u HC_STALE \
      "$T/w/deploy/test.sh" "$T/w" "$TPY" >> "$STATE/last_test.log" 2>&1; then OK=1; else OK=0; fi
 as git -C "$R" worktree remove --force "$T/w"; rm -rf "$T"
@@ -94,7 +106,7 @@ PIP=""
 if echo "$CHANGED" | grep -qx requirements.txt; then
   as "$PY" -m pip install -q -r "$R/requirements.txt" || PIP=" pip install into the live venv FAILED (see journalctl -u linesmith-update)."
 fi
-if echo "$CHANGED" | grep -q '^deploy/'; then "$R/deploy/setup.sh" --units-only; fi
+if echo "$CHANGED" | grep -q '^deploy/'; then "$SRC/deploy/setup.sh" --units-only; fi   # root's copy, never the live one
 
 RESTARTED=""
 if [ $KT = 1 ]; then systemctl restart kalshi-tracker; RESTARTED="$RESTARTED kalshi-tracker"; fi
