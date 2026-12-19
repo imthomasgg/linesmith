@@ -274,7 +274,15 @@ class H(BaseHTTPRequestHandler):
             ctype = "text/html; charset=utf-8"
         self.send_response(200); self.send_header("Content-Type", ctype); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
-        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches
+        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches.
+        # Only JSON, and never from another site: a web page Thomas opens elsewhere could otherwise send a plain form
+        # POST here through his browser (no login on the tailnet). A JSON POST from another site needs a CORS
+        # preflight, which this server never grants; Sec-Fetch-Site is the browser's own word on where it came from.
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json" or (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
+            self.send_response(403); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b'{"ok":false,"error":"JSON from this page only"}')
+            return
         if self.path.startswith("/api/stale_kalshi/kill"):
             try:
                 if STALE not in sys.path:

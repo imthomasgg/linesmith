@@ -19,6 +19,8 @@ bot = []  # what the Kalshi paper bot is handed
 sys.modules["kalshi_bot"] = types.SimpleNamespace(run=lambda batch, now: bot.extend(batch))
 S.KALSHI_BOT = True
 S.ALT = False  # alternate lines and team totals: tests/test_alt_lines.py
+espn_calls = []  # grading's ESPN scoreboard: offline here (it used to reach ESPN for real on every test run, server and GitHub)
+S.espn = lambda path, league="basketball/nba": espn_calls.append(path)
 
 
 def iso(t):

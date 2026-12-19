@@ -58,4 +58,59 @@ page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf
 for need in ("kt:'/api/kalshi_temp'", "kn:'/api/kalshi_new'", "function ktemp()", "function knew()", "ktemp:['kt']", "knew:['kn']", "const kbar=", "kbar(V,'fills')", "kbar(V,'trades')"):
     assert need in page, need
 
+
+# ---- security (self-audit 2026-12-19)
+# the write endpoints take JSON from the dashboard's own page only: a plain form POST that a web page elsewhere could send
+# through Thomas's browser, or anything the browser marks cross-site, is refused before it reaches a kill switch
+import email.message
+kills = []
+sys.modules["kalshi_maker_paper"] = types.SimpleNamespace(set_kill=lambda on: kills.append(on) or on)
+
+
+def post(path, body, **hdr):
+    h = D.H.__new__(D.H)
+    h.path, h.command, h.request_version, h.requestline, h.client_address = path, "POST", "HTTP/1.0", "POST " + path, ("t", 0)
+    m = email.message.Message()
+    for k, v in hdr.items():
+        m[k.replace("_", "-")] = v
+    m["Content-Length"] = str(len(body))
+    h.headers, h.rfile, h.wfile = m, io.BytesIO(body), io.BytesIO()
+    h.do_POST()
+    raw = h.wfile.getvalue()
+    return int(raw.split(b" ")[1]), json.loads(raw[raw.index(b"\r\n\r\n") + 4:])
+
+
+on = b'{"on": true}'
+assert post("/api/kalshi_maker/kill", on, Content_Type="text/plain")[0] == 403 and kills == []
+assert post("/api/kalshi_maker/kill", b"on=1", Content_Type="application/x-www-form-urlencoded")[0] == 403 and kills == []
+assert post("/api/kalshi_maker/kill", on)[0] == 403 and kills == []  # no Content-Type at all
+assert post("/api/kalshi_maker/kill", on, Content_Type="application/json", Sec_Fetch_Site="cross-site")[0] == 403 and kills == []
+assert post("/api/utr", b'{"source": "x"}', Content_Type="text/plain")[0] == 403
+# the page's own request still works (same-origin, JSON), and so does a JSON request with no browser headers (curl)
+assert post("/api/kalshi_maker/kill", on, Content_Type="application/json", Sec_Fetch_Site="same-origin") == (200, {"ok": True, "killed": True})
+assert post("/api/kalshi_maker/kill", b'{"on": false}', Content_Type="application/json; charset=utf-8") == (200, {"ok": True, "killed": False})
+assert kills == [True, False], kills
+del sys.modules["kalshi_maker_paper"]
+
+# the page escapes every string from the server as it arrives, so feed text (player and team names, market titles,
+# errors) can never become markup or script, and bet-slip links must be https
+assert "D[k]=safe(await r.json())" in page
+assert "const safe=v=>" in page and "const url=u=>/^https:\\/\\//i.test(u||'')?u:'';" in page
+assert "/&(?!(?:amp|lt|gt|quot|#39);)|[<>\"']/g" in page  # esc leaves text it already escaped alone
+import re
+hrefs = re.findall(r'href="\$\{([^}]*)\}"', page)
+assert hrefs and all(x.startswith("url(") for x in hrefs), hrefs
+# run the three helpers themselves where node is installed (GitHub's runner has it)
+import shutil, subprocess
+if shutil.which("node"):
+    helpers = "\n".join(l for l in page.splitlines() if l.startswith(("const esc=", "const safe=", "const url=")))
+    js = helpers + r"""
+const out=[esc(esc("A&M <b> 'x' \"q\"")), esc(null), esc(3), url("javascript:alert(1)"), url(" https://x"), url("https://a.b/c?d=1&e=2"),
+  JSON.stringify(safe({"<k>":["a&b",1,null,{x:"<img src=x onerror=alert(1)>"}],n:2.5,t:true,s:"plain"}))];
+console.log(JSON.stringify(out));"""
+    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert got == ["A&amp;M &lt;b&gt; &#39;x&#39; &quot;q&quot;", "", "3", "", "", "https://a.b/c?d=1&e=2",
+                   '{"&lt;k&gt;":["a&amp;b",1,null,{"x":"&lt;img src=x onerror=alert(1)&gt;"}],"n":2.5,"t":true,"s":"plain"}'], got
+else:
+    print("node not installed: the page helpers were checked by text only")
 print("dashboard tests passed")
