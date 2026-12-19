@@ -179,6 +179,12 @@ N.poll(now=state["now"])
 r = N.load_rows()[2]
 assert r["result"] == "void" and r["pl"] == "0.0", r
 assert N.view()["void"] == 1 and N.view()["settled"] == 2
+# Today box (Thomas, 2026-12-19): the day of the game's start, to 3 AM Eastern; a void counts as void, not settled
+v = N.view()
+t = N.F.today(N.load_rows(), now=tip + 3 * 3600)
+assert t["bets"] == 3 and t["settled"] == 2 and t["void"] == 1 and t["open"] == 0 and t["units"] == v["units"], t
+assert N.F.today(N.load_rows(), now=tip + 2 * 86400)["bets"] == 0
+assert "label" in v["today"] and all(r["day"] == t["day"] for r in v["rows"]), v["rows"]
 
 # monthly cap: this log pauses once it has used 160,000 credits in the month, and starts again next month
 st = N.load_state(); st["used_month"] = N.MONTH_CAP; N.save_state(st)

@@ -88,6 +88,25 @@ assert r["result"] == "won" and abs(float(r["pl"]) - 0.6667) < 1e-3, r
 v = N.view()
 assert v["bets"] == 1 and v["settled"] == 1 and v["w"] == 1 and v["roi"] == 66.7 and v["still_offered_pct"] == 0, v
 assert v["by_book"]["fanduel"] == 1 and v["credits"] == 4600000.0
+# Today box (Thomas, 2026-12-19): the day runs to 3 AM Eastern, a bet counts on the day its game started
+assert str(N.bet_day(ts("2026-12-19T04:30:00Z"))) == "2026-12-18"   # 11:30 PM EST
+assert str(N.bet_day(ts("2026-12-19T07:59:00Z"))) == "2026-12-18"   # 2:59 AM EST: still the night before
+assert str(N.bet_day(ts("2026-12-19T08:00:00Z"))) == "2026-12-19"   # 3 AM EST rolls over
+assert str(N.bet_day(ts("2026-07-04T06:59:00Z"))) == "2026-07-03"   # 2:59 AM EDT
+assert str(N.bet_day(ts("2026-07-04T07:00:00Z"))) == "2026-07-04"   # 3 AM EDT
+assert N.day_of({"tip": ""}) == "" and N.day_of({}) == ""
+rows = N.load_rows()   # the settled DAL bet, tip 8 PM EST Dec 10
+late = dict(rows[0], tip=iso(ts("2026-12-11T05:30:00Z")), team="UTA", result="", pl="")      # 12:30 AM tip: Dec 10
+lost = dict(rows[0], tip=iso(ts("2026-12-11T00:00:00Z")), team="MIA", result="lost", pl="-1.0")
+nextday = dict(rows[0], tip=iso(ts("2026-12-12T00:00:00Z")), team="NYK", result="won", pl="0.5")
+t = N.today(rows + [late, lost, nextday], now=ts("2026-12-11T07:30:00Z"))   # 2:30 AM EST Dec 11
+assert t == {"label": "Thu Dec 10", "day": "2026-12-10", "bets": 3, "settled": 2, "w": 1, "units": -0.33,
+             "roi": -16.7, "open": 1, "void": 0}, t
+t = N.today(rows + [late, lost, nextday], now=ts("2026-12-11T08:00:00Z"))   # 3 AM: Friday, only the NYK game
+assert t["label"] == "Fri Dec 11" and t["bets"] == 1 and t["w"] == 1 and t["units"] == 0.5, t
+assert N.today(rows, now=ts("2026-12-11T08:00:00Z"))["roi"] is None
+assert v["today"]["label"] and v["rows"][0]["day"] == "2026-12-10", v["rows"][0]
+
 # credit guard
 state["remaining"] = "99999"; state["now"] += 60
 N.poll(now=state["now"])
