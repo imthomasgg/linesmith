@@ -302,4 +302,49 @@ L.save_rows = saves.append
 L.tick(L.load_state(), rows, ctx, now=S.ts(TIP) + 7 * 3600)
 assert "odds1" not in L.HIST and saves == [], (list(L.HIST), len(saves))
 L.save_rows = save_rows
+
+# memory (self-audit 2026-12-19): a snapshot more than an hour before the start keeps only its lines once a newer one
+# (also over an hour out) exists; the last hour keeps every full quote set, so the close is read as before even when the
+# alert row's start (ESPN's) is earlier than the Odds API's or a tick missed a snapshot.
+L.HIST.clear()
+meta = {"home": "Boston Celtics", "away": "New York Knicks", "commence": TIP}
+for i in range(5):  # NOW is 2 h before TIP: these five are all over an hour out
+    L.add_snap("m1", NOW + 60 * i, S.quotes(ev(10.5 + i, 10.5), "prop"), meta)
+h = L.HIST["m1"]
+assert [x[2] is not None for x in h] == [False] * 4 + [True], [x[2] is not None for x in h]
+assert all(x[1] for x in h)  # every snapshot keeps its lines for pre_lines
+assert L.pre_lines("m1", NOW + 90) == (NOW + 60, h[1][1])
+T0 = S.ts(TIP)
+for k, t in enumerate((T0 - 1800, T0 - 600, T0 - 60, T0 + 120)):  # the last hour and one after the start: all kept
+    L.add_snap("m1", t, S.quotes(ev(15.5 + k, 15.5), "prop"), meta)
+assert [x[2] is not None for x in L.HIST["m1"]] == [False] * 4 + [True] * 5, [x[2] is not None for x in L.HIST["m1"]]
+r1 = {"event_id": "m1", "commence": TIP, "player": "Backup Guard", "book": "draftkings", "market": "player_points",
+      "point": "10.5", "price": "-110", "result": ""}
+assert L.update_close({"x": r1}, T0 + 120) == 1
+assert r1["close_point"] == 17.5 and r1["close_at"] == S.iso(T0 - 60), r1  # the last pre-tip snapshot, not the in-play one
+# the Odds API's start 10 min after ESPN's (the row's), and two snapshots in one tick: the close is the one before ESPN's tip
+L.HIST.clear()
+late = dict(meta, commence=S.iso(T0 + 600))
+r2 = dict(r1, close_at="", close_point="")
+L.add_snap("m3", T0 - 600, S.quotes(ev(10.5, 10.5), "prop"), late)
+L.update_close({"x": dict(r2, event_id="m3")}, T0 - 600)
+L.add_snap("m3", T0 - 60, S.quotes(ev(12.5, 12.5), "prop"), late)
+L.add_snap("m3", T0 + 240, S.quotes(ev(13.5, 13.5), "prop"), late)
+r2["event_id"] = "m3"
+L.update_close({"x": r2}, T0 + 240)
+assert r2["close_point"] == 12.5 and r2["close_at"] == S.iso(T0 - 60), r2
+# no start time known yet: nothing is dropped
+L.HIST.clear(); L.EVENTS.pop("m2", None)
+for i in range(3):
+    L.add_snap("m2", NOW + 60 * i, S.quotes(ev(10.5, 10.5), "prop"))
+assert all(x[2] is not None for x in L.HIST["m2"])
+L.HIST.clear()
+
+# the alert scanner parses the official report without loading pandas (about 74 MB it never used; self-audit 2026-12-19)
+import subprocess
+code = ("import sys; sys.path.insert(0, sys.argv[1]); import late_scratch as L; "
+        "L.parse_report(sys.argv[2:]); print('pandas' in sys.modules)")
+out = subprocess.run([sys.executable, "-c", code, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))] + REP1,
+                     capture_output=True, text=True, timeout=120)
+assert out.returncode == 0 and out.stdout.strip() == "False", (out.stdout, out.stderr[-500:])
 print("late_scratch OK")

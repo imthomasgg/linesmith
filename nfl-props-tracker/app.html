@@ -388,7 +388,7 @@ addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 const EP={nba:'/api/nba',stale:'/api/stale',km:'/api/kalshi_maker',kt:'/api/kalshi_temp',kn:'/api/kalshi_new',scratch:'/api/scratch',clv:'/api/clv'};
 const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['stale'],kalshi:['km'],ktemp:['kt'],knew:['kn'],scratch:['scratch'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
-async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=await r.json();ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
+async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=safe(await r.json());ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
  const ks=NEED[R.sub];busy++;spin();
  await Promise.all(ks.map(get));busy--;spin();
@@ -402,7 +402,11 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()}
 const $=id=>document.getElementById(id);
 const E=v=>v===''||v==null||(typeof v==='number'&&isNaN(v));
 const cls=v=>+v>0?'pos':+v<0?'neg':'';
-const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Every string from the server is escaped once, as it arrives (safe, in get), so a player, team or market name from a feed
+// can never become markup or script on this page. esc leaves text it already escaped alone, so calling it again is harmless.
+const esc=v=>String(v??'').replace(/&(?!(?:amp|lt|gt|quot|#39);)|[<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safe=v=>typeof v==='string'?(/[&<>"']/.test(v)?esc(v):v):Array.isArray(v)?v.map(safe):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).map(([k,x])=>[safe(k),safe(x)])):v;
+const url=u=>/^https:\/\//i.test(u||'')?u:'';  // bet-slip links: https only (never javascript: or data:)
 const odds=o=>E(o)||isNaN(+o)?'–':(+o>0?'+':'')+Math.round(+o);
 const sg=(v,d=1,suf='')=>E(v)?'–':`<span class="${cls(v)}">${+v>0?'+':''}${(+v).toFixed(d)}${suf}</span>`;
 const ct=v=>E(v)?'–':Math.round(+v*100)+'¢';
@@ -507,7 +511,7 @@ function render(keep){
  const ae=document.activeElement,fid=ae&&ae.id,sel=fid&&ae.selectionStart;
  // a data refresh (keep) leaves open what the reader opened and keeps their place inside scrolling tables
  const q=s=>[...el.querySelectorAll(s)],op=keep?q('details').map(d=>d.open):[],sc=keep?q('.tbl').map(t=>[t.scrollTop,t.scrollLeft]):[];
- try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+e.message);console.error(e)}
+ try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+esc(e.message));console.error(e)}
  if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
 const VIEWS={threes,live,lprops,board,log,kalshi,ktemp,knew,scratch,clv:clvv};
@@ -578,7 +582,7 @@ function lprops(){
 
 /* Stale lines: shared */
 const slPick=r=>{const pt=r.point===''||r.point==null?null:+r.point;if(r.player)return `${r.player} ${r.pick} ${pt}`;if(r.market==='spreads'||r.market==='alternate_spreads')return `${r.pick} ${pt>0?'+':''}${pt}`;if(r.market==='totals'||r.market==='alternate_totals')return `${r.pick} ${pt}`;return r.pick};
-const slA=r=>r.link?`<a class="lnk" href="${r.link}" target="_blank" rel="noopener">${slPick(r)}</a>`:slPick(r);
+const slA=r=>url(r.link)?`<a class="lnk" href="${url(r.link)}" target="_blank" rel="noopener">${slPick(r)}</a>`:slPick(r);
 const slAgree=(c,N,short)=>{const k=Object.keys(c||{});return k.length?k.map(b=>`<span style="white-space:nowrap">${N[b]||b} ${c[b]>0?'<span class="yes">✓</span>':'<span class="no">✗</span>'}${short?'':` <span class="mute num">${c[b]>0?'+':''}${c[b]}%</span>`}</span>`).join(' · '):'<span class="mute">no second source</span>'};
 const spt=s=>`<span class="sp">${s}</span>`;
 
@@ -595,7 +599,7 @@ function board(){
  const grp=(first,rows,f)=>rows.length?(wide()?`<h2>By ${first.toLowerCase()}</h2>`:'')+(wide()?table([[first,f],['Flags',r=>r.n,'n'],['Avg CLV',r=>E(r.avg_clv)?'–':sg(r.avg_clv,2,'%'),'n'],['95% band',r=>bnd(r.clv),'n'],['Beat close',r=>E(r.beat_close)?'–':r.beat_close+'%','n'],['CLV status',r=>clvBadge(r.clv,F)],['Avg EV',r=>pc(r.avg_ev),'n'],['Record',r=>r.graded?r.record:'–','n'],['Units',r=>r.graded?sg(r.units,2):'–','n'],['ROI',r=>E(r.roi)?'–':sg(r.roi,1,'%'),'n'],['Median life',r=>r.median_life!=null?r.median_life+'m':'–','n']],rows)
   :`<div class="list">${rows.map(r=>`<div class="li"><div class="l"><b>${f(r)}</b><div>${r.n} flags · EV ${pc(r.avg_ev)} · lasted ${r.median_life??'–'}m</div><div>${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${E(r.avg_clv)?'–':sg(r.avg_clv,2,'%')}</b><div>${r.beat_close!=null?r.beat_close+'% beat':''}</div>${r.clv&&r.clv.status!=='early'?`<div>${clvBadge(r.clv,F)}</div>`:''}</div></div>`).join('')}</div>`):'';
  const top=wide()&&b.length?b.reduce((a,r)=>+r.ev>+a.ev?r:a):null,TL=top&&life(top,ML);
- const hot=top?`<div class="hot1"><div><div class="k">Hottest right now <span>· ${top.sport} · ${SLM[top.market]||top.market}</span></div><div class="n">${(t=>top.link?`<a class="lnk" href="${top.link}" target="_blank" rel="noopener">${t}</a>`:t)(slPick(top)+(top.market==='h2h'?' ML':''))}</div><div class="g">${top.game} · ${wd(top.commence)} · ${N[top.book]||top.book}${top.repeat?' · already logged':''}</div><div class="t">struck ${ago(top.first_seen)} · <b>${TL.f<.3?'cooling':'about '+TL.left+'m left'}</b> of a typical ${ML}m line</div></div>
+ const hot=top?`<div class="hot1"><div><div class="k">Hottest right now <span>· ${top.sport} · ${SLM[top.market]||top.market}</span></div><div class="n">${(t=>url(top.link)?`<a class="lnk" href="${url(top.link)}" target="_blank" rel="noopener">${t}</a>`:t)(slPick(top)+(top.market==='h2h'?' ML':''))}</div><div class="g">${top.game} · ${wd(top.commence)} · ${N[top.book]||top.book}${top.repeat?' · already logged':''}</div><div class="t">struck ${ago(top.first_seen)} · <b>${TL.f<.3?'cooling':'about '+TL.left+'m left'}</b> of a typical ${ML}m line</div></div>
   <div class="r"><div><div class="cap">Price</div><div class="px">${odds(top.price)}</div></div><div class="sts"><div><span class="cap">EV</span><div>${heat(top.ev)}</div></div><div><span class="cap">Fair</span><div>${odds(top.fair_odds)} <span class="mute">${top.fair}%</span></div></div><div><span class="cap">Playable to</span><div>${odds(top.playable_to)}</div></div><div><span class="cap">Second source</span><div>${slAgree(top.confirm,N,1)}</div></div></div></div>${cool(TL.f)}</div>`:'';
  const legend=wide()&&b.length?`<div class="legend"><span>EV</span>${heat(2.5).replace('+2.5%','2–3%')}${heat(3.5).replace('+3.5%','3–4.5%')}${heat(5).replace('+5.0%','4.5–5.5%')}${heat(6).replace('+6.0%','5.5%+')}<span style="margin-left:8px">Cooling<i class="cl"></i>time left of a typical ${ML}m line</span><span>Playable to = worst price that still clears the bar.</span></div>`:'';
  return head+hot+`<h2>Live now <span class="cnt">${b.length}</span>${wide()?'<span class="aside">bar = time left before the book moves</span>':''}</h2>`+live+legend+sig
@@ -623,7 +627,7 @@ function logs(v){LS=v;LN=150;render()}
 function log(){
  const v=D.stale;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);if(v.markets)Object.assign(SLM,v.markets);
  const N=v.names||{},L=v.logged_summary||{},all=v.recent||[];
- const sports=['All',...new Set(all.map(r=>r.sport))],q=LQ.toLowerCase();
+ const sports=['All',...new Set(all.map(r=>r.sport))],q=esc(LQ).toLowerCase();  // the rows' text arrives escaped (safe), so the search is too
  const rows=all.filter(r=>(LS==='All'||r.sport===LS)&&(!q||[r.game,r.player,r.pick,N[r.book]||r.book,SLM[r.market]||r.market,r.result].join(' ').toLowerCase().includes(q)));
  const M=v.month||{},T=v.today||{};
  const shown=rows.slice(0,LN);
@@ -643,7 +647,7 @@ function scratch(){
  const N=v.names||{},st=v.status||{},s=v.summary||{},rows=v.rows||[],T=v.triggers||[],W=st.watching||[],R2=v.rules||{},g=v.signal,bt=v.backtest;
  const src=(x,l)=>x?`<span>${l} ${x.ok?'<span class="yes">✓</span>':'<span class="no">✗</span>'} <span class="mute">${ago(x.at)}</span></span>`:'';
  const head=lede(paper(),pill(v.running,'Watching injury news','Not running'),src(st.espn,'ESPN feed'),src(st.nba_report,'NBA report'),`<span class="num">${W.length} game${W.length===1?'':'s'} in the window</span>`,st.error?`<span class="err">${st.error}</span>`:'');
- const pick=r=>{const t=`${r.player} Over ${+r.point} ${SCM[r.market]||r.market}`;return r.link?`<a class="lnk" href="${r.link}" target="_blank" rel="noopener">${t}</a>`:t};
+ const pick=r=>{const t=`${r.player} Over ${+r.point} ${SCM[r.market]||r.market}`;return url(r.link)?`<a class="lnk" href="${url(r.link)}" target="_blank" rel="noopener">${t}</a>`:t};
  const res=r=>r.result?badge(r.result,resCls(r.result))+(r.actual!==''&&r.actual!=null?` <span class="mute num">(${+r.actual})</span>`:''):badge('Open','open');
  const shf=r=>(r.clv_how||'').includes('shifted')?'≈':'';
  const clv=r=>E(r.clv)?'–':`<span title="Fair chance at the close: ${(100*r.close_fair).toFixed(1)}% (${r.clv_how||'FanDuel'})">${shf(r)}${clvCell(r)}</span>`;

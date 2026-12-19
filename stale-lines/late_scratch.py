@@ -82,6 +82,7 @@ NB_DISP = {"PTS": 2.7, "REB": 1.2, "AST": 1.15, "3PT": 1.1}
 ST = {"last_check": None, "espn": None, "nba_report": None, "error": None, "watching": [], "prewarm": None}
 LOOP_HERE = False  # True in the process that runs loop() (the scanner service); elsewhere status() reads STATUS
 HIST = {}      # odds event id -> [(t, {(book, pkey, market): (point, price, link)})], newest last
+QUOTES_KEEP = 3600  # seconds before the start in which every snapshot keeps its full quotes (add_snap)
 EVENTS = {}    # odds event id -> {"home", "away", "commence"}
 _lock = threading.Lock()
 
@@ -462,6 +463,16 @@ def add_snap(eid, t, q, meta=None):
         del h[:-40]
         if meta:
             EVENTS[eid] = meta
+        # Only the newest snapshot before tip has its full quotes read (update_close); the older ones need only their
+        # lines (pre_lines). A full quote set is about 0.7 MB, so keeping all 40 held about 27 MB a game in memory.
+        # A snapshot's quotes go once a newer one exists that is itself more than QUOTES_KEEP before this feed's start:
+        # the alert row's start (ESPN's) can differ from it, and a tick can miss a snapshot, so the last hour keeps all.
+        c = EVENTS.get(eid, {}).get("commence")
+        if c:
+            cut = S.ts(c) - QUOTES_KEEP
+            for i in range(len(h) - 1):
+                if h[i][2] is not None and h[i + 1][0] < cut:
+                    h[i] = (h[i][0], h[i][1], None)
 
 
 def pull_stale_snaps():
@@ -645,7 +656,7 @@ def update_close(rows, now):
     for r in rows.values():
         if r.get("result"):
             continue
-        h = [x for x in HIST.get(r["event_id"], []) if x[0] < S.ts(r["commence"])]
+        h = [x for x in HIST.get(r["event_id"], []) if x[0] < S.ts(r["commence"]) and x[2] is not None]
         if not h:
             continue
         t, ln, q = h[-1]
