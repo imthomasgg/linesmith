@@ -170,7 +170,19 @@ assert v["month"]["label"] == "December" and v["month"]["graded"] == 3 and v["mo
 assert len(v["month"]["profits"]) == 3, v["month"]
 # today's tile: plays whose game starts today, Eastern (Dec 14 03:00Z is still Dec 13 ET)
 assert v["today"]["record"] == "2-1" and v["today"]["units"] == 1.6 and v["today"]["label"] == "Sun Dec 13", v["today"]
-v = S.view(now=S.ts("2027-01-01T06:00:00Z"))  # Jan 1, 1 AM ET: a new month
+# the day runs to 3 AM Eastern, so games that finish after midnight stay on their day (Thomas, 2026-12-19)
+v = S.view(now=S.ts("2026-12-14T07:59:00Z"))  # Mon Dec 14, 2:59 AM ET: still Sunday's plays
+assert v["today"]["record"] == "2-1" and v["today"]["units"] == 1.6 and v["today"]["label"] == "Sun Dec 13", v["today"]
+v = S.view(now=S.ts("2026-12-14T08:00:00Z"))  # 3 AM ET: a new day
+assert v["today"]["n"] == 0 and v["today"]["label"] == "Mon Dec 14", v["today"]
+from datetime import date
+assert S.bet_day(S.ts("2026-12-19T05:30:00Z")) == date(2026, 12, 18)  # a 12:30 AM ET start is the night before's play
+assert S.bet_day(S.ts("2026-12-19T08:00:00Z")) == date(2026, 12, 19)
+assert S.bet_day(S.ts("2027-03-14T07:00:00Z")) == date(2027, 3, 14)  # clocks spring forward: still 3 AM local
+assert S.bet_day(S.ts("2027-11-07T07:59:00Z")) == date(2027, 11, 6)  # clocks fall back: 2:59 AM EST is the day before
+v = S.view(now=S.ts("2027-01-01T06:00:00Z"))  # Jan 1, 1 AM ET: still New Year's Eve, and December
+assert v["month"]["label"] == "December" and v["today"]["label"] == "Thu Dec 31", (v["month"], v["today"])
+v = S.view(now=S.ts("2027-01-01T08:00:00Z"))  # Jan 1, 3 AM ET: a new month
 assert v["month"]["label"] == "January" and v["month"]["profits"] == [] and v["logged_summary"]["units"] == 1.6, v["month"]
 assert v["today"]["graded"] == 0 and v["today"]["n"] == 0, v["today"]
 

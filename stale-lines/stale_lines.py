@@ -1266,6 +1266,15 @@ def et(t):
     return datetime.fromtimestamp(t, ZoneInfo("America/New_York"))
 
 
+DAY_ENDS = 3  # Eastern hour the dashboard's day rolls over: late games finish after midnight (Thomas, 2026-12-19)
+
+
+def bet_day(t):
+    """The dashboard's day for a time: its Eastern date, except that midnight to 3 AM still counts as the day before."""
+    from datetime import timedelta
+    return (et(t) - timedelta(hours=DAY_ENDS)).date()  # wall-clock hours, so a DST night still rolls over at 3 AM
+
+
 def band_bar(x, width=25):
     """Text version of the dashboard's confidence-band meter: ┃ is 0, ━ the 95% band, ● the mean."""
     m = max(abs(x["lo"]), abs(x["hi"]), 0.5) * 1.15
@@ -1518,13 +1527,13 @@ def view(now=None):
     by_book = {}
     for r in done:
         by_book.setdefault(NAMES.get(r["book"], r["book"]), []).append(r)
-    mo = et(now).strftime("%Y-%m")  # current calendar month, Eastern; a play counts in the month its game started
+    # Today and this month run to 3 AM Eastern (bet_day), so late games stay on the day they started
+    day = bet_day(now)  # a play counts on the day its game started
     mrows = sorted((r for r in rows if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None
-                    and et(ts(r["commence"])).strftime("%Y-%m") == mo), key=lambda r: r["commence"])
-    month = {"label": et(now).strftime("%B"), "profits": [round(_f(r["profit"]), 4) for r in mrows],
+                    and bet_day(ts(r["commence"])).replace(day=1) == day.replace(day=1)), key=lambda r: r["commence"])
+    month = {"label": day.strftime("%B"), "profits": [round(_f(r["profit"]), 4) for r in mrows],
              "units": round(sum(_f(r["profit"]) for r in mrows), 2), "graded": len(mrows)}
-    day = et(now).strftime("%Y-%m-%d")  # today, Eastern; a play counts on the day its game started
-    today = dict(label=et(now).strftime("%a %b %-d"), **summarise([r for r in rows if et(ts(r["commence"])).strftime("%Y-%m-%d") == day]))
+    today = dict(label=f"{day:%a %b} {day.day}", **summarise([r for r in rows if bet_day(ts(r["commence"])) == day]))
     import clv as C  # CLV by market, flagged once a market has C.FLAG_N plays with a close (Thomas, 2026-12-17)
     cs = lambda g: C.stats([play_clv(r) for r in g])
     try:  # how late the alerts are (Thomas, 2026-12-18)
