@@ -31,16 +31,17 @@ PY
 
 # A fetch that hangs would hold the lock and stop every later run; one that keeps failing would stop deploys silently.
 # Both copies fetch: root's (linesmith-update, just before this ran) decides which commit goes live; the live
-# checkout's own fetch brings that commit's files to it.
-if [ "${LINESMITH_SRC_FETCH:-}" != ok ] || ! as timeout 120 git -C "$R" fetch -q origin main; then
+# checkout's own fetch brings that commit's files to it (if it hasn't got them, that counts as a failed fetch too).
+NEW=$(git -C "$SRC" rev-parse HEAD)
+if [ "${LINESMITH_SRC_FETCH:-}" != ok ] || ! as timeout 120 git -C "$R" fetch -q origin main \
+   || ! as git -C "$R" cat-file -e "$NEW^{commit}" 2>/dev/null; then
   N=$(( $(cat "$STATE/fetch_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/fetch_fails"
   [ "$N" = 30 ] && notify "Linesmith: the server hasn't reached GitHub for an hour (30 tries), so no new code can go live. It keeps trying."
   exit 0
 fi
 rm -f "$STATE/fetch_fails"
-OLD=$(as git -C "$R" rev-parse HEAD); NEW=$(git -C "$SRC" rev-parse HEAD)
+OLD=$(as git -C "$R" rev-parse HEAD)
 [ "$OLD" = "$NEW" ] && exit 0
-as git -C "$R" cat-file -e "$NEW^{commit}" 2>/dev/null || exit 0   # the live checkout's fetch hasn't got it yet: next run
 [ "$(cat "$STATE/bad_commit" 2>/dev/null)" = "$NEW" ] && exit 0   # already failed, wait for a newer push
 CHANGED=$(as git -C "$R" diff --name-only "$OLD" "$NEW")
 
