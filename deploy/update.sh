@@ -9,6 +9,7 @@
 set -uo pipefail
 R=/srv/linesmith
 SRC=$(cd "$(dirname "$0")/.." && pwd)   # root's copy, the one this script runs from
+cd /   # never run with a folder the app's user can write as the current directory (python3 would import from it)
 PY=$R/.venv/bin/python
 STATE=/var/lib/linesmith
 if [ "$SRC" = "$R" ] || [ "$(stat -c %u "$SRC")" != 0 ] || [ "$(stat -c %u "$0")" != 0 ]; then
@@ -17,10 +18,10 @@ if [ "$SRC" = "$R" ] || [ "$(stat -c %u "$SRC")" != 0 ] || [ "$(stat -c %u "$0")
 fi
 mkdir -p "$STATE"
 exec 9>"$STATE/update.lock"; flock -n 9 || exit 0
-as() { runuser -u linesmith -- "$@"; }
+as() { runuser -u linesmith -- "$@" 8>&- 9>&-; }   # without root's lock files: a process left behind can't hold them
 notify() {  # one short Discord line; webhook comes from /etc/linesmith.env, never printed
   [ -n "${DISCORD_WEBHOOK:-}" ] || return 0
-  python3 - "$1" <<'PY'
+  python3 -I - "$1" <<'PY'
 import json, os, sys, urllib.request
 req = urllib.request.Request(os.environ["DISCORD_WEBHOOK"], data=json.dumps({"content": sys.argv[1][:1900]}).encode(),
                              headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
@@ -40,8 +41,24 @@ if [ "${LINESMITH_SRC_FETCH:-}" != ok ] || ! as timeout 120 git -C "$R" fetch -q
   exit 0
 fi
 rm -f "$STATE/fetch_fails"
+
+# The units and root's two scripts must match root's copy of main, checked on root's side every run (not from what
+# changed in the live checkout, which the app's user could move to main itself and so skip a reinstall).
+units_stale() {
+  cmp -s "$SRC/deploy/linesmith-update" /usr/local/sbin/linesmith-update || return 0
+  cmp -s "$SRC/deploy/backup.sh" /usr/local/sbin/linesmith-backup || return 0
+  for f in "$SRC"/deploy/systemd/*.service "$SRC"/deploy/systemd/*.timer; do
+    cmp -s "$f" "/etc/systemd/system/${f##*/}" || return 0
+  done
+  return 1
+}
 OLD=$(as git -C "$R" rev-parse HEAD)
-[ "$OLD" = "$NEW" ] && exit 0
+if [ "$OLD" = "$NEW" ]; then
+  if [ "$(cat "$STATE/bad_commit" 2>/dev/null)" != "$NEW" ] && units_stale; then
+    "$SRC/deploy/setup.sh" --units-only && echo "$(date -Is) reinstalled units and root's scripts from ${NEW:0:7}" >> "$STATE/deploy.log"
+  fi
+  exit 0
+fi
 [ "$(cat "$STATE/bad_commit" 2>/dev/null)" = "$NEW" ] && exit 0   # already failed, wait for a newer push
 CHANGED=$(as git -C "$R" diff --name-only "$OLD" "$NEW")
 
@@ -95,8 +112,8 @@ echo "$CHANGED" | grep -qxE 'Model/tennis-longshots/(kalshi_tracker|longshots)\.
 if [ $DASH = 1 ]; then
   # let a running scan finish first (up to 10 minutes), before the code changes under the running dashboard
   for i in $(seq 60); do
-    S=$(curl -s -m 5 http://127.0.0.1:8050/api | python3 -c 'import sys,json;print(json.load(sys.stdin)["state"]["scanning"])' 2>/dev/null)
-    TN=$(curl -s -m 5 http://127.0.0.1:8050/api/tennis | python3 -c 'import sys,json;print(json.load(sys.stdin).get("running"))' 2>/dev/null)
+    S=$(curl -s -m 5 http://127.0.0.1:8050/api | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["state"]["scanning"])' 2>/dev/null)
+    TN=$(curl -s -m 5 http://127.0.0.1:8050/api/tennis | python3 -I -c 'import sys,json;print(json.load(sys.stdin).get("running"))' 2>/dev/null)
     [ "$S" != "True" ] && { [ "$TN" = "None" ] || [ -z "$TN" ]; } && break
     sleep 10
   done
@@ -107,7 +124,7 @@ PIP=""
 if echo "$CHANGED" | grep -qx requirements.txt; then
   as "$PY" -m pip install -q -r "$R/requirements.txt" || PIP=" pip install into the live venv FAILED (see journalctl -u linesmith-update)."
 fi
-if echo "$CHANGED" | grep -q '^deploy/'; then "$SRC/deploy/setup.sh" --units-only; fi   # root's copy, never the live one
+if units_stale; then "$SRC/deploy/setup.sh" --units-only; fi   # root's copy, never the live one
 
 RESTARTED=""
 if [ $KT = 1 ]; then systemctl restart kalshi-tracker; RESTARTED="$RESTARTED kalshi-tracker"; fi

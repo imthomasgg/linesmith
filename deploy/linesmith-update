@@ -12,12 +12,14 @@ URL=${LINESMITH_REPO_URL:-https://github.com/imthomasgg/linesmith.git}  # the un
 STATE=/var/lib/linesmith
 SRC=$STATE/src
 umask 022
+cd /                          # never a folder the app's user can write (python3 would import from it)
+export GIT_TERMINAL_PROMPT=0  # if the repo ever went private, fail at once instead of waiting for a password
 mkdir -p "$STATE"
 exec 8>"$STATE/src.lock"; flock -n 8 || exit 0   # held through update.sh too (exec keeps it): nobody resets SRC under it
 
 notify() {  # same one-line Discord message as update.sh; the webhook comes from /etc/linesmith.env, never printed
   [ -n "${DISCORD_WEBHOOK:-}" ] || return 0
-  python3 - "$1" <<'PY'
+  python3 -I - "$1" <<'PY'
 import json, os, sys, urllib.request
 req = urllib.request.Request(os.environ["DISCORD_WEBHOOK"], data=json.dumps({"content": sys.argv[1][:1900]}).encode(),
                              headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
