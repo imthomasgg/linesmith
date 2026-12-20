@@ -5,6 +5,8 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 - Game lines (NBA, NFL, NHL, NCAAB: moneyline, spread, total): fair = Pinnacle, devigged.
   Confirmation: Betfair Exchange, Novig and Circa (Circa added 2026-12-16), devigged the same way, where they quote
   the same line. Circa is a second source only: the fair price stays Pinnacle.
+  Polymarket (GAME_WATCH, Thomas, 2026-12-20): a fourth check, shown on every game-line alert with a check or a cross,
+  but watch only: it doesn't count toward the confirmation rule until its own record says so (CLV tab).
 - More sports (Thomas, 2026-12-16), game lines only, same rules (MORE_SPORTS):
   college football (moneyline, spread, total), soccer (the big European leagues and cups, MLS) and ATP / WTA tennis
   (moneyline only: the US books quote nothing else in the Odds API's bulk feed). Soccer moneylines are 3-way:
@@ -30,9 +32,9 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 Runs as two threads (start()) in the alert scanner's own service (scanner.py, linesmith-scanner; inside the
 dashboard until 2026-12-18, where every dashboard restart stopped the alerts): the 5-minute poll (game lines all day, props for events that
 start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
-3 credits a sport a poll for game lines (8 books), 4 credits an event a poll for props (6 books; 10 or fewer = 1 region).
+3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (6 books; 10 or fewer = 1 region).
 - Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
-  the same confirmation sources. 8 books = 1 region: 3 credits a sport a call.
+  the same confirmation sources. 9 books = 1 region: 3 credits a sport a call.
 - Faster polling (Thomas, 2026-12-17): the fast loop runs in its own thread, so the 5-minute poll (props, the Kalshi bot)
   can't hold it up, and its cadence follows the clock. The Odds API refreshes pre-game lines every 60 s (moving toward
   40 s from 6 h before the start) and props every 60 s; polling faster than that only cuts the wait for its next
@@ -124,6 +126,16 @@ PROPS = {
 }
 TARGETS = ["fanduel", "draftkings", "fanatics", "williamhill_us"]  # Thomas: the first three 2026-12-13, Caesars 2026-12-18
 GAME_SHARP, GAME_CONFIRM = "pinnacle", ["betfair_ex_eu", "novig", "circasports"]  # Circa: Thomas, 2026-12-16
+# Polymarket as a fourth check on game lines (Thomas, 2026-12-20), watch only: every game-line alert shows it with a
+# check or a cross and its reading is logged in "confirm", but agree() leaves it out, so it adds and removes no alert
+# until its live record says it should (the CLV tab splits game-line plays by its view; see clv.polymarket()).
+# Backtest (research thread 2026-12-20, 2,940 games' moneylines, Sep to Dec 2026): as accurate as Pinnacle against
+# results; in the last 45 min Pinnacle moved toward it more than the reverse (29% vs 11% of the gap); Pinnacle alerts
+# it agreed with beat the close 89% of the time vs 79% for the rest (57 vs 489 alerts). Its prices come from the Odds
+# API like every other book's (one more book on the list, still one region, no extra credits). Read only: nothing here
+# talks to Polymarket itself, and no order is ever placed anywhere.
+GAME_WATCH = ["polymarket"]
+WATCH_SINCE = "2026-12-20T18:00:00Z"  # plays first logged before this have no Polymarket reading
 FAST = True  # fast loop for game lines (Thomas, 2026-12-16), its own thread with the hot props (2026-12-17)
 FAST_EVERY = 60  # slowest game-line cadence of the fast loop (and its whole cadence with few credits left)
 FAST_TIERS = [(3, 20), (12, 30)]  # hours to a sport's next start -> seconds between its game-line pulls (Thomas, 2026-12-17)
@@ -141,7 +153,7 @@ FAST_STALE = 180    # the 5-minute poll takes back what the fast loop hasn't ref
 CREDIT_FLOOR = 500_000  # fewer credits left than this: the old cadence (game lines 60 s, props and extra sports 5 min)
 FAST_TARGETS = TARGETS  # Thomas, 2026-12-16: the same books as the 5-minute poll (was Fanatics + 4 slow books)
 FAST_CONFIRM = GAME_CONFIRM
-FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM))  # at most 10 = 1 region
+FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM + GAME_WATCH))  # at most 10 = 1 region
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
@@ -166,7 +178,8 @@ ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
 NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "fanduel": "FanDuel",
          "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
          "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
-         "betparx": "betPARX", "fliff": "Fliff", "circasports": "Circa"}
+         "betparx": "betPARX", "fliff": "Fliff", "circasports": "Circa",
+         "polymarket": "Polymarket"}
 MKT = {"player_pass_yds": "Pass yds", "player_rush_yds": "Rush yds", "player_reception_yds": "Rec yds",
        "player_receptions": "Receptions", "player_pass_attempts": "Pass att", "player_pass_completions": "Completions",
        "player_pass_tds": "Pass TDs", "player_rush_reception_yds": "Rush+rec yds",
@@ -459,7 +472,8 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None):
     q = quotes(ev, kind)
     sharp = PROP_SHARP if kind == "prop" else GAME_SHARP
     conf = conf or (PROP_CONFIRM if kind == "prop" else GAME_CONFIRM)
-    for b in ([sharp] + list(conf)) if base else []:
+    watch = [] if kind == "prop" else [b for b in GAME_WATCH if b not in conf]  # shown, not counted (agree())
+    for b in ([sharp] + list(conf) + watch) if base else []:
         for k, v in (base.get(b) or {}).items():
             q.setdefault(b, {}).setdefault(k, v)
     if sharp not in q:
@@ -476,7 +490,7 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None):
             if not (MIN_EV[kind] <= e <= MAX_EV):
                 continue
             c = {}
-            for cb in conf:
+            for cb in list(conf) + watch:
                 cf = fair(q.get(cb), key)
                 if cf is not None:
                     c[cb] = round(100 * (cf * dec(price) - 1), 1)
@@ -906,7 +920,7 @@ def poll(rows=None, now=None):
     now = now or time.time()
     rows = load_log() if rows is None else rows
     _TL.used, board, errors, scanned = 0, [], [], []
-    books = ",".join(TARGETS + [GAME_SHARP] + GAME_CONFIRM)
+    books = ",".join(dict.fromkeys(TARGETS + [GAME_SHARP] + GAME_CONFIRM + GAME_WATCH))
 
     def scan(evs, sport, sk):
         nonlocal board
@@ -1411,7 +1425,9 @@ def play_clv(r):
 
 
 def agree(c):
-    """'yes' if any confirmation source also shows +EV at this price, 'no' if they all show -EV, '' if none quote it."""
+    """'yes' if any confirmation source also shows +EV at this price, 'no' if they all show -EV, '' if none quote it.
+    Watch-only books (GAME_WATCH: Polymarket) are shown on the alert but not counted here."""
+    c = {b: v for b, v in (c or {}).items() if b not in GAME_WATCH}
     if not c:
         return ""
     return "yes" if any(v > 0 for v in c.values()) else "no"

@@ -21,13 +21,14 @@ def ml(h, a):
     return ("h2h", [{"name": "Home", "price": h}, {"name": "Away", "price": a}])
 
 
-# one region: 8 books, the four recommended books plus Pinnacle and the confirmation sources (Circa included)
-# (Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics are recommended, in both loops; Caesars added 2026-12-18)
+# one region: 9 books, the four recommended books plus Pinnacle, the confirmation sources (Circa included) and the
+# watch-only Polymarket check (2026-12-20) (Thomas, 2026-12-16: only FanDuel, DraftKings and Fanatics are recommended,
+# in both loops; Caesars added 2026-12-18)
 assert S.FAST_TARGETS == S.TARGETS == ["fanduel", "draftkings", "fanatics", "williamhill_us"]
 assert S.ALL_TARGETS == S.TARGETS
-assert len(S.FAST_BOOKS) == 8, S.FAST_BOOKS
+assert len(S.FAST_BOOKS) == 9 <= 10, S.FAST_BOOKS
 assert set(S.FAST_BOOKS) == {"fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "circasports",
-                             "betfair_ex_eu", "novig"}
+                             "betfair_ex_eu", "novig", "polymarket"}
 # props: the four books plus Pinnacle and Novig, 6 books = still 1 region
 assert list(dict.fromkeys(S.TARGETS + [S.PROP_SHARP] + S.PROP_CONFIRM)) == \
     ["fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "novig"]

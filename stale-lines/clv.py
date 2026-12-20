@@ -12,7 +12,11 @@ stood (Thomas, 2026-12-18); the NBA 3s model already leaves players who didn't p
 The Kalshi paper test is left out: its markets finish at the result, so their last price is the result itself.
 
 A market is flagged "losing to the close" once it has FLAG_N plays with a close and their average CLV is below 0.
-Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv."""
+Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv.
+
+Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
+(it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
+scanner (stale_lines.GAME_WATCH): this split is the record that says whether it should ever gate alerts."""
 import csv, os, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,6 +132,25 @@ def liveprops(now):
             for s, plays in by.items()]
 
 
+def polymarket(now):
+    """Game-line stale-line plays since stale_lines.WATCH_SINCE, by Polymarket's view at the flag: rows as market()."""
+    import json
+    import stale_lines as S
+    since = S.ts(S.WATCH_SINCE)
+    groups = {"agrees": [], "disagrees": [], "no quote": []}
+    for r in S.load_log().values():
+        if r.get("kind") != "game" or S.ts(r["commence"]) > now or S.ts(r["first_seen"]) < since:
+            continue
+        c = r.get("confirm") or {}
+        c = json.loads(c) if isinstance(c, str) else c
+        v = _f(c.get("polymarket"))
+        k = "no quote" if v is None else "agrees" if v > 0 else "disagrees"
+        p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
+        groups[k].append((S.play_clv(r), p))
+    return [dict(market("Stale lines", f"Game lines, Polymarket {k}", v, "stale/log", "Pinnacle devigged"), view=k)
+            for k, v in groups.items()]
+
+
 SOURCES = (("Stale lines", stale), ("Late scratch", scratch), ("NBA 3PT model", threes),
            ("NBA live favourites", live), ("NBA live props", liveprops))
 
@@ -146,10 +169,18 @@ def scorecard(now=None):
 
 
 def view(now=None):
+    now = now or time.time()
     rows, errors = scorecard(now)
     count = {s: sum(r["clv"]["status"] == s for r in rows) for s in ORDER}
+    try:
+        pm = polymarket(now)
+    except Exception as e:
+        pm = []
+        errors.append(f"Polymarket check: {type(e).__name__}: {e}")
+    import stale_lines as S
     return {"flag_n": FLAG_N, "markets": rows, "count": count, "errors": errors,
-            "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows)}
+            "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
+            "polymarket": pm, "polymarket_since": S.WATCH_SINCE}
 
 
 if __name__ == "__main__":
