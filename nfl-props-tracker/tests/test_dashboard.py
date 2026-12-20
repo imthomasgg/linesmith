@@ -5,13 +5,22 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import dashboard as D
 
 
-def get(path):
+def raw_get(path, **hdr):
+    import email.message
     h = D.H.__new__(D.H)
     h.path, h.command, h.request_version, h.requestline, h.client_address = path, "GET", "HTTP/1.0", "GET " + path, ("t", 0)
+    h.headers = email.message.Message()
+    for k, v in hdr.items():
+        h.headers[k.replace("_", "-")] = v
     h.wfile = io.BytesIO()
     h.do_GET()
     raw = h.wfile.getvalue()
-    return raw[raw.index(b"\r\n\r\n") + 4:]
+    i = raw.index(b"\r\n\r\n")
+    return raw[:i].decode("latin-1").lower(), raw[i + 4:]
+
+
+def get(path):
+    return raw_get(path)[1]
 
 
 def strict(body):  # what JSON.parse in the browser accepts
@@ -154,3 +163,32 @@ console.log(JSON.stringify(out));"""
 else:
     print("node not installed: the page helpers were checked by text only")
 print("dashboard tests passed")
+
+
+# gzip (self-audit 2026-12-20): the page and big JSON answers go gzipped to a browser that asks, plain to everything
+# else (health.py, update.sh and curl don't ask); same bytes once unzipped
+import gzip
+plain_h, plain = raw_get("/")
+assert "content-encoding" not in plain_h and f"content-length: {len(plain)}" in plain_h and len(plain) > 2048
+gz_h, gz = raw_get("/", Accept_Encoding="gzip, deflate, br")
+assert "content-encoding: gzip" in gz_h and "vary: accept-encoding" in gz_h and f"content-length: {len(gz)}" in gz_h
+assert gzip.decompress(gz) == plain and len(gz) < len(plain)
+assert "content-encoding" not in raw_get("/", Accept_Encoding="gzip;q=0, br")[0]
+assert "content-encoding" not in raw_get("/", Accept_Encoding="identity")[0]
+small_h, small = raw_get("/api/scratch", Accept_Encoding="gzip")   # under 2 KB: not worth it
+assert "content-encoding" not in small_h and json.loads(small)["ok"] is True
+assert D._gzip_ok("gzip") and D._gzip_ok("br, GZIP;q=0.5") and not D._gzip_ok("gzip; q=0.0") and not D._gzip_ok(None)
+assert not D._gzip_ok("gzip;q=0;x=1") and not D._gzip_ok("gzip;q=0.000;") and D._gzip_ok("gzip;q=0.01")
+
+# no page data inside an inline onclick's JavaScript (self-audit 2026-12-20): the escaping that protects HTML is
+# undone by the browser before the handler runs, so a quote in a value would end the string
+page = open(D.APP_HTML, encoding="utf-8").read()
+assert "onclick=\"logs('${" not in page and 'data-s="${s}" onclick="logs(this.dataset.s)"' in page
+assert "go('${s}','${sub}')" not in page and "hasOwnProperty.call(ROUTES,s)" in page
+if shutil.which("node"):   # run the page's own nav() on hostile tab values
+    nav = next(l.strip() for l in page.splitlines() if l.strip().startswith("const nav=m=>"))
+    js = "const ROUTES={stale:{subs:[['live','Live'],['log','Logged']]}};" + nav + r"""
+console.log(JSON.stringify(["stale/log","stale/x');alert(1);//","constructor/x","__proto__/y","nope/z","stale",""].map(t=>nav({tab:t}))));"""
+    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert got == ["go('stale','log')", "go('stale','live')", "", "", "", "go('stale','live')", ""], got
+print("gzip and onclick OK")

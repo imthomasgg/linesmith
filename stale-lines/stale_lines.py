@@ -1356,12 +1356,18 @@ def daily(rows, now=None):
     return True
 
 
+# Discord: no message pings anyone. Messages carry outside text (team and player names, Kalshi series titles), and
+# an "@everyone" or "@here" in one would ping the whole server (self-audit 2026-12-20).
+NO_PINGS = {"parse": []}
+
+
 def post(url, payload, what="discord post failed"):
     """Send a Discord webhook message: a dict payload (content + embeds) or plain text. Rate limited (429, nothing
     posted): wait as Discord asks (10 s at most) and send again, twice at most; any other error is not retried.
     True if Discord took it."""
     if isinstance(payload, str):
         payload = {"content": payload}
+    payload = {**payload, "allowed_mentions": NO_PINGS}
     for i in range(3):
         try:
             req = urllib.request.Request(url, data=json.dumps(payload).encode(),

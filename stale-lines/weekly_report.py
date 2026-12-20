@@ -82,7 +82,7 @@ def post(hook, msg):
     """S.post, but True only if Discord took it (S.post logs a failure and carries on), so a report that didn't go
     out isn't marked sent: it is tried again at the next check, through Tuesday."""
     try:
-        req = urllib.request.Request(hook, data=json.dumps(msg).encode(),
+        req = urllib.request.Request(hook, data=json.dumps({**msg, "allowed_mentions": S.NO_PINGS}).encode(),
                                      headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
         urllib.request.urlopen(req, timeout=15).close()
         return True

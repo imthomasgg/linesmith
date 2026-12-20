@@ -7,7 +7,7 @@
 Tab 1 "Active plays": open plays (not graded yet), with the logged price, latest FanDuel price and EV.
 Tab 2 "Graded plays": results, units, ROI, by prop.
 """
-import argparse, json, math, os, sys, threading, time, traceback, webbrowser
+import argparse, gzip, json, math, os, re, sys, threading, time, traceback, webbrowser
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -156,6 +156,14 @@ def _json(v):
     except ValueError:
         return json.dumps(_finite(v), allow_nan=False).encode()
 
+def _gzip_ok(accept):
+    """The browser takes gzip: listed in Accept-Encoding and not refused with q=0."""
+    for part in (accept or "").lower().split(","):
+        name, _, params = part.strip().partition(";")
+        if name.strip() == "gzip":
+            return not re.search(r"(^|;)\s*q\s*=\s*0(\.0*)?\s*(;|$)", params)
+    return False
+
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/api/tennis_results"):
@@ -282,7 +290,16 @@ class H(BaseHTTPRequestHandler):
             with open(APP_HTML, encoding="utf-8") as f:  # same page for /, /m and /desktop: it adapts to the screen
                 body = f.read().encode()
             ctype = "text/html; charset=utf-8"
-        self.send_response(200); self.send_header("Content-Type", ctype); self.end_headers(); self.wfile.write(body)
+        # gzip what the phone downloads every minute (/api/kalshi_maker is about 1.3 MB, /api/stale 0.6 MB; JSON
+        # shrinks 5-10x) when the browser asks for it; health.py, update.sh and curl don't ask and get it plain
+        gz = len(body) > 2048 and _gzip_ok(self.headers.get("Accept-Encoding"))
+        if gz:
+            body = gzip.compress(body, 6)
+        self.send_response(200); self.send_header("Content-Type", ctype)
+        if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Vary", "Accept-Encoding"); self.send_header("Content-Length", str(len(body)))
+        self.end_headers(); self.wfile.write(body)
     def do_POST(self):
         # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches;
         # the Polymarket US key box (stores a key for the market-data stream, never returns it).

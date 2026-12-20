@@ -69,3 +69,27 @@ assert sorted(calls) == ["Chicago Bears", "Miami Dolphins"], calls
 assert T.load().result.isna().all()
 
 print("tracker tests passed")
+
+# CLV is worked out once per row in load() (self-audit 2026-12-20): a FanDuel price that never moved gives no
+# beat_close and clv_pct 0, and was recomputed on every load (about 1 ms a row, ten loads every 15 minutes)
+T.LOG = os.path.join(tmp, "clv.csv")
+base = dict(game="A @ B", kickoff="2026-12-20T18:00:00Z", market="rec_yds", side="over", line=50.5, price=-110)
+rows = [dict(base, play_id="same", player="P1", last_price=-110, last_line=50.5),       # price never moved
+        dict(base, play_id="worse", player="P2", last_price=-130, last_line=50.5),      # price moved against
+        dict(base, play_id="line", player="P3", last_price=-110, last_line=52.5),       # line moved
+        dict(base, play_id="unseen", player="P4", last_price=np.nan, last_line=np.nan)]  # never seen again
+pd.DataFrame(rows).reindex(columns=T.COLS).to_csv(T.LOG, index=False)
+first = T.load().set_index("play_id")
+assert pd.isna(first.at["same", "beat_close"]) and first.at["same", "clv_pct"] == 0.0
+assert first.at["worse", "beat_close"] == True and first.at["worse", "clv_pct"] > 0
+assert first.at["line", "beat_close"] == True and pd.isna(first.at["unseen", "clv_pct"])
+T.save(first.reset_index())
+calls, real_clv = [], T.clv
+T.clv = lambda *a: calls.append(a) or real_clv(*a)
+again = T.load().set_index("play_id")
+T.clv = real_clv
+assert calls == [], calls   # nothing left to work out: the unmoved price isn't redone
+for c in ("beat_close", "clv_pct"):
+    assert again[c].astype(object).where(again[c].notna(), None).to_dict() == \
+        first[c].astype(object).where(first[c].notna(), None).to_dict(), c
+print("clv once OK")
