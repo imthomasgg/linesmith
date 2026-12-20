@@ -368,9 +368,9 @@ const IC={
 const ROUTES={
  nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['lprops','Live props']]},
  stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['scratch','Late scratch']]},
- kalshi:{label:'Kalshi',subs:[['ktemp','Temp making'],['knew','New series'],['kalshi','Kalshi bot']]},
+ kalshi:{label:'Prediction markets',short:'Markets',subs:[['ktemp','Temp making'],['knew','New series'],['kalshi','Kalshi bot'],['retire','Tennis retirements']]},
  clv:{label:'CLV',subs:[['clv','By market']]}};
-const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',kalshi:'Kalshi paper test',ktemp:'Temperature market making',knew:'New series watch',clv:'Closing-line value by market'};
+const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',kalshi:'Kalshi paper test',ktemp:'Temperature market making',knew:'New series watch',retire:'Tennis retirement logger',clv:'Closing-line value by market'};
 let R=parseRoute();
 function parseRoute(){
  const h=(location.hash||'').replace('#','').split('/');
@@ -385,8 +385,8 @@ function go(s,sub){sub=sub||localStorage['ls_sub_'+s]||ROUTES[s].subs[0][0];if(!
 addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 
 /* ---------------------------------------------------------------- data */
-const EP={nba:'/api/nba',stale:'/api/stale',km:'/api/kalshi_maker',kt:'/api/kalshi_temp',kn:'/api/kalshi_new',scratch:'/api/scratch',clv:'/api/clv'};
-const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['stale'],kalshi:['km'],ktemp:['kt'],knew:['kn'],scratch:['scratch'],clv:['clv']};
+const EP={nba:'/api/nba',stale:'/api/stale',km:'/api/kalshi_maker',kt:'/api/kalshi_temp',kn:'/api/kalshi_new',scratch:'/api/scratch',clv:'/api/clv',tr:'/api/tennis_retire'};
+const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['stale'],kalshi:['km'],ktemp:['kt'],knew:['kn'],retire:['tr'],scratch:['scratch'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
 async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=safe(await r.json());ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
@@ -470,13 +470,13 @@ function meter(label,note,x,vd,target,showN){
 
 /* ---------------------------------------------------------------- chrome: nav, status */
 function counts(){const s=D.stale,n=D.nba,b=D.km;return{
- board:s&&s.board?s.board.length:null,log:s?s.logged:null,kalshi:b&&b.all?b.all.resting:null,ktemp:D.kt&&D.kt.resting!=null?D.kt.resting:null,knew:D.kn&&D.kn.leads_week!=null?D.kn.leads_week:null,
+ board:s&&s.board?s.board.length:null,log:s?s.logged:null,kalshi:b&&b.all?b.all.resting:null,ktemp:D.kt&&D.kt.resting!=null?D.kt.resting:null,knew:D.kn&&D.kn.leads_week!=null?D.kn.leads_week:null,retire:D.tr&&D.tr.counts?D.tr.counts.retired_surprise:null,
  live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,scratch:D.scratch&&D.scratch.summary?D.scratch.summary.open:null,threes:null,
  clv:D.clv&&D.clv.count?D.clv.count.losing:null}}
 function chrome(){
  const C=counts(),cnt=k=>C[k]!=null&&C[k]!==0?`<span class="cnt">${C[k]}</span>`:'';
  $('sidenav').innerHTML=Object.entries(ROUTES).map(([s,v])=>`<div class="nav-g"><button class="nav-h ${R.s===s?'on':''}" onclick="go('${s}')">${IC[s]}${v.label}</button>${v.subs.map(([k,l])=>`<button class="nav-s ${R.s===s&&R.sub===k?'on':''}" onclick="go('${s}','${k}')">${l}${cnt(k)}</button>`).join('')}</div>`).join('');
- $('tabbar').innerHTML=Object.entries(ROUTES).map(([s,v])=>`<button class="${R.s===s?'on':''}" onclick="go('${s}')">${IC[s]}${v.label}</button>`).join('');
+ $('tabbar').innerHTML=Object.entries(ROUTES).map(([s,v])=>`<button class="${R.s===s?'on':''}" onclick="go('${s}')">${IC[s]}${v.short||v.label}</button>`).join('');
  $('subnav').innerHTML=ROUTES[R.s].subs.map(([k,l])=>`<button class="${R.sub===k?'on':''}" onclick="go('${R.s}','${k}')">${l}${cnt(k)}</button>`).join('');
  const sn=$('subnav'),son=sn.querySelector('.on');if(son&&(son.offsetLeft<sn.scrollLeft||son.offsetLeft+son.offsetWidth>sn.scrollLeft+sn.clientWidth))sn.scrollLeft=son.offsetLeft-(sn.clientWidth-son.offsetWidth)/2;
  $('crumb').innerHTML=`<b>${ROUTES[R.s].label}</b> / ${ROUTES[R.s].subs.find(x=>x[0]===R.sub)[1]}`;
@@ -493,6 +493,7 @@ function chrome(){
   row('Kalshi paper test',b&&b.state?(!b.on||(b.risk&&b.risk.killed)?'off':fresh(b.state.last_run)?'on':'idle'):'',b&&b.state?(!b.on?'off':b.risk&&b.risk.killed?'killed':ago(b.state.last_run)):'–')+
   row('Temp making',D.kt&&D.kt.state?(D.kt.status!=='running'?'off':fresh(D.kt.state.last_run)?'on':'idle'):'',D.kt&&D.kt.state?(D.kt.status!=='running'?D.kt.status:ago(D.kt.state.last_run)):'–')+
   row('New-series watch',D.kn&&D.kn.state?(fresh(D.kn.state.last_run)?'on':'idle'):'',D.kn&&D.kn.state?ago(D.kn.state.last_run):'–')+
+  row('Retirement logger',D.tr&&D.tr.state?(D.tr.running?'on':'off'):'',D.tr&&D.tr.state?(D.tr.state.off?'off':D.tr.state.last_k?ago(D.tr.state.last_k):'starting'):'–')+
   row('Live favourites',n?(n.running?'on':'off'):'',n?(n.running?'running':'stopped'):'–')+
   row('Live props',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'on':'off'):'',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'running':'stopped'):'–')+
   row('3PT nightly',p&&!p.error?(p.running?'on':'idle'):'',p&&p.status&&p.status.finished?ago(p.status.finished):'–')+
@@ -514,7 +515,7 @@ function render(keep){
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+esc(e.message));console.error(e)}
  if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
-const VIEWS={threes,live,lprops,board,log,kalshi,ktemp,knew,scratch,clv:clvv};
+const VIEWS={threes,live,lprops,board,log,kalshi,ktemp,knew,retire,scratch,clv:clvv};
 
 /* NBA: 3-pointers main lines */
 let P3V=localStorage.p3v||'blend25';
@@ -748,6 +749,40 @@ function knew(){
  return head+kbar(V,'trades')+kpis(K)
   +about(`Every hour this compares Kalshi's full series list with what it has already seen. A new series is logged with its settlement source and contract. It is flagged as a <b>lead</b> when it is not sports and either recurs (daily, weekly, hourly, monthly) or uses a contract Kalshi has not used before. Leads get a quick price check: temperature series go through the weather model on the Temp making tab, other ladders get a sum-of-prices check, and the rest are leads to read by hand. <b>Paper taker rule:</b> on model-priced markets, when Kalshi's ask is ${ct(R2.take_edge)} or more under the model after the ${Math.round((R2.taker_fee||.07)*100)}% taker fee, it logs a paper buy of up to ${R2.qty||5} contracts at the price shown on the order book, once per market and side, held to settlement. New leads go out in one Discord digest a day, only on days that have one.<br>${kabout(V,'trades')}`)
   +`<h2>Leads <span class="cnt">${leads.length}</span></h2>`+ltab+other+`<h2>Paper entries <span class="cnt">${TK.length}</span> ${vbadge(V.state||'running')}</h2>`+takes}
+
+/* Prediction markets: tennis retirement logger (tennis_retire_log: read-only, Kalshi and Polymarket US, no orders) */
+const rsec=v=>E(v)?'–':(+v>0?'+':'')+(+v).toFixed(Math.abs(+v)<10&&+v%1?1:0)+'s';
+const usd0=v=>E(v)?'–':'$'+Math.round(+v).toLocaleString();
+function retire(){
+ const v=D.tr;if(!v)return empty('Could not load the tennis retirement logger.');if(v.error)return empty(esc(v.error));
+ const st=v.state||{},C=v.counts||{},a=v.retired||{},o=v.other||{},R2=v.rules||{},LV=v.live||[],rows=v.rows||[];
+ const errs=Object.entries(st.errors||{}).filter(([h,e])=>e.at&&Date.now()-new Date(e.at)<600000).map(([h,e])=>`${esc(h)}: ${esc(e.last)}`).join(' · ');
+ const head=lede(paper('Read only · no orders, no exchange logins'),st.off?'<span class="err">Switched off</span>':pill(v.running,'Running','Not running'),
+  `<span>${st.live||0} in play <span class="mute">· ${st.tracked||0} matches listed, ${st.pm_matched||0} also on Polymarket US</span></span>`,
+  v.since?`<span class="mute">Logging since ${md(v.since)}</span>`:'<span class="mute">No match has finished yet</span>',
+  v.running&&!v.pm_running?'<span class="err">Polymarket US is not answering</span>':'',errs?`<span class="err">${errs}</span>`:'');
+ const lag=a.feed_lag,K=[['Surprise retirements',a.n||0,`${C.retired||0} retirement${C.retired===1?'':'s'} in ${C.matches||0} finished match${C.matches===1?'':'es'}`],
+  ['Score feed vs Kalshi price',lag==null?'–':lag>0?lag+'s late':lag<0?-lag+'s early':'same second',a.with_feed?`feed came first in ${a.feed_first} of ${a.with_feed}`:'median, once one is logged'],
+  ['Old prices left at the feed',a.with_feed?`${a.k_left} of ${a.with_feed}`:'–',`Kalshi offers under ${ct(R2.old)} when the feed spoke`],
+  ['On offer at the feed',usd0(a.k_gain_0),`+1s ${usd0(a.k_gain_1)} · +2s ${usd0(a.k_gain_2)} · +5s ${usd0(a.k_gain_5)}`],
+  ['Others took after the feed',usd0(a.k_taken_after_feed),`of ${usd0(a.k_taken_gain)} taken at old prices`],
+  ['Polymarket US after Kalshi',a.p_kmove_left==null?'–':a.p_kmove_left+'s',a.pm?`old price outlived Kalshi's move in ${a.p_after_k} of ${a.pm}`:'median seconds its old price lasted']];
+ const px=x=>x?`${ct(x[0])} / ${ct(x[1])}`:'–',stb=x=>x.stop?badge('stoppage','warn'):x.status!=='live'?badge(esc(x.status),'open'):'';
+ const live=wide()?table([['Match',x=>`<b>${x.match}</b><span class="t2">${x.tour} · ${x.tournament}</span>`],['Score',x=>`<span class="num">${x.score||'–'}</span> ${stb(x)}`],['Kalshi',x=>px(x.k_ask),'n','Cheapest offer of each player'],['Polymarket US',x=>x.pm?px(x.p_ask):'<span class="mute">not listed</span>','n','Cheapest offer of each player'],['Book read',x=>x.k_age==null?'–':x.k_age+'s ago','n']],LV,{empty:'No match in play right now.',h:'420px'})
+  :LV.length?`<div class="list">${LV.map(x=>`<div class="li"><div class="l"><b>${x.match}</b><div>${x.tour} · ${x.score||'no score'} ${stb(x)}</div></div><div class="r"><b>${px(x.k_ask)}</b><div>${x.pm?'PM '+px(x.p_ask):'Kalshi only'}</div></div></div>`).join('')}</div>`:empty('No match in play right now.');
+ const how=r=>badge(r.how==='retired'?'Retired':'Tight finish',r.how==='retired'?'warn':'open');
+ const sign=r=>({'kalshi price':'Kalshi price','polymarket price':'Polymarket US price','score feed':'score feed'})[r.first]||r.first||'–';
+ const pm=r=>!r.pm_slug?'<span class="mute">not listed</span>':E(r.p_clear)?'<span class="mute">no move seen</span>':`${rsec(r.p_clear)}${E(r.p_pool_gain)?'':`<span class="t2">${usd0(r.p_pool_gain)} on offer before</span>`}`;
+ const list=wide()?table([['Ended',r=>`<span class="num mute">${md(r.ended_at)}</span>`],['Match',r=>`<b>${r.winner}</b> beat ${r.loser}<span class="t2">${r.tour} · ${r.tournament}${r.score?' · '+r.score:''}</span>`],['How',r=>how(r)+`<span class="t2">first sign: ${sign(r)}</span>`],['Winner was',r=>ct(r.pre),'n','Cheapest Kalshi offer of the winner a few minutes before'],
+   ['Score feed',r=>rsec(r.feed),'n','Seconds after the first sign that the score feed said it was over'],['Kalshi repriced',r=>rsec(r.k_clear),'n','Seconds after the first sign until no Kalshi offer under 95¢ was left'],
+   ['On offer before',r=>usd0(r.k_pool_gain),'n','Gain to a buyer of every Kalshi offer under 93¢ just before the move, after fees'],['Left at the feed',r=>usd0(r.k_gain_0)+(E(r.k_gain_2)?'':`<span class="t2">${usd0(r.k_gain_2)} at +2s</span>`),'n','Same gain from the offers still there when the score feed spoke'],
+   ['Others took after',r=>usd0(r.k_taken_after_feed),'n','What takers made on Kalshi under 93¢ after the feed had spoken, from the trade tape'],['Polymarket US repriced',pm,'n','Seconds after the first sign until its price reached 95¢']],rows,{empty:'Nothing yet. A row appears two minutes after a match ends in a retirement or with a sudden price jump.',h:'640px'})
+  :rows.length?`<div class="slips">${rows.slice(0,120).map(r=>slip({c:'open',meta:`${md(r.ended_at)} · ${r.tour}`,badge:how(r),who:`${r.winner} beat ${r.loser}`,px:ct(r.pre),sub:[`${r.tournament}${r.score?' · '+r.score:''}`,`Winner cost ${ct(r.pre)} before · first sign: ${sign(r)}`],
+    chips:[chip('Feed '+rsec(r.feed)),chip('Kalshi repriced '+rsec(r.k_clear)),E(r.k_gain_0)?'':chip('Left at feed '+usd0(r.k_gain_0),+r.k_gain_0>=1?'g':''),r.pm_slug&&!E(r.p_clear)?chip('Polymarket US '+rsec(r.p_clear)):'']})).join('')}</div>`:empty('Nothing yet. A row appears two minutes after a match ends in a retirement or with a sudden price jump.');
+ const pc=st.pm_check||{};
+ return head+kpis(K)+(o.n?`<div class="note">Also ${o.n} tight finish${o.n===1?' that was not a retirement':'es that were not retirements'} (the winner cost under ${ct(R2.pre)} minutes before the end)${o.feed_lag==null?'':`: the score feed came ${o.feed_lag>0?o.feed_lag+'s after':o.feed_lag<0?-o.feed_lag+'s before':'in the same second as'} Kalshi's price at the median, with ${usd0(o.k_gain_0)} on offer at the feed`}.</div>`:'')
+  +about(`A measurement, not a bet: nothing here places or logs a wager. It tests whether the trade in the HVAB write-up could work for us. When a player retires, the other player's shares are worth $1 at once, but for a few seconds the order book still offers them at the old price. This watches every tennis match Kalshi lists. While a match is in play it reads Kalshi's free score feed and both of the match's Kalshi order books every ${R2.k_every||1} second, and Polymarket US's price for the same match every ${R2.pm_top||2} seconds.<br><b>The clocks.</b> For each ending it takes the earliest of three moments as the first sign: Kalshi's price starting its run, Polymarket US's price starting its run, or the score feed saying the match is over. Every other time is counted in seconds from there.<br><b>The money.</b> "On offer" is what a buyer of every Kalshi share shown under ${ct(R2.old)} would make when each pays $1, after Kalshi's taker fee. It is an upper limit, because other traders race for the same shares. "Others took after" is what takers really made at those prices once the feed had already spoken, from Kalshi's public trade tape.<br><b>How to read it.</b> If "left at the feed" is $0 on most retirements, the free score feed is too slow and only a faster, paid signal could make the trade work. If money is still on offer two seconds later on most of them, the trade is worth a closer look.<br><b>Limits.</b> Polymarket US serves its order book from a 30-second cache and streams the live one only to an account's API key, so its prices here are good to about ${R2.pm_top||2} seconds but its sizes come from a snapshot up to 30 seconds old.${pc.n?` Its live price matched a fresh book ${pc.ok} of ${pc.n} times.`:''}`,'How this works')
+  +`<h2>In play now <span class="cnt">${LV.length}</span></h2>`+live+`<h2>Retirements and sudden endings <span class="cnt">${rows.length}</span></h2>`+list}
 
 /* Stale lines: Kalshi paper test (kalshi_maker_paper: longshot NO bids, weekly gas, Nasdaq-100 hourly) */
 let KARM=0,KF='all';
