@@ -23,7 +23,7 @@ notify() {  # one short Discord line; webhook comes from /etc/linesmith.env, nev
   [ -n "${DISCORD_WEBHOOK:-}" ] || return 0
   python3 -I - "$1" <<'PY'
 import json, os, sys, urllib.request
-req = urllib.request.Request(os.environ["DISCORD_WEBHOOK"], data=json.dumps({"content": sys.argv[1][:1900]}).encode(),
+req = urllib.request.Request(os.environ["DISCORD_WEBHOOK"], data=json.dumps({"content": sys.argv[1][:1900], "allowed_mentions": {"parse": []}}).encode(),
                              headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
 try: urllib.request.urlopen(req, timeout=15)
 except Exception as e: print("discord:", e)
@@ -63,7 +63,7 @@ fi
 CHANGED=$(as git -C "$R" diff --name-only "$OLD" "$NEW")
 
 T=$(mktemp -d); chown linesmith: "$T"
-if ! as git -C "$R" worktree add -q --detach "$T/w" "$NEW" > "$STATE/last_test.log" 2>&1; then
+if ! as mkdir -m 700 "$T/home" || ! as git -C "$R" worktree add -q --detach "$T/w" "$NEW" > "$STATE/last_test.log" 2>&1; then
   # the scratch copy couldn't be made (disk full, git trouble): not the commit's fault, so try again next run
   as git -C "$R" worktree prune; rm -rf "$T"
   echo "$(date -Is) could not set up the test copy of ${NEW:0:7}, will retry" >> "$STATE/deploy.log"
@@ -79,9 +79,12 @@ if echo "$CHANGED" | grep -qx requirements.txt; then
     TPY=""
   fi
 fi
-# the tests run without the server's keys in their environment (GitHub's run has none either), so no test spends
-# credits or posts to Discord by accident (they run as linesmith, who can read /etc/linesmith.env: not a secret barrier)
-if [ -n "$TPY" ] && as env -u ODDS_API_KEY -u ODDSPAPI_KEY -u DISCORD_WEBHOOK -u HC_NFL -u HC_TENNIS -u HC_KALSHI -u HC_STALE \
+# the tests run without the server's keys in their environment and with an empty home folder (GitHub's run has
+# neither), so no test spends credits, posts to Discord or opens the Polymarket stream by accident: the code falls back
+# to key and webhook files under ~/.config when the environment has none (self-audit 2026-12-20). They run as
+# linesmith, who can read /etc/linesmith.env and ~/.config: an accident guard, not a secret barrier.
+if [ -n "$TPY" ] && as env -u ODDS_API_KEY -u ODDSPAPI_KEY -u DISCORD_WEBHOOK -u HC_NFL \
+     -u HC_TENNIS -u HC_KALSHI -u HC_STALE -u XDG_CONFIG_HOME HOME="$T/home" \
      "$T/w/deploy/test.sh" "$T/w" "$TPY" >> "$STATE/last_test.log" 2>&1; then OK=1; else OK=0; fi
 as git -C "$R" worktree remove --force "$T/w"; rm -rf "$T"
 

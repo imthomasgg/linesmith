@@ -94,6 +94,14 @@ for cmd in commands(up):
         if V.search(seg):
             assert seg.startswith("as ") or seg in ROOT_OK, ("runs as root on the live checkout:", seg, cmd)
 
+# the server's test run gets an empty home folder, so the code's fallbacks to key and webhook files in ~/.config find
+# nothing (self-audit 2026-12-20), and no keys in its environment
+assert 'as mkdir -m 700 "$T/home"' in up
+test_cmd = next(c for c in commands(up) if '"$T/w/deploy/test.sh"' in c)
+for k in ("ODDS_API_KEY", "ODDSPAPI_KEY", "DISCORD_WEBHOOK", "XDG_CONFIG_HOME"):
+    assert "-u " + k + " " in test_cmd, k
+assert ' HOME="$T/home" ' in test_cmd and test_cmd.index("HOME=") < test_cmd.index('"$T/w/deploy/test.sh"')
+
 # backup.sh reads the data as linesmith; root only writes the archive into its own folder
 bk = read("backup.sh")
 assert "runuser -u linesmith -- tar -C \"$R\" -czf - " in bk and "\ncd /" in bk

@@ -59,7 +59,9 @@ def load():
         df["tier"] = df.tier.fillna("paper")
         for c in ("result", "tier", "last_seen_at", "beat_close", "close_checked_at"):  # text columns: keep as text even when empty (pandas 3)
             df[c] = df[c].astype(object)
-        todo = df.beat_close.isna() & df.last_price.notna()
+        # rows whose CLV was never worked out (_scan recomputes it whenever the last price changes); a price that
+        # never moved has clv_pct 0 and no beat_close, so beat_close alone redid it on every load (self-audit 2026-12-20)
+        todo = df.beat_close.isna() & df.clv_pct.isna() & df.last_price.notna()
         for i in df[todo].index:
             df.loc[i, ["beat_close", "clv_pct"]] = clv(df.at[i, "side"], df.at[i, "line"], df.at[i, "price"],
                                                        df.at[i, "last_line"], df.at[i, "last_price"])

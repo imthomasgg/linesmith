@@ -384,7 +384,7 @@ OPEN, urllib.request.urlopen = urllib.request.urlopen, fake_open
 S.time = types.SimpleNamespace(time=TIME.time, sleep=waits.append)
 fail[:] = [rate_limited(0.4)]
 POST("https://hook.example/alert", {"content": "New stale line"})
-assert len(tries) == 2 and tries[1] == {"content": "New stale line"} and waits == [0.4], (tries, waits)
+assert len(tries) == 2 and tries[1] == {"content": "New stale line", "allowed_mentions": {"parse": []}} and waits == [0.4], (tries, waits)
 tries.clear(); waits.clear()
 fail[:] = [rate_limited(45), rate_limited(1), rate_limited(1)]  # still limited after two waits: given up, logged
 POST("https://hook.example/alert", "x")
