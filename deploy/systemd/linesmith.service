@@ -1,15 +1,17 @@
 [Unit]
 Description=Linesmith dashboard (NFL scans, grader, tennis jobs) on 127.0.0.1:8050
-After=network-online.target
+After=network-online.target linesmith-pmus.service
 # linesmith-scanner (the alerts) is its own service; starting the dashboard also starts it if it isn't running.
 # To pause the alerts for real: systemctl mask --now linesmith-scanner (unmask and start to resume).
-Wants=network-online.target linesmith-scanner.service
+Wants=network-online.target linesmith-scanner.service linesmith-pmus.service
 
 [Service]
 User=linesmith
 WorkingDirectory=/srv/linesmith/nfl-props-tracker
 EnvironmentFile=/etc/linesmith.env
 Environment=PYTHONUNBUFFERED=1
+# the Polymarket US key keeper's socket (linesmith-pmus.service): the dashboard asks it for the stream's sign-in
+Environment=PMUS_KEEPER=/var/lib/linesmith-pmus/run/keeper.sock
 ExecStart=/srv/linesmith/.venv/bin/python dashboard.py --every 15 --hours 72 --port 8050
 Restart=always
 RestartSec=10

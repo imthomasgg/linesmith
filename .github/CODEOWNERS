@@ -11,4 +11,6 @@
 /deploy/setup.sh                           @imthomasgg
 /deploy/backup.sh                          @imthomasgg
 /deploy/systemd/                           @imthomasgg
+/Model/tennis-longshots/pmus_stream.py     @imthomasgg
+/Model/tennis-longshots/tests/test_pmus_stream.py @imthomasgg
 /.github/                                  @imthomasgg

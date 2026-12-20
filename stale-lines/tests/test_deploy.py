@@ -98,7 +98,7 @@ for cmd in commands(up):
 # nothing (self-audit 2026-12-20), and no keys in its environment
 assert 'as mkdir -m 700 "$T/home"' in up
 test_cmd = next(c for c in commands(up) if '"$T/w/deploy/test.sh"' in c)
-for k in ("ODDS_API_KEY", "ODDSPAPI_KEY", "DISCORD_WEBHOOK", "XDG_CONFIG_HOME"):
+for k in ("ODDS_API_KEY", "ODDSPAPI_KEY", "DISCORD_WEBHOOK", "XDG_CONFIG_HOME", "PMUS_KEEPER"):
     assert "-u " + k + " " in test_cmd, k
 assert ' HOME="$T/home" ' in test_cmd and test_cmd.index("HOME=") < test_cmd.index('"$T/w/deploy/test.sh"')
 

@@ -47,6 +47,9 @@ rm -f "$STATE/fetch_fails"
 units_stale() {
   cmp -s "$SRC/deploy/linesmith-update" /usr/local/sbin/linesmith-update || return 0
   cmp -s "$SRC/deploy/backup.sh" /usr/local/sbin/linesmith-backup || return 0
+  # the Polymarket US key keeper: its user, and the root-owned copy of its code (setup.sh installs both)
+  cmp -s "$SRC/Model/tennis-longshots/pmus_stream.py" /usr/local/lib/linesmith/pmus_stream.py || return 0
+  id linesmith-pmus >/dev/null 2>&1 || return 0
   for f in "$SRC"/deploy/systemd/*.service "$SRC"/deploy/systemd/*.timer; do
     cmp -s "$f" "/etc/systemd/system/${f##*/}" || return 0
   done
@@ -84,7 +87,7 @@ fi
 # to key and webhook files under ~/.config when the environment has none (self-audit 2026-12-20). They run as
 # linesmith, who can read /etc/linesmith.env and ~/.config: an accident guard, not a secret barrier.
 if [ -n "$TPY" ] && as env -u ODDS_API_KEY -u ODDSPAPI_KEY -u DISCORD_WEBHOOK -u HC_NFL \
-     -u HC_TENNIS -u HC_KALSHI -u HC_STALE -u XDG_CONFIG_HOME HOME="$T/home" \
+     -u HC_TENNIS -u HC_KALSHI -u HC_STALE -u XDG_CONFIG_HOME -u PMUS_KEEPER HOME="$T/home" \
      "$T/w/deploy/test.sh" "$T/w" "$TPY" >> "$STATE/last_test.log" 2>&1; then OK=1; else OK=0; fi
 as git -C "$R" worktree remove --force "$T/w"; rm -rf "$T"
 
@@ -127,9 +130,10 @@ PIP=""
 if echo "$CHANGED" | grep -qx requirements.txt; then
   as "$PY" -m pip install -q -r "$R/requirements.txt" || PIP=" pip install into the live venv FAILED (see journalctl -u linesmith-update)."
 fi
-if units_stale; then "$SRC/deploy/setup.sh" --units-only; fi   # root's copy, never the live one
-
 RESTARTED=""
+# root's copy, never the live one; it also reinstalls and restarts the Polymarket key keeper (whose code it installs
+# from this tested commit), before the dashboard restarts below
+if units_stale; then "$SRC/deploy/setup.sh" --units-only; RESTARTED=" units+key-keeper"; fi
 if [ $KT = 1 ]; then systemctl restart kalshi-tracker; RESTARTED="$RESTARTED kalshi-tracker"; fi
 # The scanner goes first: if an update ever moved the scanner back into the dashboard, the service would be stopped
 # before the dashboard started its own (two scanners would send every alert twice).

@@ -1,0 +1,42 @@
+[Unit]
+Description=Linesmith Polymarket US key keeper (signs the market-data stream's sign-in, nothing else; no network)
+# Thomas, 2026-12-20: "Lock it to its own user". Only this service's user can read the Polymarket US key. The dashboard
+# (user linesmith) asks it over a Unix socket for the stream's sign-in headers; see Model/tennis-longshots/pmus_stream.py
+# and its lock test, tests/test_pmus_stream.py. It runs a root-owned copy of that file, which setup.sh installs only
+# from a commit that passed the tests, on the system Python (standard library only), so nothing the app's user can edit
+# or install runs with the key. setup.sh makes the user and folders.
+After=local-fs.target
+
+[Service]
+User=linesmith-pmus
+Group=linesmith-pmus
+ExecStart=/usr/bin/python3 -I -u /usr/local/lib/linesmith/pmus_stream.py serve
+Restart=always
+RestartSec=5
+UMask=0077
+# no network at all: a Unix socket in a folder only linesmith can reach is its one way in or out
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectSystem=strict
+ReadWritePaths=/var/lib/linesmith-pmus/key /var/lib/linesmith-pmus/run
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

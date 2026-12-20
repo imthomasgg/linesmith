@@ -135,8 +135,13 @@ assert post("/api/tennis_retire/key", b'{"clear": true}', Content_Type="applicat
 assert saved[-1] == "clear"
 del sys.modules["pmus_stream"]
 for need in ("fetch('/api/tennis_retire/key',{method:'POST'", 'id="pksec" type="password"', "function pksave()", "function pkclear()",
-             "Nothing in Linesmith can place an order with it."):
+             "Nothing in Linesmith can place an order with it.",
+             # the stream's error can quote Polymarket's own words (self-audit 2026-12-20): shown as text, never as HTML
+             '<span class="err">${esc(S.error)}</span>', "Key ending ${esc(KY.id_tail)}",
+             # the key lives with the key keeper (2026-12-20): when it doesn't answer, the page doesn't ask for the key again
+             "S.keeper===false?", "the server's key keeper isn't answering", "No need to enter it again."):
     assert need in page, need
+assert "${S.error}" not in page
 assert post("/api/kalshi_maker/kill", b'{"on": false}', Content_Type="application/json; charset=utf-8") == (200, {"ok": True, "killed": False})
 assert kills == [True, False], kills
 del sys.modules["kalshi_maker_paper"]

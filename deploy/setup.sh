@@ -19,6 +19,34 @@ install_units() {
     sed -i 's#^\$R/deploy/setup.sh$#/var/lib/linesmith/src/deploy/setup.sh#' /usr/local/sbin/linesmith-finish
   fi
   systemctl daemon-reload
+  key_keeper
+}
+# The Polymarket US key keeper (Thomas, 2026-12-20: "Lock it to its own user"): its own system user, the only one that
+# can read the key, with no network (linesmith-pmus.service). Its key folder is its own (700); its socket's folder lets
+# group linesmith (the dashboard) in and nobody else (2750). A key an older version saved in linesmith's home moves to
+# it, passed from one user to the other through a pipe, and the old copy is wiped: each step runs as the user that owns
+# its file, on the system Python, with a time limit and without root's lock files (fds 8 and 9, see update.sh).
+# The keeper runs a root-owned copy of pmus_stream.py installed here, last, so it only ever runs a commit that passed
+# the tests (update.sh runs this after they pass, and again whenever the copy differs from root's copy of main).
+key_keeper() {
+  local KD=/var/lib/linesmith-pmus PM="$HERE/Model/tennis-longshots/pmus_stream.py" PY=/usr/bin/python3
+  id linesmith-pmus >/dev/null 2>&1 \
+    || useradd --system --user-group --no-create-home --home-dir "$KD" --shell /usr/sbin/nologin linesmith-pmus
+  install -d -o root -g root -m 755 "$KD" /usr/local/lib/linesmith
+  install -d -o linesmith-pmus -g linesmith-pmus -m 700 "$KD/key"
+  install -d -o linesmith-pmus -g linesmith -m 2750 "$KD/run"
+  if timeout -k 5 30 runuser -u linesmith -- "$PY" -I "$PM" has-old 8>&- 9>&-; then
+    if timeout -k 5 30 runuser -u linesmith -- "$PY" -I "$PM" export-old 8>&- 9>&- \
+       | timeout -k 5 30 runuser -u linesmith-pmus -- "$PY" -I "$PM" import 8>&- 9>&-; then
+      timeout -k 5 30 runuser -u linesmith -- "$PY" -I "$PM" drop-old 8>&- 9>&- \
+        || echo "key keeper: the old key file could not be wiped" >&2
+    else
+      echo "key keeper: the saved key could not be moved; it stays where it was" >&2
+    fi
+  fi
+  install -o root -g root -m 644 "$PM" /usr/local/lib/linesmith/pmus_stream.py
+  systemctl enable linesmith-pmus
+  systemctl restart linesmith-pmus
 }
 if [ "${1:-}" = "--units-only" ]; then install_units; exit 0; fi
 

@@ -6,8 +6,10 @@ it fails, and deploy/test.sh then refuses to put the commit live, if
 - pmus_stream.py gains any way to make an HTTP request, to sign anything but the market-data sign-in, or to open
   the account stream;
 - any other file in the repository touches the key, signs a Polymarket US request, or names an order, portfolio or
-  account endpoint of Polymarket US or a Kalshi login."""
-import base64, hashlib, json, os, socket, stat, struct, sys, tempfile, threading, time
+  account endpoint of Polymarket US or a Kalshi login;
+- the key keeper (Thomas, 2026-12-20: "Lock it to its own user") stops being its own user with no network, answers
+  anything but its four asks, or hands the key back in any answer."""
+import base64, contextlib, hashlib, io, json, os, re, socket, stat, struct, sys, tempfile, threading, time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
@@ -15,7 +17,8 @@ import pmus_stream as S
 import tennis_retire_log as L
 
 tmp = tempfile.mkdtemp()
-S.KEY_FILE = os.path.join(tmp, "cfg", "pmus_key.json")
+S.KEY_FILE = os.path.join(tmp, "key", "pmus_key.json")       # the keeper's folder, here a scratch one
+S.KEEPER = ""                                                  # no keeper yet (and never the server's real one)
 os.environ.pop("PMUS_STREAM_OFF", None)
 
 # ---------------------------------------------------------------- the lock, part 1: this module
@@ -31,6 +34,16 @@ assert code.count("create_connection") == 1 and "create_connection((HOST, 443)" 
 assert code.count("/v1/") == 1                                                                # no other API path
 assert code.count('"subscribe"') == 2 and code.count('"unsubscribe"') == 1                    # the only messages sent
 assert "SUBSCRIPTION_TYPE_MARKET_DATA" in code and "ORDER" not in code.upper().replace("ORDER BOOK", "")
+# the keeper: the key is signed in one place (sign_in_headers, called only by the keeper's "sign" answer), its only
+# other sockets are the Unix socket it listens on and the one the dashboard asks it on, and it answers four asks
+assert code.count("sign_in_headers(") == 2 and code.count("Ed25519(") == 1 and "def sign(self, msg)" in code
+assert code.count("socket.socket(") == 2 and code.count("socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)") == 2
+assert code.count(".connect(") == 1 and "c.connect(KEEPER)" in code and code.count(".bind(") == 1
+assert set(re.findall(r'op == "(\w+)"', code)) == {"status", "sign", "save", "clear"}
+assert "cryptography" not in code and "import pwd" in code       # the system Python's standard library only
+imports = set(re.findall(r"^\s*import (.+)$|^\s*from (\S+) import", code, re.M))
+assert {x for pair in imports for x in pair if x} == {"base64, hashlib, json, os, re, socket, ssl, stat, struct, sys, "
+                                                     "threading, time", "datetime", "pwd"}, imports
 
 # ---------------------------------------------------------------- the lock, part 2: the rest of the repository
 # No other file may read the key, sign for Polymarket US, or name an order / account endpoint or an exchange login.
@@ -65,37 +78,181 @@ lsrc = open(L.__file__.replace(".pyc", ".py"), encoding="utf-8").read()
 used = set(x.split("(")[0] for x in lsrc.split("pmus_stream.")[1:] if x[:1].islower() and "(" in x[:12])
 assert used == {"want", "live", "start", "status"}, used    # the logger never asks the stream module for the key
 
+# the keeper's service: its own user, root's copy of the code on the system Python, no network, no server keys
+SD = os.path.join(REPO, "deploy", "systemd")
+unit = {n: open(os.path.join(SD, n), encoding="utf-8").read() for n in os.listdir(SD)}
+kp = [l.strip() for l in unit["linesmith-pmus.service"].splitlines() if l.strip() and not l.startswith(("#", ";"))]
+for need in ("User=linesmith-pmus", "Group=linesmith-pmus", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX",
+             "ExecStart=/usr/bin/python3 -I -u /usr/local/lib/linesmith/pmus_stream.py serve",
+             "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=yes", "PrivateTmp=yes", "UMask=0077",
+             "ReadWritePaths=/var/lib/linesmith-pmus/key /var/lib/linesmith-pmus/run", "CapabilityBoundingSet="):
+    assert need in kp, need
+assert not any(l.startswith(("EnvironmentFile", "Environment", "WorkingDirectory", "ExecStartPre", "ExecStartPost",
+                             "ExecStop", "ExecReload", "User=root", "SupplementaryGroups", "DynamicUser"))
+               or "/srv" in l for l in kp), kp
+assert sum(l.startswith(("User=", "Group=", "ExecStart=")) for l in kp) == 3, kp
+for n, u in unit.items():   # nothing else runs as the keeper's user or in its group
+    assert n == "linesmith-pmus.service" or not re.search(r"^\s*(User|Group|SupplementaryGroups)\s*=.*linesmith-pmus", u, re.M), n
+dash_unit = unit["linesmith.service"]
+assert "User=linesmith\n" in dash_unit and "Environment=PMUS_KEEPER=/var/lib/linesmith-pmus/run/keeper.sock\n" in dash_unit
+assert S.SOCK == "/var/lib/linesmith-pmus/run/keeper.sock" and S.KEEPER_DIR == "/var/lib/linesmith-pmus"
+setup = open(os.path.join(REPO, "deploy", "setup.sh"), encoding="utf-8").read()
+for need in ('install -d -o linesmith-pmus -g linesmith-pmus -m 700 "$KD/key"', 'PY=/usr/bin/python3\n',
+             'install -d -o linesmith-pmus -g linesmith -m 2750 "$KD/run"', 'install -d -o root -g root -m 755 "$KD"',
+             'PM="$HERE/Model/tennis-longshots/pmus_stream.py"'):
+    assert need in setup, need
+# the keeper runs a root-owned copy of the code, installed by setup.sh (from root's copy, after the tests pass) last,
+# so a failed step before it is retried; update.sh reinstalls it whenever it differs from root's copy of main
+kk = setup.split("key_keeper() {")[1].split("\n}")[0]
+assert kk.rstrip().endswith('install -o root -g root -m 644 "$PM" /usr/local/lib/linesmith/pmus_stream.py\n'
+                            '  systemctl enable linesmith-pmus\n  systemctl restart linesmith-pmus'), kk[-300:]
+assert "install_units() {" in setup and "  key_keeper\n}" in setup.split("install_units() {")[1]
+# moving an old key: each step as the user that owns its file, on the system Python, time-limited, without root's locks
+steps = re.findall(r"timeout -k 5 30 runuser -u (\S+) -- \"\$PY\" -I \"\$PM\" (\S+) 8>&- 9>&-", kk)
+assert steps == [("linesmith", "has-old"), ("linesmith", "export-old"), ("linesmith-pmus", "import"),
+                 ("linesmith", "drop-old")], steps
+assert kk.count("runuser") == 4 and "$R" not in kk and "/srv" not in kk
+up = open(os.path.join(REPO, "deploy", "update.sh"), encoding="utf-8").read()
+stale = up.split("units_stale() {")[1].split("\n}")[0]
+assert 'cmp -s "$SRC/Model/tennis-longshots/pmus_stream.py" /usr/local/lib/linesmith/pmus_stream.py || return 0' in stale
+assert "id linesmith-pmus >/dev/null 2>&1 || return 0" in stale and "-u PMUS_KEEPER " in up
+assert "After=network-online.target linesmith-pmus.service\n" in dash_unit
+
+# ---------------------------------------------------------------- the signer: RFC 8032 Ed25519, as cryptography signs
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+rfc = S.Ed25519(bytes.fromhex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"))
+assert rfc.public.hex() == "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+assert rfc.sign(b"").hex() == ("e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39"
+                               "701cf9b46bd25bf5f0595bbe24655141438e7a100b")   # RFC 8032 7.1, test 1
+for i in range(40):
+    seed, msg = os.urandom(32), os.urandom(i * 3)
+    assert S.Ed25519(seed).sign(msg) == Ed25519PrivateKey.from_private_bytes(seed).sign(msg), i
+
+# ---------------------------------------------------------------- no keeper here: no key, nothing saved, no stream
+def fresh():
+    S._K["at"] = 0.0
+    return S.key_status()
+
+
+assert fresh() == {"set": False, "saved_at": None, "id_tail": ""} and S.status()["keeper"] is None
+assert S.status()["error"] == ""
+for bad in (lambda: S.save_key("0f8fad5b-d9cb-469f-a165-70867728950e", base64.b64encode(bytes(32)).decode()), S.clear_key):
+    try:
+        bad()
+        raise AssertionError("saved without a keeper")
+    except ValueError as e:
+        assert "key keeper isn't running" in str(e), e
+try:
+    S.ask_sign_in()
+    raise AssertionError("signed in without a keeper")
+except S.KeeperDown:
+    pass
+
+# ---------------------------------------------------------------- the keeper, on a scratch socket
+os.makedirs(os.path.dirname(S.KEY_FILE), mode=0o755)
+SOCK = os.path.join(tmp, "keeper.sock")
+try:
+    S.serve(SOCK)                     # refuses a key folder anyone else could read
+    raise AssertionError("served from an open folder")
+except SystemExit as e:
+    assert "mode 0700" in str(e) and not os.path.exists(SOCK)
+os.chmod(os.path.dirname(S.KEY_FILE), 0o700)
+replies = []
+_answer = S.answer
+S.answer = lambda ask: replies.append(_answer(ask)) or replies[-1]   # every answer the keeper gives, checked at the end
+up = threading.Event()
+threading.Thread(target=S.serve, args=(SOCK, up), daemon=True).start()
+assert up.wait(5) and stat.S_IMODE(os.stat(SOCK).st_mode) == 0o660
+S.KEEPER = SOCK
+
+
+def raw(data):
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    c.settimeout(5)
+    c.connect(SOCK)
+    c.sendall(data)
+    out = S._line(c, 65536)
+    c.close()
+    return json.loads(out)
+
+
+assert raw(b'{"op": "export"}\n') == {"ok": False, "error": "the keeper does not do that"}
+assert raw(b'{"op": "read", "file": "pmus_key.json"}\n')["ok"] is False and raw(b"[1, 2]\n")["ok"] is False
+assert raw(b"not json\n") == {"ok": False, "error": "could not read that"} == raw(b"x" * 9000 + b"\n")
+assert raw(b'{"op": "sign"}\n') == {"ok": False, "error": "no key saved"}
+# a caller that trickles its ask in is cut off after 2 s, so it can't hold the keeper (one ask at a time)
+slow = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+slow.connect(SOCK)
+
+
+def trickle():
+    try:
+        for _ in range(8):
+            slow.sendall(b" ")
+            time.sleep(0.5)
+    except OSError:
+        pass
+
+
+threading.Thread(target=trickle, daemon=True).start()
+time.sleep(0.2)
+t0 = time.time()
+assert S._ask({"op": "status"}, 5.0)["ok"] is True and time.time() - t0 < 3.0
+slow.close()
+
 # ---------------------------------------------------------------- the key: saved owner-only, never handed back
 SEED = bytes(range(32))
 SECRET = base64.b64encode(SEED + b"\x07" * 32).decode()          # 64 bytes, as Polymarket US issues them
 KEY_ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
-assert S.key_status() == {"set": False, "saved_at": None, "id_tail": ""} and S.load_key() is None
+assert fresh() == {"set": False, "saved_at": None, "id_tail": ""} and S.load_key() is None
+assert S.status()["keeper"] is True and S.status()["error"] == ""
 for kid, sec in (("", SECRET), ("ab", SECRET), ("has space in it", SECRET), (KEY_ID, ""), (KEY_ID, "not base64 !!"),
-                 (KEY_ID, base64.b64encode(b"short").decode()), (None, None)):
+                 (KEY_ID, base64.b64encode(b"short").decode()), (None, None), (7, SECRET), (KEY_ID, ["x"])):
     try:
         S.save_key(kid, sec)
         raise AssertionError((kid, sec))
     except ValueError as e:
         assert SECRET not in str(e) and "short" not in str(e) and "not base64" not in str(e)   # no key text in errors
+    r = S._ask({"op": "save", "key_id": kid, "secret": sec})       # the keeper checks it too
+    assert r["ok"] is False and SECRET not in r["error"] and "short" not in r["error"], r
 assert not os.path.exists(S.KEY_FILE)
+gen = S._state["gen"]
 ks = S.save_key("  " + KEY_ID + "\n", " " + SECRET[:40] + "\n" + SECRET[40:] + " ")           # pasted with stray spaces
 assert ks["set"] and ks["id_tail"] == "950e" and set(ks) == {"set", "saved_at", "id_tail"}, ks
-assert stat.S_IMODE(os.stat(S.KEY_FILE).st_mode) == 0o600
+assert S._state["gen"] == gen + 1                                   # the listener signs in again with the new key
+assert stat.S_IMODE(os.stat(S.KEY_FILE).st_mode) == 0o600 and os.listdir(os.path.dirname(S.KEY_FILE)) == ["pmus_key.json"]
 assert stat.S_IMODE(os.stat(os.path.dirname(S.KEY_FILE)).st_mode) == 0o700
 st = S.status()
 assert SECRET not in json.dumps(st) and KEY_ID not in json.dumps(st) and st["key"]["set"]
+assert raw(b'{"op": "status"}\n') == {"ok": True, "key": ks}
 key = S.load_key()
 assert key["key_id"] == KEY_ID and key["seed"] == SEED
 S.save_key(KEY_ID, base64.b64encode(SEED).decode())               # a 32-byte secret is fine too
 assert S.load_key()["seed"] == SEED
 
 # ---------------------------------------------------------------- signing: the sign-in string and nothing else
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 h = S.sign_in_headers(key, 1797747366.631)
 assert set(h) == {"X-PM-Access-Key", "X-PM-Timestamp", "X-PM-Signature"}
 assert h["X-PM-Access-Key"] == KEY_ID and h["X-PM-Timestamp"] == "1797747366631"
 Ed25519PrivateKey.from_private_bytes(SEED).public_key().verify(base64.b64decode(h["X-PM-Signature"]),
                                                               b"1797747366631GET/v1/ws/markets")   # raises if wrong
+# from the keeper: signed now, on its own clock, whatever the ask says; at most once a second and SIGN_DAY a day
+t0 = time.time()
+h1 = S.ask_sign_in()
+h2 = S._ask({"op": "sign", "stamp": "1", "path": "/v1/orders", "method": "POST"})["headers"]
+assert time.time() - t0 >= 0.95 * S.SIGN_GAP
+for x in (h1, h2):
+    assert x["X-PM-Access-Key"] == KEY_ID and abs(int(x["X-PM-Timestamp"]) / 1000 - time.time()) < 5
+    Ed25519PrivateKey.from_private_bytes(SEED).public_key().verify(base64.b64decode(x["X-PM-Signature"]),
+                                                                  (x["X-PM-Timestamp"] + "GET/v1/ws/markets").encode())
+assert int(h2["X-PM-Timestamp"]) - int(h1["X-PM-Timestamp"]) >= 950
+S._SIGNED["n"] = S.SIGN_DAY
+try:
+    S.ask_sign_in()
+    raise AssertionError("signed past the daily limit")
+except S.Closed as e:
+    assert "its limit" in str(e)
+S._SIGNED["n"], S.SIGN_GAP = 0, 0.05      # the stream tests below sign in several times
 
 # ---------------------------------------------------------------- messages
 assert json.loads(S.subscribe_msg("r1", ["a", "b"])) == {"subscribe": {"requestId": "r1", "marketSlugs": ["a", "b"],
@@ -190,7 +347,7 @@ def run(script, expect):
     th = threading.Thread(target=serve, args=(b, seen, script), daemon=True)
     th.start()
     try:
-        S.session(S.load_key(), connect=lambda: a, until=time.time() + 10)
+        S.session(connect=lambda: a, until=time.time() + 10)
         raise AssertionError("the session should end when the server hangs up")
     except S.Closed as e:
         assert expect in str(e), str(e)
@@ -238,10 +395,87 @@ assert seen["sub"]["subscribe"]["subscriptionType"] == "SUBSCRIPTION_TYPE_MARKET
 assert seen["sub"]["subscribe"]["marketSlugs"] == ["aec-atp-ann-bea"] and len(got) == 3
 assert state == {"live": True, "n": 1} and S.live("aec-atp-ann-bea") is False       # live only while connected
 
-# 4. removing the key
+# 4. the keeper stops answering: the page keeps showing the key it knew of, says why the stream is down, and the box
+# can't save or remove a key until it's back
+S.KEEPER = os.path.join(tmp, "nobody-here.sock")
+assert fresh()["set"] is True and S.status()["keeper"] is False
+assert S.status()["error"] == "The server's key keeper isn't answering."
+try:
+    S.session(connect=lambda: 1 / 0)
+    raise AssertionError("signed in without the keeper")
+except S.KeeperDown:
+    pass
+try:
+    S.clear_key()
+    raise AssertionError("removed without the keeper")
+except ValueError as e:
+    assert "isn't running" in str(e)
+S.KEEPER = SOCK
+assert fresh()["set"] is True and S.status()["keeper"] is True and S.status()["error"] == ""
+
+# 5. removing the key: wiped (zeros) before it is deleted
 S.want([])
+os.link(S.KEY_FILE, os.path.join(tmp, "peek"))          # a second name for the same file shows what was left on disk
+size = os.path.getsize(S.KEY_FILE)
 assert S.clear_key() == {"set": False, "saved_at": None, "id_tail": ""} and not os.path.exists(S.KEY_FILE) and S.load_key() is None
-assert S.clear_key()["set"] is False                                               # removing twice is fine
+assert open(os.path.join(tmp, "peek"), "rb").read() == b"\0" * size
+os.remove(os.path.join(tmp, "peek"))
+assert S.clear_key()["set"] is False and fresh()["set"] is False                  # removing twice is fine
+
+# 6. a key saved before the keeper existed moves to it (setup.sh: export-old as linesmith | import as linesmith-pmus,
+# then drop-old), keeping when it was saved; the old copy is wiped
+OLD = os.path.join(tmp, "home", ".config", "linesmith", "pmus_key.json")
+S._old_key_file = lambda: OLD
+assert S.main(["has-old"]) == 1
+os.makedirs(os.path.dirname(OLD))
+with open(OLD, "w", encoding="utf-8") as f:
+    json.dump({"key_id": KEY_ID, "secret": SECRET, "saved_at": "2026-12-20T06:01:02Z"}, f)
+assert S.main(["has-old"]) == 0
+out, err = io.StringIO(), io.StringIO()
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    assert S.main(["export-old"]) == 0
+stdin = sys.stdin
+sys.stdin = io.StringIO(out.getvalue())
+try:
+    assert S.main(["import"]) == 0
+finally:
+    sys.stdin = stdin
+assert fresh() == {"set": True, "saved_at": "2026-12-20T06:01:02Z", "id_tail": "950e"} and S.load_key()["seed"] == SEED
+assert S.main(["drop-old"]) == 0 and not os.path.exists(OLD) and S.main(["has-old"]) == 1 and S.main(["drop-old"]) == 0
+with open(OLD, "w", encoding="utf-8") as f:
+    f.write('{"key_id": "' + KEY_ID + '", "secret": "' + SECRET[:20] + '"}')
+with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    assert S.main(["export-old"]) == 1 and S.main(["nonsense"]).startswith("usage")
+assert SECRET[:20] not in err.getvalue() + out.getvalue().split("\n", 1)[1] and "ValueError" in err.getvalue()
+os.chmod(os.path.dirname(S.KEY_FILE), 0o750)
+sys.stdin = io.StringIO(out.getvalue().split("\n", 1)[0])
+try:
+    S.main(["import"])
+    raise AssertionError("imported into an open folder")
+except SystemExit as e:
+    assert "mode 0700" in str(e)
+finally:
+    sys.stdin = stdin
+    os.chmod(os.path.dirname(S.KEY_FILE), 0o700)
+assert S.clear_key()["set"] is False
+# what sits in the old key's place is the app user's to change: a pipe or a link is neither read nor written through,
+# and nothing waits on it (root's updater runs these steps)
+os.remove(OLD)
+target = os.path.join(tmp, "not-a-key")
+with open(target, "w") as f:
+    f.write("keep me")
+for make in (lambda: os.mkfifo(OLD), lambda: os.symlink(target, OLD)):
+    make()
+    t0 = time.time()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        assert S.main(["has-old"]) == 0 and S.main(["export-old"]) == 1 and S.main(["drop-old"]) == 0
+    assert time.time() - t0 < 2 and not os.path.lexists(OLD) and open(target).read() == "keep me"
+
+# nothing the keeper said had the key in it
+said = json.dumps(replies)
+assert len(replies) > 20 and SECRET not in said and SECRET[:20] not in said and base64.b64encode(SEED).decode() not in said
+assert KEY_ID not in said.replace('"X-PM-Access-Key": "' + KEY_ID + '"', "")   # the Key ID only in the sign-in header
+S.KEEPER = ""
 
 # ---------------------------------------------------------------- the logger: live books in a retirement's write-up
 T = 1_800_000_000.0
