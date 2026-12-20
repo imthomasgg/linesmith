@@ -284,7 +284,8 @@ class H(BaseHTTPRequestHandler):
             ctype = "text/html; charset=utf-8"
         self.send_response(200); self.send_header("Content-Type", ctype); self.end_headers(); self.wfile.write(body)
     def do_POST(self):
-        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches.
+        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches;
+        # the Polymarket US key box (stores a key for the market-data stream, never returns it).
         # Only JSON, and never from another site: a web page Thomas opens elsewhere could otherwise send a plain form
         # POST here through his browser (no login on the tailnet). A JSON POST from another site needs a CORS
         # preflight, which this server never grants; Sec-Fetch-Site is the browser's own word on where it came from.
@@ -313,6 +314,25 @@ class H(BaseHTTPRequestHandler):
                 code, body = 200, json.dumps({"ok": True, "killed": kalshi_maker_paper.set_kill(bool(b.get("on")))}).encode()
             except Exception as e:
                 code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
+        elif self.path.startswith("/api/tennis_retire/key"):
+            # Thomas's Polymarket US key for the live order book (pmus_stream: market data only, no order code). It is
+            # stored on the server and never sent back, logged or echoed: the answer says only whether one is saved.
+            try:
+                import tennis
+                if tennis.DIR not in sys.path:
+                    sys.path.insert(0, tennis.DIR)
+                import pmus_stream
+                n = int(self.headers.get("Content-Length") or 0)
+                try:
+                    b = json.loads(self.rfile.read(min(n, 4000)) or b"{}")
+                except ValueError:
+                    raise ValueError("Could not read that. Try again.")
+                k = pmus_stream.clear_key() if b.get("clear") else pmus_stream.save_key(b.get("key_id"), b.get("secret"))
+                code, body = 200, json.dumps({"ok": True, "key": k}).encode()
+            except ValueError as e:
+                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
+            except Exception as e:
+                code, body = 400, json.dumps({"ok": False, "error": type(e).__name__}).encode()
         elif self.path.startswith("/api/utr"):
             import tennis
             try:

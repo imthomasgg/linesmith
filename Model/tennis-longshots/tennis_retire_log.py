@@ -1,8 +1,10 @@
 """Tennis retirement logger, READ-ONLY (Thomas, 2026-12-20). It measures one thing: when a tennis match ends
 without warning (almost always a retirement), how long do the old prices stay on offer at Kalshi and at
-Polymarket US, and would a free score feed have told us in time? It places no orders, holds no credentials for
-either exchange and makes no signed or write requests: public GETs only. Runs as three threads inside the dashboard
-(start()); view() feeds /api/tennis_retire ("Prediction markets / Tennis retirements").
+Polymarket US, and would a free score feed have told us in time? It places no orders and makes no signed or write
+requests: everything in this file is a public GET. Runs as three threads inside the dashboard (start()); view()
+feeds /api/tennis_retire ("Prediction markets / Tennis retirements"). The one login anywhere near it is optional
+and lives in pmus_stream.py: if Thomas saves a Polymarket US key from the tab, that module signs in to Polymarket's
+market-data stream (and nothing else) and hands the live order books to on_stream() here.
 
 WHY (doc "How Polymarket trader HVAB makes money", 2026-12-20): the account made $523,000 on 98 retirements by
 buying the player who advances within seconds, while the order book still showed the old price. Polymarket US and
@@ -18,8 +20,10 @@ WHAT IT WATCHES
 - Polymarket US prices: the league event lists (GET /v2/leagues/{league}/events), every 2 seconds while one of
   its matches is in play. Those lists are served live and carry each market's best bid and ask and Polymarket's
   own score state. Polymarket US serves its order book endpoint from a 30-second cache and streams the live book
-  only to an API key, so depth there is a snapshot every 15 seconds that can be up to 30 seconds old: prices on
-  Polymarket US are measured to about 2 seconds, sizes are not.
+  only to an API key, so without a key depth there is a snapshot every 15 seconds that can be up to 30 seconds old:
+  prices on Polymarket US are measured to about 2 seconds, sizes are not. With a key saved (pmus_stream.py) the
+  live book arrives as it changes, is kept once a second, and the row gains p_gain_*: what was still on offer there
+  0, 1, 2 and 5 seconds after the score feed spoke, and 0, 1 and 2 seconds after Kalshi's price moved (p_gain_k*).
 
 WHAT IT RECORDS, once per finished match (tracking/tennis_retire.csv):
 - how it ended (retired / finished / walkover) and who won, from the score feed.
@@ -52,6 +56,8 @@ import urllib.error, urllib.parse, urllib.request
 from collections import deque
 from datetime import datetime, timezone
 
+import pmus_stream
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRACK = os.path.join(HERE, "tracking")
 CSV = os.path.join(TRACK, "tennis_retire.csv")
@@ -83,10 +89,12 @@ COLS = ["ended_at", "key", "match", "tour", "tournament", "round", "how", "surpr
         "k_pool_sh", "k_pool_usd", "k_pool_gain", "k_feed_left", "k_usd_0", "k_gain_0", "k_gain_1", "k_gain_2",
         "k_gain_5", "k_taken_sh", "k_taken_usd", "k_taken_gain", "k_taken_after_feed", "k_vol",
         "pm_slug", "p_pre", "p_res", "p_feed_left", "p_kmove_left", "p_pool_sh", "p_pool_usd", "p_pool_gain",
-        "p_pool_age", "p_traded_sh", "p_traded_usd", "note", "window"]
+        "p_pool_age", "p_src", "p_gain_0", "p_gain_1", "p_gain_2", "p_gain_5", "p_gain_k0", "p_gain_k1", "p_gain_k2",
+        "p_traded_sh", "p_traded_usd", "note", "window"]
 
 M, DONE_KEYS, PM = {}, {}, {}        # matches being watched; finished ones (key -> when); Polymarket US markets
 PMT, HOLD, ROWS = {}, {}, {}          # league -> last poll; host -> no calls until; the rows file as last read
+SLUGS = {}                            # Polymarket US market -> the match it belongs to
 STATE = {"started": None, "last_k": None, "last_pm": None, "last_disc": None, "tracked": 0, "live": 0,
          "pm_matched": 0, "pm_listed": 0, "errors": {}, "off": False, "k_ms": None, "pm_ms": None, "k_tokens": None,
          "pm_check": {"n": 0, "ok": 0}, "logged": 0}
@@ -485,10 +493,13 @@ def k_cycle(now=None):
     now = now or clock()
     if off():
         STATE["off"] = True
+        pmus_stream.want(())
         return False
     STATE["off"] = False
     with LOCK:
         ms = list(M.values())
+    # the live Polymarket US book (only when a key is saved) for matches in play or about to start
+    pmus_stream.want(m["pm"]["slug"] for m in ms if m["pm"] and (hot(m, now) or (m["start"] and m["start"] - WARM <= now)))
     due = [m for m in ms if feed_due(m, now)]
     if due:
         poll_feed(due, now)
@@ -533,6 +544,8 @@ def step(m, now):
 def drop(m, now):
     DONE_KEYS[m["key"]] = now
     M.pop(m["key"], None)
+    if m.get("pm"):
+        SLUGS.pop(m["pm"]["slug"], None)
 
 
 # ---------------------------------------------------------------- Polymarket US: live prices, score state, books
@@ -579,6 +592,7 @@ def attach():
             ix = pair(m["names"], p["names"]) if p["slug"] not in used else None
             if ix and (not m["start"] or not p["start"] or abs(m["start"] - p["start"]) <= START_DIFF):
                 m["pm"] = {"slug": p["slug"], "league": p["league"], "long": ix[0], "fee": p["fee"]}
+                SLUGS[p["slug"]] = m["key"]
                 used.add(p["slug"])
                 break
 
@@ -620,10 +634,31 @@ def pm_cycle(now=None):
             attach()
             STATE.update(last_pm=iso(now), pm_listed=len(PM), pm_matched=sum(1 for m in M.values() if m["pm"]))
     for m in live:
-        if now - m["pb_at"] >= PM_BOOK:
+        if now - m["pb_at"] >= PM_BOOK and not pmus_stream.live(m["pm"]["slug"], now):
             m["pb_at"] = now
             pm_book(m)
     return bool(live)
+
+
+def on_stream(slug, t, md):
+    """An order book from Polymarket US's live stream (pmus_stream.py, only when Thomas has saved a key). Its best
+    prices go on the match's price record as they arrive; the book itself is kept once a second, marked as live."""
+    lo, sh = pm_ladders(md)
+    st = md.get("stats") or {}
+    with LOCK:
+        m = M.get(SLUGS.get(slug))
+        if not m or not m["pm"] or m["pm"]["slug"] != slug:
+            return
+        m["p"].append((t, round(1 - best(sh), 4) if len(sh) else None, best(lo) if len(lo) else None))
+        row = [t, t, lo, sh, num(st.get("sharesTraded")), num((st.get("notionalTraded") or {}).get("value")), 1]
+        if m["pb"] and len(m["pb"][-1]) > 6 and int(m["pb"][-1][0]) == int(t):
+            m["pb"][-1] = row
+        else:
+            m["pb"].append(row)
+        while m["p"] and m["p"][0][0] < t - RING:
+            m["p"].popleft()
+        while m["pb"] and m["pb"][0][1] < t - RING - 60:
+            m["pb"].popleft()
 
 
 def pm_book(m):
@@ -780,19 +815,29 @@ def analyse(m, trades=k_trades):
         b = before(pb, ref)
         if b:
             sh, usd, g = old(b[2] if w == pm["long"] else b[3], pm["fee"])
-            r.update(p_pool_sh=sh, p_pool_usd=usd, p_pool_gain=g, p_pool_age=round(max(0.0, ref - b[1]), 1))
+            r.update(p_pool_sh=sh, p_pool_usd=usd, p_pool_gain=g, p_src="stream" if len(b) > 6 else "snapshot",
+                     p_pool_age=0.0 if len(b) > 6 else round(max(0.0, ref - b[1]), 1))
             a2 = at(pb, p_clear) if p_clear is not None else None
             if a2 and b[4] is not None and a2[4] is not None:
                 r["p_traded_sh"] = round(a2[4] - b[4], 2)
                 if b[5] is not None and a2[5] is not None:
                     r["p_traded_usd"] = round(a2[5] - b[5], 2)
+        sp = [x for x in pb if len(x) > 6]   # live books: what was still on offer there, second by second
+        if sp:
+            def left(t):
+                x = before(sp, t + 1e-6)     # the book as it stood at t (the stream sends one only when it changes)
+                return old(x[2] if w == pm["long"] else x[3], pm["fee"])[2] if x and sp[-1][0] > t else ""
+            for s in LAT if tf is not None else ():
+                r[f"p_gain_{s}"] = left(tf + s)
+            for s in (0, 1, 2):
+                r[f"p_gain_k{s}"] = left(k_move + s)
     lo, hi = t0 - WIN_PRE, max(t0, k_clear, tf or 0) + WIN_AFTER
     win = {"names": m["names"], "winner": w, "sig": {a: round(b, 3) for a, b in sig.items()},
            "pm": pm, "feed_log": m["feed_log"], "trades": tape,
            "kalshi": [[round(x[0], 3), list(x[1]), list(x[2])] for x in k if lo <= x[0] <= hi],
            "pm_top": [[round(t, 3), b, a] for t, b, a in m["p"] if lo <= t <= hi],
-           "pm_books": [[round(x[0], 3), round(x[1], 3), list(x[2]), list(x[3]), x[4], x[5]] for x in m["pb"]
-                        if lo - 60 <= x[0] <= hi]}
+           "pm_books": [[round(x[0], 3), round(x[1], 3), list(x[2]), list(x[3]), x[4], x[5], int(len(x) > 6)]
+                        for x in m["pb"] if lo - 60 <= x[0] <= hi]}
     for i in range(len(win["kalshi"]) - 1, 0, -1):   # a snapshot equal to the one before it is stored as its time
         if win["kalshi"][i][1:] == win["kalshi"][i - 1][1:]:
             win["kalshi"][i] = win["kalshi"][i][:1]
@@ -830,6 +875,25 @@ def append_row(r):
         if new:
             w.writeheader()
         w.writerow({c: r.get(c, "") for c in COLS})
+
+
+def migrate():
+    """After an update that adds columns: rewrite the rows file under the new header (old rows keep their values)."""
+    try:
+        with open(CSV, newline="", encoding="utf-8") as f:
+            rd = csv.DictReader(f)
+            rows, head = list(rd), rd.fieldnames
+    except OSError:
+        return
+    if head == COLS:
+        return
+    with WLOCK:
+        with open(CSV + ".tmp", "w", newline="", encoding="utf-8") as f:
+            w = csv.DictWriter(f, fieldnames=COLS)
+            w.writeheader()
+            for r in rows:
+                w.writerow({c: r.get(c) or "" for c in COLS})
+        os.replace(CSV + ".tmp", CSV)
 
 
 def load_rows():
@@ -896,8 +960,10 @@ def _loop(cycle, fast, idle, name):
 def start():
     os.makedirs(TRACK, exist_ok=True)
     load_state()
+    migrate()
     STATE["started"] = iso(time.time())
     log("start (read-only)")
+    pmus_stream.start(on_stream)   # listens only when Thomas has saved a Polymarket US key; market data only
     threading.Thread(target=_loop, args=(lambda: discover() and False, DISCOVER, DISCOVER, "match list"),
                      daemon=True, name="tennis_retire_list").start()
     threading.Thread(target=_loop, args=(k_cycle, K_EVERY, K_IDLE, "kalshi"), daemon=True,
@@ -932,7 +998,8 @@ def summarise(rows):
             "p_left": sum(1 for r in pmr if (n(r, "p_feed_left") or 0) > 0),
             "p_kmove_left": _med([n(r, "p_kmove_left") for r in pmr]),
             "p_after_k": sum(1 for r in pmr if (n(r, "p_kmove_left") or 0) > 0),
-            "p_pool_gain": tot("p_pool_gain")}
+            "p_pool_gain": tot("p_pool_gain"), "p_stream": sum(1 for r in pmr if r.get("p_src") == "stream"),
+            "p_gain_0": tot("p_gain_0"), "p_gain_k1": tot("p_gain_k1")}
 
 
 def view(now=None):
@@ -959,7 +1026,7 @@ def view(now=None):
         st = json.loads(json.dumps(STATE))
     fresh = lambda t, s=120: bool(t) and now - ts(t) < s
     return {"read_only": True, "running": fresh(st["last_k"]) and not st["off"], "pm_running": fresh(st["last_pm"], 300),
-            "state": st, "since": rows[0]["ended_at"] if rows else None,
+            "state": st, "since": rows[0]["ended_at"] if rows else None, "stream": pmus_stream.status(),
             "rules": {"old": OLD, "done": DONE, "pre": PRE, "k_every": K_EVERY, "pm_top": PM_TOP, "pm_book": PM_BOOK,
                       "kfee": KFEE, "lat": list(LAT)},
             "counts": {"matches": len(rows), "retired": sum(1 for r in rows if r["how"] == "retired"),

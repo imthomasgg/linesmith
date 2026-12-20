@@ -100,6 +100,32 @@ assert post("/api/kalshi_maker/kill", on, Content_Type="application/json", Sec_F
 assert post("/api/utr", b'{"source": "x"}', Content_Type="text/plain")[0] == 403
 # the page's own request still works (same-origin, JSON), and so does a JSON request with no browser headers (curl)
 assert post("/api/kalshi_maker/kill", on, Content_Type="application/json", Sec_Fetch_Site="same-origin") == (200, {"ok": True, "killed": True})
+# the Polymarket US key box (2026-12-20): the key goes to pmus_stream.save_key and only "a key is saved" comes back;
+# the same from-this-page-only rule applies, and an error never repeats what was typed
+saved = []
+ks = {"set": True, "saved_at": "2026-12-20T07:00:00Z", "id_tail": "950e"}
+def _save(kid, sec):
+    if not sec:
+        raise ValueError("That does not look like a Polymarket US secret key. Copy the whole Secret Key.")
+    saved.append((kid, sec))
+    return ks
+sys.modules["pmus_stream"] = types.SimpleNamespace(save_key=_save, clear_key=lambda: saved.append("clear") or dict(ks, set=False))
+body = b'{"key_id": "my-key-id", "secret": "c2VjcmV0"}'
+assert post("/api/tennis_retire/key", body, Content_Type="text/plain")[0] == 403 and saved == []
+assert post("/api/tennis_retire/key", body, Content_Type="application/json", Sec_Fetch_Site="cross-site")[0] == 403 and saved == []
+code, ans = post("/api/tennis_retire/key", body, Content_Type="application/json", Sec_Fetch_Site="same-origin")
+assert (code, ans) == (200, {"ok": True, "key": ks}) and saved == [("my-key-id", "c2VjcmV0")]
+assert "c2VjcmV0" not in json.dumps(ans) and "my-key-id" not in json.dumps(ans)
+code, ans = post("/api/tennis_retire/key", b'{"key_id": "my-key-id", "secret": ""}', Content_Type="application/json")
+assert code == 400 and ans == {"ok": False, "error": "That does not look like a Polymarket US secret key. Copy the whole Secret Key."}
+code, ans = post("/api/tennis_retire/key", b'{"key_id": "my-key-id", "secret": "c2Vj', Content_Type="application/json")
+assert code == 400 and ans == {"ok": False, "error": "Could not read that. Try again."} and len(saved) == 1
+assert post("/api/tennis_retire/key", b'{"clear": true}', Content_Type="application/json") == (200, {"ok": True, "key": dict(ks, set=False)})
+assert saved[-1] == "clear"
+del sys.modules["pmus_stream"]
+for need in ("fetch('/api/tennis_retire/key',{method:'POST'", 'id="pksec" type="password"', "function pksave()", "function pkclear()",
+             "Nothing in Linesmith can place an order with it."):
+    assert need in page, need
 assert post("/api/kalshi_maker/kill", b'{"on": false}', Content_Type="application/json; charset=utf-8") == (200, {"ok": True, "killed": False})
 assert kills == [True, False], kills
 del sys.modules["kalshi_maker_paper"]
