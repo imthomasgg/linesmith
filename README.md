@@ -4,7 +4,7 @@ NFL props tracker, tennis longshot trackers and the Kalshi paper tracker, plus t
 GitHub `main` is the source of truth. The server runs whatever is on `main`, once it passes the tests.
 
 ## Layout
-- `nfl-props-tracker/`: `dashboard.py` (serves `app.html`, the one responsive page for desktop and phone, on 127.0.0.1:8050; NFL scan every 15 min, grader every 5 min, tennis jobs via `tennis.py`), models, backtests.
+- `nfl-props-tracker/`: `dashboard.py` (serves `app.html`, the one responsive page for desktop and phone, on 127.0.0.1:8050; the NFL props scan and grader are off since 2026-12-20 unless `NFL_SCAN=1` (no page showed them; the stale-line scanner's NFL props are separate), tennis jobs via `tennis.py`), models, backtests.
 - `Model/tennis-longshots/`: `lowtier.py`, `longshots.py`, `kalshi_tracker.py`, `fd_kalshi_paper.py`, research in `analysis/`, tests in `tests/`.
   `tennis.py` finds it at `../Model/tennis-longshots`, so keep the two folders side by side.
   `nba_live_props.py`: live NBA player props paper log ("NBA / Live props" tab, `/api/nba` under `live_props`). Paper only: no bets, no alerts. While a game is in progress, one Odds API call a minute per game (points, rebounds, assists, threes; 4 credits, about 130k a month) against Kalshi's price on the same player and exact line. Logs a bet when FanDuel, DraftKings or Fanatics is 10%+ above Kalshi's fair (quote 60 s old or newer, Kalshi spread 4c or less, fair 20% to 80%), once per game, player, stat and side, settled on the Kalshi result. The rule and the pass bar (checkpoint 2027-01-08) are locked in the file's docstring; backtest in `research/nba_live_props/REPORT.md`. Guards: stops under 100,000 credits left on the key, pauses for the month at 160,000 credits of its own use.

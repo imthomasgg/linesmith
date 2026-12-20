@@ -20,7 +20,11 @@ import tracker as T
 # Money view of results: flat $50 a play; quarter Kelly on a fixed $5,000 bankroll, capped at $100 a play
 FLAT_STAKE, KELLY_BANK, KELLY_FRAC, KELLY_CAP = 50.0, 5000.0, 0.25, 100.0
 
-STATE = {"last_scan": None, "last_error": None, "next_scan": None, "scanning": False}
+# The NFL props scan (worker) and its grader are OFF unless NFL_SCAN=1 (Thomas, 2026-12-20): no page or report has
+# shown their plays since the Dec 15 redesign, and each scan cost about 10 credits a game within 72 h, every 15 min.
+# plays.csv and /api stay as they are. The stale-line scanner's NFL props are separate and unaffected.
+NFL_SCAN = os.environ.get("NFL_SCAN") == "1"
+STATE = {"last_scan": None, "last_error": None, "next_scan": None, "scanning": False, "off": not NFL_SCAN}
 
 def worker(every, hours):
     from scan_live import Scanner
@@ -373,8 +377,9 @@ if __name__ == "__main__":
     ap.add_argument("--view-only", action="store_true")
     a = ap.parse_args()
     if not a.view_only:
-        threading.Thread(target=worker, args=(a.every, a.hours), daemon=True).start()
-        threading.Thread(target=grader, daemon=True).start()
+        if NFL_SCAN:
+            threading.Thread(target=worker, args=(a.every, a.hours), daemon=True).start()
+            threading.Thread(target=grader, daemon=True).start()
         import tennis; tennis.start()
         # NBA spread-fade paper log removed (Thomas, 2026-12-18); its old CSV stays in tracking/
         if tennis.DIR not in sys.path:

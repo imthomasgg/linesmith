@@ -192,3 +192,13 @@ console.log(JSON.stringify(["stale/log","stale/x');alert(1);//","constructor/x",
     got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
     assert got == ["go('stale','log')", "go('stale','live')", "", "", "", "go('stale','live')", ""], got
 print("gzip and onclick OK")
+
+# the NFL props scan and its grader are off unless NFL_SCAN=1 (Thomas, 2026-12-20); /api still answers and says so
+assert D.NFL_SCAN is False and D.STATE["off"] is True
+main = open(D.__file__, encoding="utf-8").read().split('if __name__ == "__main__":')[1]
+gate = main.index("if NFL_SCAN:")
+assert gate < main.index("target=worker") and gate < main.index("target=grader"), "worker and grader start only behind NFL_SCAN"
+assert strict(get("/api"))["state"]["off"] is True
+health = open(os.path.join(os.path.dirname(os.path.dirname(D.__file__)), "deploy", "health.py"), encoding="utf-8").read()
+assert 'if s.get("off"):\n        ping("HC_NFL", True,' in health   # the health check stays green with the scan off on purpose
+print("nfl scan off OK")
