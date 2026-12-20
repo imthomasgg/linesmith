@@ -165,6 +165,16 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 body = json.dumps({"available": True, "error": f"{type(e).__name__}: {e}", "live": {}, "graded": []}).encode()
             ctype = "application/json"
+        elif self.path.startswith("/api/tennis_retire"):
+            try:  # tennis retirement logger: a read-only measurement on Kalshi and Polymarket US (no orders, no logins)
+                import tennis
+                if tennis.DIR not in sys.path:
+                    sys.path.insert(0, tennis.DIR)
+                import tennis_retire_log
+                v = tennis_retire_log.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/nba"):
             try:
                 import tennis
@@ -340,6 +350,10 @@ if __name__ == "__main__":
             import nba_live_props; nba_live_props.start()
         except Exception as e:
             print(f"nba_live_props not started: {e}")
+        try:  # tennis retirement logger (Thomas, 2026-12-20): read-only, public GETs to Kalshi and Polymarket US
+            import tennis_retire_log; tennis_retire_log.start()
+        except Exception as e:
+            print(f"tennis_retire_log not started: {e}")
         try:  # NBA 3s main-line paper test (Thomas, 2026-12-12): nightly run at 09:30 ET in its own process
             if NBA_PROPS not in sys.path:
                 sys.path.insert(0, NBA_PROPS)

@@ -58,6 +58,18 @@ page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf
 for need in ("kt:'/api/kalshi_temp'", "kn:'/api/kalshi_new'", "function ktemp()", "function knew()", "ktemp:['kt']", "knew:['kn']", "const kbar=", "kbar(V,'fills')", "kbar(V,'trades')"):
     assert need in page, need
 
+# the tennis retirement logger (2026-12-20) answers on its own path, not /api/tennis's or /api/tennis_results's, and
+# its tab sits in the section that used to be called Kalshi and is now Prediction markets
+sys.modules["tennis_retire_log"] = types.SimpleNamespace(view=lambda: {"read_only": True, "retired": {"feed_lag": nan}, "who": "retire"})
+assert strict(get("/api/tennis_retire")) == {"read_only": True, "retired": {"feed_lag": None}, "who": "retire"}
+sys.modules["tennis_retire_log"] = types.SimpleNamespace(view=boom)
+assert strict(get("/api/tennis_retire")) == {"error": "RuntimeError: csv locked"}
+del sys.modules["tennis_retire_log"]
+for need in ("kalshi:{label:'Prediction markets'", "['retire','Tennis retirements']", "tr:'/api/tennis_retire'", "retire:['tr']",
+             "function retire()", "retire,scratch"):
+    assert need in page, need
+assert "label:'Kalshi'" not in page
+
 
 # ---- security (self-audit 2026-12-19)
 # the write endpoints take JSON from the dashboard's own page only: a plain form POST that a web page elsewhere could send
