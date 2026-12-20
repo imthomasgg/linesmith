@@ -66,7 +66,9 @@ sys.modules["tennis_retire_log"] = types.SimpleNamespace(view=boom)
 assert strict(get("/api/tennis_retire")) == {"error": "RuntimeError: csv locked"}
 del sys.modules["tennis_retire_log"]
 for need in ("kalshi:{label:'Prediction markets'", "['retire','Tennis retirements']", "tr:'/api/tennis_retire'", "retire:['tr']",
-             "function retire()", "retire,scratch"):
+             "function retire()", "retire,scratch",
+             # matches only Polymarket US lists (UTR) are shown apart from the ones clocked against Kalshi
+             "U=v.pm_only||{}", "x.venue==='polymarket'", "'polymarket score':\"Polymarket's scoreboard\"", "UTR in play on Polymarket US only"):
     assert need in page, need
 assert "label:'Kalshi'" not in page
 
