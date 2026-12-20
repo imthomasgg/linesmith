@@ -30,11 +30,15 @@ def minutes_ago(clock):
     return (now - t).total_seconds() / 60
 
 # NFL: dashboard answers, the last scan did not error, and it finished in the last hour (scans run every 15 min;
-# a scan stuck behind a hung download keeps the old last_scan and no error)
+# a scan stuck behind a hung download keeps the old last_scan and no error). With the NFL scan off on purpose
+# (Thomas, 2026-12-20) the check says only that the dashboard answers.
 try:
     s = get("http://127.0.0.1:8050/api")["state"]
-    ping("HC_NFL", s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60,
-         f"last scan {s.get('last_scan')}")
+    if s.get("off"):
+        ping("HC_NFL", True, "NFL scan off (Thomas, 2026-12-20); dashboard answers")
+    else:
+        ping("HC_NFL", s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60,
+             f"last scan {s.get('last_scan')}")
 except Exception as e:
     ping("HC_NFL", False, str(e))
 
