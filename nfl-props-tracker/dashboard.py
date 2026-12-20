@@ -161,7 +161,7 @@ def _gzip_ok(accept):
     for part in (accept or "").lower().split(","):
         name, _, params = part.strip().partition(";")
         if name.strip() == "gzip":
-            return not re.fullmatch(r"\s*q\s*=\s*0(\.0*)?\s*", params)
+            return not re.search(r"(^|;)\s*q\s*=\s*0(\.0*)?\s*(;|$)", params)
     return False
 
 class H(BaseHTTPRequestHandler):

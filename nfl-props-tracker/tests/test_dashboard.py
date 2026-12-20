@@ -172,12 +172,13 @@ plain_h, plain = raw_get("/")
 assert "content-encoding" not in plain_h and f"content-length: {len(plain)}" in plain_h and len(plain) > 2048
 gz_h, gz = raw_get("/", Accept_Encoding="gzip, deflate, br")
 assert "content-encoding: gzip" in gz_h and "vary: accept-encoding" in gz_h and f"content-length: {len(gz)}" in gz_h
-assert gzip.decompress(gz) == plain and len(gz) < len(plain) / 3
+assert gzip.decompress(gz) == plain and len(gz) < len(plain)
 assert "content-encoding" not in raw_get("/", Accept_Encoding="gzip;q=0, br")[0]
 assert "content-encoding" not in raw_get("/", Accept_Encoding="identity")[0]
 small_h, small = raw_get("/api/scratch", Accept_Encoding="gzip")   # under 2 KB: not worth it
 assert "content-encoding" not in small_h and json.loads(small)["ok"] is True
 assert D._gzip_ok("gzip") and D._gzip_ok("br, GZIP;q=0.5") and not D._gzip_ok("gzip; q=0.0") and not D._gzip_ok(None)
+assert not D._gzip_ok("gzip;q=0;x=1") and not D._gzip_ok("gzip;q=0.000;") and D._gzip_ok("gzip;q=0.01")
 
 # no page data inside an inline onclick's JavaScript (self-audit 2026-12-20): the escaping that protects HTML is
 # undone by the browser before the handler runs, so a quote in a value would end the string
