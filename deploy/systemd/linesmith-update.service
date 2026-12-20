@@ -4,4 +4,5 @@ Description=Pull main from GitHub, test, and restart what changed
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/linesmith.env
-ExecStart=/srv/linesmith/deploy/update.sh
+# root-owned (setup.sh installs it): fetches root's own copy of main and runs update.sh from there
+ExecStart=/usr/local/sbin/linesmith-update
