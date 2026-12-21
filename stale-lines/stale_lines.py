@@ -242,6 +242,7 @@ ALT_SPORTS = ["basketball_nba", "basketball_ncaab", "americanfootball_nfl", "ice
 ALT_MARKETS = ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]
 ALT_MAIN = {"alternate_spreads": "spreads", "alternate_totals": "totals", "alternate_team_totals": "team_totals"}
 MAIN_ALT = {v: k for k, v in ALT_MAIN.items()}
+LADDER_MIN = 3  # lines of its own the sharp must quote for game_close() to read a slope from them
 TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the player slot of the key
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
@@ -516,6 +517,54 @@ def prop_close(q, key, sport):
     return None, None
 
 
+def ladder(q, key):
+    """{line: fair chance of key's pick} over every two-way line one book quotes for the same market, main and
+    alternate, on the same team. The extremes (under 2%, over 98%) are left out."""
+    main = main_key(key)[0]
+    out = {}
+    for mkt in (MAIN_ALT.get(main), main):  # the main line last: it wins where both quote a number
+        for k in q or {}:
+            if k[0] == mkt and k[1:3] == key[1:3] and k[3] is not None:
+                f = fair1(q, k)
+                if f is not None and 0.02 < f < 0.98:
+                    out[k[3]] = f
+    return out
+
+
+def game_close(q, key, sport):
+    """(fair chance of a spread, total or team total, the sharp's line it was read at) once the sharp no longer quotes
+    our number, main or alternate: its nearest line, moved to ours. (None, None) if it can't be.
+    Pinnacle's ladder is only a few points wide each way and it quotes one team total, so a line move left our number
+    out and the close stayed at the last price seen for it: 37 of 153 alternate plays by 2026-12-21, over 15 min and
+    up to 7 h before the start, and on all 35 it still had lines for 3 min before the start ours was gone.
+    How far to move it, on the probit scale: basketball spreads and totals by the slope of the sharp's own ladder;
+    everything else (football's key numbers, hockey, team totals) by the gap the other books show between the two
+    numbers, the median of those quoting both. Checked on 156 games (2026-12-12 to 20) by hiding lines Pinnacle did
+    quote: see README."""
+    from statistics import NormalDist, median
+    if key[3] is None or main_key(key)[0] not in MAIN_ALT:
+        return None, None
+    pt, have, nd = key[3], ladder(q.get(GAME_SHARP), key), NormalDist()
+    if not have:
+        return None, None
+    at = min(have, key=lambda x: (abs(x - pt), x))
+    z = {x: nd.inv_cdf(f) for x, f in have.items()}
+    move, mkt = None, main_key(key)[0]
+    if sport in ("NBA", "NCAAB") and mkt != "team_totals" and len(have) >= LADDER_MIN:
+        # no ties in basketball: -0.5 and +0.5 are the same bet, and -1 to +1 is worth about 0.8 of a point
+        x = {p: p if mkt == "totals" else math.copysign(max(0.0, abs(p) - 0.6), p) for p in list(have) + [pt]}
+        mx, mz = sum(x[p] for p in have) / len(have), sum(z.values()) / len(z)
+        slope = sum((x[p] - mx) * (z[p] - mz) for p in have) / sum((x[p] - mx) ** 2 for p in have)
+        if (slope < 0) == (key[2] == "Over"):  # more points make an over less likely, everything else more
+            move = slope * (x[pt] - x[at])
+    if move is None:
+        gaps = [nd.inv_cdf(o[pt]) - nd.inv_cdf(o[at]) for o in (ladder(q.get(b), key) for b in ALL_TARGETS)
+                if pt in o and at in o]
+        if gaps:
+            move = median(gaps)
+    return (None, None) if move is None else (nd.cdf(z[at] + move), at)
+
+
 def devig(a, b):
     """Power devig of a two-way market: returns fair % of side a. a, b = implied % of each side."""
     if a + b <= 1:
@@ -696,6 +745,9 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
                 f = fair1(sharp, (MAIN_ALT[key[0]],) + key[1:])  # still prices ours (else the close froze there)
             if f is None and kind == "prop" and r.get("kind") == "prop":  # FanDuel moved its prop line: its new line,
                 f, at = prop_close(sharp, key, r["sport"])                # moved to our number
+            if f is None and feed == "alt" and r.get("kind") == "game":  # off the sharp's ladder too: its nearest line,
+                f, at = game_close(q, key, r["sport"])  # moved to ours. Only from a pull that has the ladder: a main-line
+                # pull lacks it, and would write an estimate over the exact alternate price read seconds before
             if f is not None:
                 r["close_fair"], r["close_at"] = round(f, 4), iso(now)
                 r["close_point"] = "" if at is None else at
@@ -1664,11 +1716,40 @@ def post(url, payload, what="discord post failed"):
             return False
 
 
+CLOSE_FIX = os.path.join(HERE, "close_fix.json")
+
+
+def fix_closes(rows, path=None):
+    """Put right the closes that froze when Pinnacle's lines moved off our number, before game_close() (2026-12-21): 19
+    logged alternate plays, priced by game_close() from the Odds API's saved lines about 5 min before the start. The old
+    values are in the file. Only a play whose close is still the frozen one is touched, so it runs once. Returns how
+    many it changed; result, units and record stay as they are."""
+    try:
+        with open(path or CLOSE_FIX, encoding="utf-8") as f:
+            todo = json.load(f)
+    except (OSError, ValueError) as e:
+        log(f"close_fix.json: {type(e).__name__}: {e}")
+        return 0
+    n = 0
+    for i, c in todo.items():
+        r = rows.get(i)
+        if r is None or r.get("close_at") != c["was_at"]:
+            continue
+        r["close_fair"], r["close_at"], r["close_point"] = c["close_fair"], c["close_at"], c["close_point"]
+        r["clv"] = round(100 * (c["close_fair"] * dec(float(r["price"])) - 1), 2)
+        n += 1
+    if n:
+        log(f"closing prices put right on {n} alternate plays (close_fix.json)")
+    return n
+
+
 def start():
     if not os.environ.get("ODDS_API_KEY"):
         print("stale_lines: no ODDS_API_KEY, not started"); return
     log("start")
     rows = load_log()  # one log in memory, shared by both loops (LOCK)
+    if fix_closes(rows):
+        save_log(rows)
     threading.Thread(target=loop, args=(rows,), daemon=True, name="stale_lines").start()
     if FAST:
         threading.Thread(target=fast_loop, args=(rows,), daemon=True, name="stale_lines_fast").start()

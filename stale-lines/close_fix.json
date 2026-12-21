@@ -1,0 +1,21 @@
+{
+ "3cecb31c2f804bcfeccaa6922b5fee91|draftkings|alternate_team_totals|Golden State Warriors|Under|112.5": {"was_at": "2026-12-18T20:38:46Z", "was_fair": 0.4754, "close_at": "2026-12-19T00:05:36Z", "close_fair": 0.3856, "close_point": 115.5},
+ "3cecb31c2f804bcfeccaa6922b5fee91|fanduel|alternate_team_totals|Toronto Raptors|Under|111.5": {"was_at": "2026-12-18T23:27:34Z", "was_fair": 0.5094, "close_at": "2026-12-19T00:05:36Z", "close_fair": 0.4716, "close_point": 112.5},
+ "ce2e98943ea5c6540da03670737b9fd1|fanduel|alternate_team_totals|New York Knicks|Under|113.5": {"was_at": "2026-12-18T22:57:49Z", "was_fair": 0.4748, "close_at": "2026-12-19T00:05:36Z", "close_fair": 0.4204, "close_point": 115.5},
+ "43cc55052c7a57745a18e19876ab6a5c|fanduel|alternate_team_totals|Brooklyn Nets|Under|104.5": {"was_at": "2026-12-19T00:19:31Z", "was_fair": 0.4731, "close_at": "2026-12-19T00:35:36Z", "close_fair": 0.4798, "close_point": 105.5},
+ "f8d1f260b9ff6b176b16106428da0105|fanduel|alternate_team_totals|Boston Celtics|Under|117.5": {"was_at": "2026-12-18T22:42:46Z", "was_fair": 0.4788, "close_at": "2026-12-19T00:35:36Z", "close_fair": 0.429, "close_point": 118.5},
+ "f8d1f260b9ff6b176b16106428da0105|draftkings|alternate_totals||Over|223.5": {"was_at": "2026-12-18T23:34:34Z", "was_fair": 0.5507, "close_at": "2026-12-19T00:35:36Z", "close_fair": 0.572, "close_point": 224.0},
+ "337a082604acb078e9485c194fca3c0f|draftkings|alternate_team_totals|Los Angeles Clippers|Under|108.5": {"was_at": "2026-12-18T21:08:52Z", "was_fair": 0.4675, "close_at": "2026-12-19T01:05:36Z", "close_fair": 0.4133, "close_point": 110.5},
+ "ec59d150632cfc9bad431464a3499e16|fanduel|alternate_team_totals|New Orleans Pelicans|Under|119.5": {"was_at": "2026-12-18T22:22:40Z", "was_fair": 0.4653, "close_at": "2026-12-19T01:05:36Z", "close_fair": 0.4382, "close_point": 120.5},
+ "ef90de3df4a4b3c58b51edf394ad1367|draftkings|alternate_totals||Over|139.5": {"was_at": "2026-12-19T16:00:00Z", "was_fair": 0.5275, "close_at": "2026-12-19T16:55:36Z", "close_fair": 0.5552, "close_point": 140.0},
+ "6fd275fee7cbf5509870e05b57267375|fanduel|alternate_totals||Under|210.5": {"was_at": "2026-12-19T21:16:11Z", "was_fair": 0.4443, "close_at": "2026-12-19T23:05:36Z", "close_fair": 0.4328, "close_point": 211.0},
+ "59c91a721ead513c9949ca3a2eacfa7c|williamhill_us|alternate_totals||Over|145.5": {"was_at": "2026-12-19T23:30:28Z", "was_fair": 0.4647, "close_at": "2026-12-19T23:55:36Z", "close_fair": 0.4397, "close_point": 145.0},
+ "eb144fd68b70fe42e639abfb73c195cd|fanduel|alternate_team_totals|Orlando Magic|Under|105.5": {"was_at": "2026-12-19T22:55:25Z", "was_fair": 0.4835, "close_at": "2026-12-20T00:05:36Z", "close_fair": 0.4423, "close_point": 106.5},
+ "eb144fd68b70fe42e639abfb73c195cd|fanduel|alternate_totals||Under|213.5": {"was_at": "2026-12-19T23:30:28Z", "was_fair": 0.4223, "close_at": "2026-12-20T00:05:36Z", "close_fair": 0.3899, "close_point": 215.0},
+ "8da3d43eeaf0f9bfd42607bad6dd5899|fanduel|alternate_team_totals|Denver Nuggets|Under|118.5": {"was_at": "2026-12-19T23:55:15Z", "was_fair": 0.4859, "close_at": "2026-12-20T02:05:36Z", "close_fair": 0.4594, "close_point": 119.5},
+ "817a583abd074a8eaf2cc85d54539bed|williamhill_us|alternate_totals||Over|149.5": {"was_at": "2026-12-20T18:24:36Z", "was_fair": 0.5, "close_at": "2026-12-20T18:55:36Z", "close_fair": 0.5385, "close_point": 150.5},
+ "fc1961ecd80ca6764043b43bd20d2888|fanduel|alternate_team_totals|Washington Wizards|Under|110.5": {"was_at": "2026-12-20T19:12:47Z", "was_fair": 0.5223, "close_at": "2026-12-20T20:05:36Z", "close_fair": 0.4734, "close_point": 111.5},
+ "fc1961ecd80ca6764043b43bd20d2888|fanduel|alternate_totals||Under|220.5": {"was_at": "2026-12-20T19:07:48Z", "was_fair": 0.4632, "close_at": "2026-12-20T20:05:36Z", "close_fair": 0.4262, "close_point": 221.5},
+ "f065cbe4838e897ec6b8c5dabc8b8c64|williamhill_us|alternate_totals||Over|166.5": {"was_at": "2026-12-20T20:10:04Z", "was_fair": 0.5513, "close_at": "2026-12-20T21:55:36Z", "close_fair": 0.5733, "close_point": 167.5},
+ "b1721a91fff98ad0e9ea93c9efdff72e|fanduel|alternate_team_totals|Milwaukee Bucks|Under|114.5": {"was_at": "2026-12-20T23:20:03Z", "was_fair": 0.5094, "close_at": "2026-12-21T01:05:36Z", "close_fair": 0.5389, "close_point": 112.5}
+}
