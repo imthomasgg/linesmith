@@ -104,6 +104,18 @@ assert not any(m["tracker"] == "NBA spread fade" for m in v["markets"])  # remov
 assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": len(v["markets"]) - 2}, v["count"]
 assert v["with_close"] == 120 + 110 + 30 + 1 + 2 + 1 + 1 and v["flag_n"] == 100
 
+# combined P/L (Thomas, 2026-12-21): stale lines + live favourites + live props, 1u a play, so ROI = units / graded;
+# late scratch (-0.1u) and the 3s model (+0.2u) stay out, and so do voids and open bets
+cb = v["combined"]
+assert cb["units"] == 6.4 and cb["graded"] == 123 and cb["roi"] == 5.2 and cb["missing"] == [], cb
+assert [(b["tracker"], b["units"], b["graded"], b["roi"]) for b in cb["by"]] == [
+    ("Stale lines", 6.0, 120, 5.0), ("NBA live favourites", 0.3, 1, 30.0), ("NBA live props", 0.1, 2, 5.0)], cb["by"]
+assert cb["by"][0]["units"] == S.view(now=NOW)["logged_summary"]["units"]  # the same total as the Stale lines tab
+assert C.combined([])["roi"] is None and C.combined([])["units"] == 0
+# units keep their precision, so many markets of 10/11ths add up to the tab's total and not to a sum of roundings
+odd = [C.market("Stale lines", f"m{k}", [(None, 10 / 11)], "stale/log", "") for k in range(7)]
+assert C.combined(odd)["units"] == round(70 / 11, 2) == 6.36, C.combined(odd)
+
 # the stale-lines and late-scratch tabs carry the same CLV status per market
 sv = S.view(now=NOW)
 bm = {(x["sport"], x["market"]): x for x in sv["by_market"]}
@@ -123,4 +135,5 @@ assert ls["with_clv"] == 1 and ls["avg_clv"] == 3.0 and ls["with_close"] == 1 an
 F.load_rows = lambda: 1 / 0
 v = C.view(now=NOW)
 assert len(v["errors"]) == 1 and v["errors"][0].startswith("NBA live favourites") and len(v["markets"]) == len(M) - 1, v["errors"]
+assert v["combined"]["missing"] == ["NBA live favourites"] and v["combined"]["units"] == 6.1, v["combined"]  # named, not hidden
 print("ALL OK")
