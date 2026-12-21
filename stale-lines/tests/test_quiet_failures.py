@@ -177,7 +177,7 @@ assert S.get("basketball_nba/odds") == [] and time.time() - S.ts(S.STATUS["last_
 
 src = open(os.path.join(os.path.dirname(HERE), "deploy", "health.py"), encoding="utf-8").read()
 H = {}
-exec(src.split("# NFL: dashboard")[0], H)              # the functions only: the checks below them ping
+exec(src.split("# Stale lines: both loops")[0], H)     # the functions only: the checks below them ping
 ago = lambda m: S.iso(now - 60 * m)
 good = {"last_poll": ago(4), "last_fast": ago(0), "last_feed": ago(0), "fast_error": None}
 assert H["scanner"](good, now)[0]
@@ -188,7 +188,47 @@ assert not H["scanner"](dict(good, last_fast=ago(30)), now)[0]
 assert not H["scanner"](dict(good, last_fast=None, fast_error="KeyError"), now)[0]
 assert H["scanner"](dict(good, last_fast=None), now)[0]                 # the fast loop switched off
 assert "odds feed 30 min ago" in H["scanner"](dict(good, last_feed=ago(30)), now)[1]
-assert 'ping("HC_STALE", *scanner(' in src
+
+
+def health(status, dash):
+    """What health.py pings, from the scanner's status (None: no board file) and the dashboard's NFL state (None: down)."""
+    code = src.split("# Tennis: tour_scan")[0]
+    env = {}
+    exec(code.split("# Stale lines: both loops")[0], env)
+    out = {}
+    env["ping"] = lambda var, ok, note="": out.update({var: (ok, note)})
+    env["R"] = os.path.join(tmp, "srv")
+    f = os.path.join(env["R"], "stale-lines", "tracking", "stale_board.json")
+    os.makedirs(os.path.dirname(f), exist_ok=True)
+    if status is None:
+        if os.path.exists(f):
+            os.remove(f)
+    else:
+        with open(f, "w") as fh:
+            json.dump({"status": status, "board": []}, fh)
+
+    def get(url):
+        if dash is None:
+            raise OSError("refused")
+        return {"state": dash}
+    env["get"] = get
+    exec("# Stale lines: both loops" + code.split("# Stale lines: both loops")[1], env)
+    return out
+
+
+# HC_NFL is the scanner's alarm (Thomas, 2026-12-21): green only while the scanner and the dashboard are both fine
+real = time.time()
+fresh = {k: S.iso(real - 60) for k in ("last_poll", "last_fast", "last_feed")}
+off = {"off": True}
+h = health(fresh, off)
+assert h["HC_NFL"][0] is True and h["HC_STALE"][0] is True and "odds feed 1 min ago" in h["HC_NFL"][1], h
+for k in fresh:
+    h = health(dict(fresh, **{k: S.iso(real - 1800)}), off)
+    assert h["HC_NFL"][0] is False and h["HC_STALE"][0] is False, (k, h)
+assert health(None, off)["HC_NFL"][0] is False                          # no board file
+assert health(fresh, None)["HC_NFL"][0] is False                        # dashboard down
+assert health(fresh, {"last_scan": None})["HC_NFL"][0] is False         # the NFL scan switched back on and not scanning
+assert health(fresh, {"last_scan": time.strftime("%I:%M %p")})["HC_NFL"][0] is True
 
 # ---------------------------------------------------------------- 5. one day everywhere: 12:30 AM is still last night
 night = S.ts("2026-12-21T05:30:00Z")                    # Monday 12:30 AM Eastern: Sunday's game
@@ -196,6 +236,8 @@ g = dict(scratch(1), kind="prop", sport="NBA", pick="Over", commence=S.iso(night
          fair=0.52, clv=2.0, close_fair=0.53)
 assert "1-0" in S.daily_payload({"a": g}, date(2026, 12, 20))["content"]
 assert "no plays" in S.daily_payload({"a": g}, date(2026, 12, 21))["content"]
+tot = dict(g, market="totals", player="", pick="Under", point="221.5")
+assert "**Under 221.5** `-110` FanDuel · Los Angeles Clippers @ Miami Heat" in S.daily_payload({"a": tot}, date(2026, 12, 20))["embeds"][0]["description"]
 assert W.in_week(g, date(2026, 12, 14)) and not W.in_week(g, date(2026, 12, 21))
 
 # ---------------------------------------------------------------- 6. the Logged tab

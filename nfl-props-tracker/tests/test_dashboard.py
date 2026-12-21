@@ -165,5 +165,5 @@ gate = main.index("if NFL_SCAN:")
 assert gate < main.index("target=worker") and gate < main.index("target=grader"), "worker and grader start only behind NFL_SCAN"
 assert strict(get("/api"))["state"]["off"] is True
 health = open(os.path.join(os.path.dirname(os.path.dirname(D.__file__)), "deploy", "health.py"), encoding="utf-8").read()
-assert 'if s.get("off"):\n        ping("HC_NFL", True,' in health   # the health check stays green with the scan off on purpose
+assert 'nfl = s.get("off") or (' in health   # the scan being off on purpose is no fault (what the check says: test_quiet_failures.py)
 print("nfl scan off OK")

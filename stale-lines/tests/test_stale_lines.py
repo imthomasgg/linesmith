@@ -239,7 +239,7 @@ assert ks["graded"] == 3 and ks["sizing"]["flat_1u"]["pl"] == 1.6, ks
 assert ks["sizing"]["half_kelly"]["staked"] * 2 == ks["sizing"]["full_kelly"]["staked"], ks
 S.save_kelly(S.load_log()); assert os.path.exists(S.KELLY)
 
-# daily results message: once a day after 9 AM Eastern, only with a daily webhook set
+# daily results message: once a day from 9 AM Eastern to noon, on the daily webhook, else in the alerts channel
 S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp, "daily_hook")
 posted = []
 took = [True]  # whether Discord takes the post
@@ -247,7 +247,12 @@ S.post = lambda url, m, what="": posted.append((url, m)) or took[0]
 GRADE = S.grade
 S.grade = lambda rows, now=None: 0
 rows = S.load_log()
-assert not S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))  # 10 AM ET but no webhook: nothing
+hook, dw = S.WEBHOOK_FILE, os.environ.pop("DISCORD_WEBHOOK", None)
+S.WEBHOOK_FILE = os.path.join(tmp, "none")
+assert not S.daily(rows, now=S.ts("2026-12-14T15:00:00Z")) and not posted  # 10 AM ET but no webhook at all: nothing
+S.WEBHOOK_FILE = hook
+assert S.daily(rows, now=S.ts("2026-12-14T14:00:00Z")) and posted[0][0] == "https://hook.example/x"  # the alerts channel
+os.remove(S.DAILY_STATE); posted.clear()
 open(S.DAILY_FILE, "w").write("https://hook.example/daily\n")
 assert not S.daily(rows, now=S.ts("2026-12-14T13:00:00Z"))  # 8 AM ET: too early
 took[0] = False
@@ -256,8 +261,10 @@ assert not os.path.exists(S.DAILY_STATE) and len(posted) == 1
 took[0] = True
 posted.clear()
 assert S.daily(rows, now=S.ts("2026-12-14T15:00:00Z"))      # 10 AM ET Dec 14: reports Dec 13
-assert not S.daily(rows, now=S.ts("2026-12-14T20:00:00Z"))  # once a day
+assert not S.daily(rows, now=S.ts("2026-12-14T16:00:00Z"))  # once a day
 assert len(posted) == 1 and posted[0][0] == "https://hook.example/daily", posted
+assert not S.daily(rows, now=S.ts("2026-12-15T17:00:00Z"))  # noon: too late for the morning's message, tomorrow then
+assert len(posted) == 1
 m = posted[0][1]
 day_e, all_e = m["embeds"]
 assert "Sun Dec 13" in m["content"] and "2-1, +1.60u" in m["content"] and day_e["color"] == S.GREEN, m

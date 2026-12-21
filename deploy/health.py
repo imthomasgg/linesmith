@@ -1,6 +1,8 @@
 """Every 5 minutes: ping a Healthchecks.io check for each job that looks healthy.
 A check that stops getting pings alerts Discord (set up on healthchecks.io).
-HC_NFL, HC_TENNIS, HC_KALSHI, HC_STALE are ping URLs in /etc/linesmith.env; a missing one is skipped."""
+HC_NFL, HC_TENNIS, HC_KALSHI, HC_STALE are ping URLs in /etc/linesmith.env; a missing one is skipped.
+HC_NFL is the stale-line scanner's alarm since 2026-12-21 (Thomas: "reuse the NFL check"): the scan it was made for is
+off. HC_STALE says the same on a check of its own, if one is ever set up."""
 import json, os, time, urllib.request
 from datetime import datetime, timedelta
 
@@ -41,18 +43,23 @@ def scanner(st, now):
     return (all(a is not None and a < 15 for a in age.values()),
             ", ".join(f"{n} never" if a is None else f"{n} {a:.0f} min ago" for n, a in age.items()))
 
-# NFL: dashboard answers, the last scan did not error, and it finished in the last hour (scans run every 15 min;
-# a scan stuck behind a hung download keeps the old last_scan and no error). With the NFL scan off on purpose
-# (Thomas, 2026-12-20) the check says only that the dashboard answers.
+# Stale lines: both loops and the odds feed came through in the last 15 minutes
+try:
+    stale = scanner(json.load(open(f"{R}/stale-lines/tracking/stale_board.json")).get("status", {}), time.time())
+except Exception as e:
+    stale = False, str(e)
+ping("HC_STALE", *stale)
+
+# HC_NFL: the scanner is healthy and the dashboard answers. The NFL scan is off (Thomas, 2026-12-20); if it is ever
+# turned back on, its last scan must also have finished in the last hour without an error (scans run every 15 min; a
+# scan stuck behind a hung download keeps the old last_scan and no error).
 try:
     s = get("http://127.0.0.1:8050/api")["state"]
-    if s.get("off"):
-        ping("HC_NFL", True, "NFL scan off (Thomas, 2026-12-20); dashboard answers")
-    else:
-        ping("HC_NFL", s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60,
-             f"last scan {s.get('last_scan')}")
+    nfl = s.get("off") or (s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60)
+    ping("HC_NFL", bool(stale[0] and nfl), f"stale-line scanner: {stale[1]}; dashboard answers; NFL scan "
+         + ("off" if s.get("off") else f"last {s.get('last_scan')}"))
 except Exception as e:
-    ping("HC_NFL", False, str(e))
+    ping("HC_NFL", False, f"stale-line scanner: {stale[1]}; dashboard: {e}")
 
 # Tennis: tour_scan (every 30 min) ran in the last 2 hours
 try:
@@ -68,10 +75,3 @@ try:
     ping("HC_KALSHI", age < 10, f"log {age:.0f} min old")
 except Exception as e:
     ping("HC_KALSHI", False, str(e))
-
-# Stale lines: both loops and the odds feed came through in the last 15 minutes
-try:
-    st = json.load(open(f"{R}/stale-lines/tracking/stale_board.json")).get("status", {})
-    ping("HC_STALE", *scanner(st, time.time()))
-except Exception as e:
-    ping("HC_STALE", False, str(e))
