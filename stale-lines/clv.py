@@ -14,6 +14,9 @@ The Kalshi paper test is left out: its markets finish at the result, so their la
 A market is flagged "losing to the close" once it has FLAG_N plays with a close and their average CLV is below 0.
 Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv.
 
+Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
+play in all three, so the ROI is the total units over the total graded plays.
+
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
 scanner (stale_lines.GAME_WATCH): this split is the record that says whether it should ever gate alerts."""
@@ -57,10 +60,11 @@ def stats(xs):
 
 
 def market(tracker, name, plays, tab, close):
-    """One scorecard row. plays: [(CLV in % or None, profit in units or None while not graded)]."""
+    """One scorecard row. plays: [(CLV in % or None, profit in units or None while not graded)]. Units are kept to 6
+    places (the page shows 2) so that combined() adds up to the same total as each tracker's own tab."""
     g = [p for _, p in plays if p is not None]
     return {"tracker": tracker, "market": name, "tab": tab, "close": close, "plays": len(plays),
-            "graded": len(g), "units": round(sum(g), 2), "roi": round(100 * sum(g) / len(g), 1) if g else None,
+            "graded": len(g), "units": round(sum(g), 6), "roi": round(100 * sum(g) / len(g), 1) if g else None,
             "clv": stats([c for c, _ in plays])}
 
 
@@ -132,6 +136,25 @@ def liveprops(now):
             for s, plays in by.items()]
 
 
+COMBINED = ("Stale lines", "NBA live favourites", "NBA live props")
+
+
+def combined(rows, errors=()):
+    """P/L and ROI of the COMBINED trackers added up, from the scorecard rows, with each tracker's share. A tracker
+    whose source failed is named under missing, so the total never looks whole when it isn't."""
+    by = {t: {"tracker": t, "units": 0.0, "graded": 0} for t in COMBINED}
+    for r in rows:
+        if r["tracker"] in by:
+            by[r["tracker"]]["units"] += r["units"]
+            by[r["tracker"]]["graded"] += r["graded"]
+    units, graded = sum(b["units"] for b in by.values()), sum(b["graded"] for b in by.values())
+    for b in by.values():
+        b["roi"] = round(100 * b["units"] / b["graded"], 1) if b["graded"] else None
+        b["units"] = round(b["units"], 2)
+    return {"units": round(units, 2), "graded": graded, "roi": round(100 * units / graded, 1) if graded else None,
+            "by": list(by.values()), "missing": [t for t in COMBINED if any(e.startswith(t + ":") for e in errors)]}
+
+
 def polymarket(now):
     """Game-line stale-line plays since stale_lines.WATCH_SINCE, by Polymarket's view at the flag: rows as market()."""
     import json
@@ -180,7 +203,7 @@ def view(now=None):
     import stale_lines as S
     return {"flag_n": FLAG_N, "markets": rows, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
-            "polymarket": pm, "polymarket_since": S.WATCH_SINCE}
+            "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE}
 
 
 if __name__ == "__main__":
