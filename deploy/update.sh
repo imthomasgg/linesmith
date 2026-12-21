@@ -102,7 +102,7 @@ fi
 # dashboard runs (NOT_SCANNER), plus nba-props' injury reader. It restarts only when that code changes, so no other
 # update stops the alerts. stale-lines/tests/test_scanner.py runs these lines and checks NOT_SCANNER against the code.
 # --- scanner rule
-NOT_SCANNER='stale-lines/(kalshi_maker_paper|kalshi_temp|kalshi_temp_mm|kalshi_new_series|weekly_report)\.py'
+NOT_SCANNER='stale-lines/(kalshi_temp|kalshi_new_series|weekly_report)\.py'
 SCAN=0
 echo "$CHANGED" | grep -E '^stale-lines/[^/]+\.py$|^nba-props/nbaprops/[^/]+\.py$' | grep -vxE "$NOT_SCANNER" | grep -q . && SCAN=1
 echo "$CHANGED" | grep -qxE 'requirements\.txt|deploy/systemd/linesmith-scanner\.service' && SCAN=1

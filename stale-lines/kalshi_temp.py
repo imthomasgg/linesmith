@@ -1,6 +1,6 @@
 """Fair values for Kalshi's daily high / low temperature ladders, from public forecasts and the airport's own
-readings (Thomas, 2026-12-18). Shared by the paper market-making test (kalshi_temp_mm.py) and the new-series
-watcher (kalshi_new_series.py). Public data only, read-only GETs, no credentials: Kalshi's market data, Open-Meteo's
+readings (Thomas, 2026-12-18). Used by the new-series watcher (kalshi_new_series.py), whose paper taker rule trades
+on these prices; the paper market-making test that shared it was scrapped on 2026-12-21. Public data only, read-only GETs, no credentials: Kalshi's market data, Open-Meteo's
 forecast API (free, no key) and aviationweather.gov's METAR feed (free, no key). It places no orders.
 
 The markets (22 series listed 2026-12-16, e.g. KXHIGHCEGLL / KXLOWCEGLL for London Heathrow): one event per city and
@@ -454,3 +454,171 @@ def metar_extreme(obs, t0, t1, kind):
     if max(b - a for a, b in zip(edges, edges[1:])) > GAP_MAX:
         return None
     return math.floor((max(v for _, v in day) if kind == "high" else min(v for _, v in day)) + 0.5)
+
+
+# ---------------------------------------------------------------- the event book
+# The open events of every temperature series, priced by fair() each cycle of the new-series watcher, whose paper
+# taker rule reads the fair values from here (tracking/kalshi_temp_events.json). Each settled day goes into the
+# learning file (tracking/kalshi_temp_cal.json). Until 2026-12-21 this ran inside the paper market-making test
+# (kalshi_temp_mm.py, scrapped by Thomas that day); the book is read over from that test's state file once.
+PRE = ("KXHIGHC", "KXLOWC")
+EVENTS_FILE = os.path.join(S.TRACK, "kalshi_temp_events.json")
+OLD_STATE = os.path.join(S.TRACK, "kalshi_temp_mm_state.json")
+EXTRA_FILE = os.path.join(S.TRACK, "kalshi_temp_series.json")  # more temperature series, found by the watcher
+DISCOVER_EVERY, GRADE_EVERY, DROP_AFTER, METAR_WAIT = 1800, 3600, 4 * 86400, 1200
+CLOSED = {"closed", "determined", "disputed", "amended", "finalized", "settled"}
+TAKER = 0.07  # Kalshi's taker fee: TAKER x price x (1 - price) a contract, rounded up to the cent on the order
+BOOK = {"last_run": None, "error": None, "events": 0, "priced": 0, "skips": {}, "learned": 0, "unparsed": 0}
+
+
+def fee(p, n, r=TAKER):
+    return math.ceil(round(100 * r * n * p * (1 - p), 6)) / 100 if n > 0 and r > 0 else 0.0
+
+
+def quote(m):
+    """(YES bid, YES ask) from a market listing; a missing bid is 0, a missing ask 1."""
+    return num(m.get("yes_bid_dollars")), num(m.get("yes_ask_dollars")) or 1.0
+
+
+def settle_value(m, side):
+    """What one contract of `side` paid: (value, 'win'/'loss'/'void'), or None if the market hasn't settled."""
+    res = m.get("result")
+    if res in ("yes", "no"):
+        return (1.0, "win") if res == side else (0.0, "loss")
+    if m.get("status") in ("settled", "finalized") and res:
+        sv = num(m.get("settlement_value_dollars"), 0.5)
+        return (sv if side == "yes" else 1 - sv), "void"
+    return None
+
+
+def label(lo, hi):
+    return f"{hi} or below" if lo is None else f"{lo} or above" if hi is None else f"{lo} to {hi}"
+
+
+def series_list():
+    out = [p + i for i in sorted(STATIONS) for p in PRE]
+    try:
+        with open(EXTRA_FILE, encoding="utf-8") as f:
+            out += [s for s in json.load(f) if isinstance(s, str) and s not in out]
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def load_events():
+    """{"events": {event ticker: {...}}, "discovered": epoch}; the market-making test's book on the first read."""
+    for path in (EVENTS_FILE, OLD_STATE):
+        try:
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            break
+        except (OSError, ValueError):
+            st = {}
+    return {"events": st.get("events") or {}, "discovered": st.get("discovered", 0)}
+
+
+def save_events(st):
+    os.makedirs(S.TRACK, exist_ok=True)
+    with open(EVENTS_FILE + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(st, f)
+    os.replace(EVENTS_FILE + ".tmp", EVENTS_FILE)
+
+
+def discover(st, now):
+    """Open events of every series into st["events"]; an event that doesn't parse as a ladder is counted, not used."""
+    bad = 0
+    for s in series_list():
+        evs = open_events(s)
+        if evs is None:
+            continue
+        for x in evs:
+            et = x.get("event_ticker")
+            if not et or et in st["events"]:
+                continue
+            e = parse_event(x.get("markets"))
+            if not e or e["unit"] != "C":
+                bad += 1
+                continue
+            st["events"][et] = {"series": s, "station": e["station"], "kind": e["kind"], "unit": e["unit"],
+                                "t0": e["t0"], "t1": e["t1"], "close": e["t1"] - 60, "title": x.get("title") or et,
+                                "bands": [list(b) for b in e["bands"]], "mu0": None, "closed": False, "seen": now}
+    st["discovered"] = now
+    BOOK["unparsed"] = bad
+
+
+def learn(st, now):
+    """Closed events, every GRADE_EVERY: once all of an event's markets have settled, the official value, the
+    readings' own extreme and the model's mean at the start of the day go into the learning file."""
+    for et in [k for k, e in st["events"].items() if e.get("done") and now - e["close"] > DROP_AFTER]:
+        del st["events"][et]
+    todo = {k: e for k, e in st["events"].items() if e.get("closed") and not e.get("done")
+            and now - e.get("graded", 0) >= GRADE_EVERY}
+    if not todo:
+        return 0
+    mk = markets([b[0] for e in todo.values() for b in e["bands"]])
+    cal, n = None, 0
+    for et, e in todo.items():
+        e["graded"] = now
+        if e.get("metar") is None and now >= e["t1"] + METAR_WAIT:  # once the day's last readings are in
+            e["metar"] = metar_extreme(OBS["by"].get(e["station"]), e["t0"], e["t1"], e["kind"])
+        ms = [mk.get(b[0]) for b in e["bands"]]
+        if any(m is None for m in ms) or not all(settle_value(m, "yes") for m in ms):
+            if now - e["close"] > DROP_AFTER:
+                e["done"] = True
+            continue
+        val = next((num(m.get("expiration_value"), None) for m in ms if m.get("expiration_value") not in (None, "")), None)
+        if val is not None:
+            cal = cal or load_cal()
+            cal["days"][et] = {"station": e["station"], "kind": e["kind"], "official": val, "metar": e.get("metar"),
+                               "mu0": e.get("mu0"), "t1": e["t1"]}
+            n += 1
+        e["done"], e["official"] = True, val
+    if n:
+        save_cal(cal)
+    return n
+
+
+def price_events(now):
+    """One cycle: find new events, price every open one (fair values and the listing's bid / ask, for the taker
+    rule), keep the model's mean at the start of each day, and learn from the days that have settled."""
+    st = load_events()
+    if now - st.get("discovered", 0) >= DISCOVER_EVERY or not st["events"]:
+        discover(st, now)
+    evs = st["events"]
+    live = {k: e for k, e in evs.items() if not e.get("closed")}
+    mk = markets([b[0] for e in live.values() for b in e["bands"]]) if live else {}
+    icaos = sorted({e["station"] for e in live.values()})
+    fc, obs = forecasts(icaos, now), observations(icaos, now)
+    lrn = learned(load_cal())
+    skips, priced = {}, 0
+    for et, e in sorted(live.items(), key=lambda x: (x[1]["close"], x[0])):
+        tks = [b[0] for b in e["bands"]]
+        if now >= e["close"] or any((mk.get(tk) or {}).get("status") in CLOSED for tk in tks):
+            e["closed"] = True
+            continue
+        f = fair({"station": e["station"], "kind": e["kind"], "unit": e["unit"], "t0": e["t0"], "t1": e["t1"],
+                  "bands": [tuple(b) for b in e["bands"]]}, fc.get(e["station"]), obs.get(e["station"]), now, lrn)
+        e["fair"] = {"at": now, "skip": f.get("skip"), "mu": f.get("mu"), "sigma": f.get("sigma"),
+                     "lead_h": f.get("lead_h"), "obs": f.get("obs"), "obs_age_min": f.get("obs_age_min"),
+                     "probs": {k: round(v, 4) for k, v in (f.get("probs") or {}).items()},
+                     "quotes": {tk: list(quote(mk[tk])) for tk in tks if tk in mk}}
+        if "skip" in f:
+            skips[f["skip"]] = skips.get(f["skip"], 0) + 1
+        else:
+            priced += 1
+            if e.get("mu0") is None and now >= e["t0"] and f.get("mu0") is not None:
+                e["mu0"] = f["mu0"]  # the model's mean at the start of the day, for the bias learning
+    n = learn(st, now)
+    save_events(st)
+    BOOK.update(last_run=S.iso(now), error=FC["error"] or OBS["error"], skips=skips, priced=priced,
+                events=sum(1 for e in evs.values() if not e.get("closed")), learned=BOOK["learned"] + n)
+    return BOOK
+
+
+def book_view():
+    """The model's side of the new-series tab: its last cycle and what it has learned so far."""
+    cal = load_cal()
+    lrn = learned(cal)
+    return {"state": BOOK, "settled_days": len(cal.get("days", {})), "bias": lrn["bias"], "mismatch": lrn["w"],
+            "forecast_error": FC["error"], "readings_error": OBS["error"],
+            "forecast_at": S.iso(FC["t"]) if FC["t"] else None, "calls": dict(CALLS)}

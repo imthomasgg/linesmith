@@ -17,30 +17,40 @@ LEAD (fixed): not Sports, and either recurring (daily / weekly / hourly / 15-min
 hasn't used before. Everything else is listed but not flagged.
 QUICK MODEL:
 - "temperature": a KXHIGHC / KXLOWC + airport series in degrees C. Priced by kalshi_temp.fair() (forecasts + airport
-  readings); new ones are handed to the market-making test too (tracking/kalshi_temp_series.json).
+  readings); new ones join kalshi_temp's event book (tracking/kalshi_temp_series.json).
 - "ladder check" (no model, any other lead with mutually exclusive markets): the day it lists, the sum of the YES
   asks and of the YES bids across each event; a set of asks under 97c or bids over 103c is a pricing gap.
 - none: a lead to read by hand.
 PAPER TAKER RULE (locked 2026-12-18, do not tune), on temperature markets, every PRICE_EVERY (10 min), from the fair
-values the market-making test just computed (at most FAIR_MAX_AGE old):
+values kalshi_temp.price_events() has just computed (at most FAIR_MAX_AGE old). Until 2026-12-21 the paper
+market-making test (kalshi_temp_mm.py) priced the events every 5 min and this rule read its prices; Thomas scrapped
+that test on 2026-12-21, and since then this thread prices them itself, right before the rule, every 10 min. The
+model and the rule are unchanged.
 - Buy YES at the ask when fair - ask - fee >= TAKE_EDGE (10c); buy NO at 1 - YES bid when YES bid - fair - fee >= 10c.
   Fee: Kalshi's taker fee, 0.07 x price x (1 - price) a contract, rounded up to the cent on the order.
 - The listing's quote must be confirmed on the public order book (GET /markets/{ticker}/orderbook): the paper fill
   is at the book's ask, for min(TAKE_QTY 5, the size shown there) contracts, if the edge still holds there.
 - One entry per market and side, ever; at most EVENT_TAKES (2) entries per event (its bands are one bet).
 - Held to settlement, graded from Kalshi's own result.
-PASS BAR (tightened 2026-12-18 with the market-making test's, before any entry had settled; see kalshi_temp_mm.py):
-the same significance test, kalshi_temp_mm.judge(). PASS at the final check (2027-03-13): +3c or more a contract
-after fees, z of 1.96 or more with the entries of one city and day counted as one bet, and 200+ paper trades (BAR_N).
-Interim checks on 2027-01-09 and 2027-02-06: an early pass needs z of 3 or more, an early fail the top of the 95%
-band under +3c after FUTILE_N (100) trades; otherwise alive, not proven. Final check with neither: NOT PROVEN.
+PASS BAR (tightened 2026-12-18 on Thomas's say-so, before any entry had settled), a significance test (judge()):
+- The number: P/L per contract at settlement after fees, contract-weighted. A contract bought near 50c swings about
+  50c, so a few hundred trades can't tell a 3c edge from luck; its standard error treats all entries of one city and
+  local day as one bet, or all entries of one day across cities if that is wider (edge_stats()).
+- PASS at the final check (CHECKPOINT, 2027-03-13): +3c or more (BAR_EDGE), z of Z_FINAL (1.96) or more (the 95% band
+  above zero) and 200+ paper trades (BAR_N).
+- Interim "not dead yet" checks (INTERIM: 2027-01-09 and 2027-02-06): an early pass needs z of Z_EARLY (3) or more,
+  an early fail the top of the 95% band under +3c after FUTILE_N (100) trades; otherwise alive, not proven.
+- Final check with neither: NOT PROVEN, which is not a pass. Each check is read at noon ET on the entries made before
+  it, once they have settled. A pass earns a small real-money trial, not scale.
 DIGEST: once a day after DIGEST_HOUR (9 am ET), only if a new lead was found since the last one: the leads, plus one
-line each on the two paper tests. Webhook: KALSHI_NEW_WEBHOOK, else the stale-lines daily one. KALSHI_NEW_DIGEST=0
+line on the paper taker rule. Webhook: KALSHI_NEW_WEBHOOK, else the stale-lines daily one. KALSHI_NEW_DIGEST=0
 turns it off.
 
-One daemon thread inside the dashboard (start()). Files: tracking/kalshi_new_series.csv (one row per new series),
-kalshi_new_takes.csv (one row per paper entry), kalshi_new_series_state.json (tickers seen, contracts seen).
-view() feeds /api/kalshi_new."""
+One daemon thread inside the dashboard (start()): every PRICE_EVERY it prices the temperature events
+(kalshi_temp.price_events()), runs the taker rule, grades, and sends the digest when due; the series list is read
+every WATCH_EVERY. Files: tracking/kalshi_new_series.csv (one row per new series), kalshi_new_takes.csv (one row per
+paper entry), kalshi_new_series_state.json (tickers seen, contracts seen), kalshi_temp_events.json (kalshi_temp's
+event book). view() feeds /api/kalshi_new."""
 import csv, json, math, os, re, sys, threading, time, traceback, urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -48,8 +58,6 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import stale_lines as S
 import kalshi_temp as T
-import kalshi_maker_paper as KM
-import kalshi_temp_mm as MM
 
 LOG_CSV = os.path.join(S.TRACK, "kalshi_new_series.csv")
 TAKES = os.path.join(S.TRACK, "kalshi_new_takes.csv")
@@ -61,7 +69,11 @@ SKIP_CATS = {"Sports"}
 TEMP_RE = re.compile(r"^KX(HIGH|LOW)C[A-Z]{4}$")
 SEEDED_AT = "2026-12-16T15:00:00Z"  # when Kalshi listed the international temperature series
 TAKE_EDGE, TAKE_QTY, EVENT_TAKES, FAIR_MAX_AGE = 0.10, 5, 2, 900
-BAR_EDGE, BAR_N, FUTILE_N, CHECKPOINT = MM.BAR_EDGE, 200, 100, MM.CHECKPOINT
+BAR_EDGE, BAR_N, FUTILE_N = 0.03, 200, 100
+Z_FINAL, Z_EARLY = 1.96, 3.0
+INTERIM, CHECKPOINT = ["2027-01-09", "2027-02-06"], "2027-03-13"
+CHECK_HOUR = "T17:00:00Z"  # noon ET
+CHECK_AT = CHECKPOINT + CHECK_HOUR
 DIGEST_HOUR = 9
 COLS = ["found_at", "ticker", "title", "category", "frequency", "tags", "sources", "contract", "new_contract",
         "fee_type", "lead", "why", "model", "markets", "open_markets", "first_open", "ladder", "seeded", "checked_at"]
@@ -190,17 +202,17 @@ def ladder_check(series):
 
 
 def hand_over(rows):
-    """Temperature series the market-making test doesn't have yet go to its extra list."""
-    base = {p + i for i in T.STATIONS for p in MM.PRE}
+    """Temperature series the event book doesn't have yet go to its extra list."""
+    base = {p + i for i in T.STATIONS for p in T.PRE}
     extra = sorted(r["ticker"] for r in rows.values() if r.get("model") == "temperature" and r["ticker"] not in base)
     try:
-        with open(MM.EXTRA_FILE, encoding="utf-8") as f:
+        with open(T.EXTRA_FILE, encoding="utf-8") as f:
             old = json.load(f)
     except (OSError, ValueError):
         old = []
     if extra != old:
         os.makedirs(S.TRACK, exist_ok=True)
-        with open(MM.EXTRA_FILE, "w", encoding="utf-8") as f:
+        with open(T.EXTRA_FILE, "w", encoding="utf-8") as f:
             json.dump(extra, f)
 
 
@@ -247,22 +259,22 @@ def watch(now):
 
 # ---------------------------------------------------------------- the paper taker rule on model-priced markets
 def taker_fee(p, n):
-    return KM.fee(p, n, KM.TAKER)
+    return T.fee(p, n, T.TAKER)
 
 
 def signal(p, b, a):
     """(side, price) when the listing is TAKE_EDGE or more off the fair value p after the fee, else None."""
-    if 0 < a < 1 and p - a - KM.TAKER * a * (1 - a) >= TAKE_EDGE - 1e-9:
+    if 0 < a < 1 and p - a - T.TAKER * a * (1 - a) >= TAKE_EDGE - 1e-9:
         return "yes", a
-    if 0 < b < 1 and b - p - KM.TAKER * b * (1 - b) >= TAKE_EDGE - 1e-9:
+    if 0 < b < 1 and b - p - T.TAKER * b * (1 - b) >= TAKE_EDGE - 1e-9:
         return "no", round(1 - b, 4)
     return None
 
 
 def price(now):
-    """One pass of the taker rule over the events the market-making test has just priced."""
+    """One pass of the taker rule over the events kalshi_temp.price_events() has just priced."""
     takes = load(TAKES, "id")
-    evs = MM.load_state()["events"]
+    evs = T.load_events()["events"]
     n = 0
     for et, e in sorted(evs.items()):
         f = e.get("fair") or {}
@@ -285,11 +297,11 @@ def price(now):
             ask, shown = round(1 - other[0][0], 4), other[0][1]
             ps = p if sg[0] == "yes" else 1 - p
             qty = min(TAKE_QTY, shown)
-            if qty <= 0 or not (0 < ask < 1) or ps - ask - KM.TAKER * ask * (1 - ask) < TAKE_EDGE - 1e-9:
+            if qty <= 0 or not (0 < ask < 1) or ps - ask - T.TAKER * ask * (1 - ask) < TAKE_EDGE - 1e-9:
                 continue
             fee = taker_fee(ask, qty)
             r = {"id": f"{tk}|{sg[0]}", "placed_at": S.iso(now), "series": e["series"], "event": et, "ticker": tk,
-                 "station": e["station"], "kind": e["kind"], "band": MM.label(lo, hi), "side": sg[0], "price": ask,
+                 "station": e["station"], "kind": e["kind"], "band": T.label(lo, hi), "side": sg[0], "price": ask,
                  "qty": qty, "shown": shown, "fair": round(ps, 4), "edge": round(ps - ask, 4),
                  "net_edge": round(ps - ask - fee / qty, 4), "fee": fee, "cost": round(qty * ask + fee, 4),
                  "mu": f.get("mu"), "sigma": f.get("sigma"), "lead_h": f.get("lead_h"), "obs": f.get("obs"),
@@ -304,7 +316,7 @@ def price(now):
         mk = T.markets([r["ticker"] for r in due])
         for r in due:
             m = mk.get(r["ticker"])
-            sv = KM.settle_value(m, r["side"]) if m else None
+            sv = T.settle_value(m, r["side"]) if m else None
             if not sv:
                 continue
             v, r["result"] = sv
@@ -327,9 +339,87 @@ def summarise(rs):
             "model_edge": round(sum(num(r["net_edge"]) for r in done) / len(done), 4) if done else None}
 
 
+# ---------------------------------------------------------------- the pass bar
+def day_of(r):
+    """The day part of a row's event ticker ("26DEC19" of KXHIGHCEGLL-26DEC19)."""
+    return r["event"].split("-", 1)[1] if "-" in r["event"] else r["event"]
+
+
+def edge_stats(rs, qty="qty"):
+    """P/L per contract of settled rows (contract-weighted) with a standard error that treats the rows of one city
+    and day as one bet, or those of one day across all cities if that is wider. {"per", "se", "z", "lo", "hi"} (95%
+    band), None where there is too little to say."""
+    c, pnl = sum(num(r[qty]) for r in rs), sum(num(r["profit"]) for r in rs)
+    out = {"contracts": c, "per": None, "se": None, "z": None, "lo": None, "hi": None, "clusters": 0, "days": 0}
+    if c <= 0:
+        return out
+    per = pnl / c
+
+    def se(key):
+        by = {}
+        for r in rs:
+            x = by.setdefault(key(r), [0.0, 0.0])
+            x[0] += num(r["profit"]); x[1] += num(r[qty])
+        g = len(by)
+        return g, (math.sqrt(g / (g - 1) * sum((a - per * b) ** 2 for a, b in by.values())) / c if g > 1 else None)
+
+    (g1, s1), (g2, s2) = se(lambda r: (r.get("station"), day_of(r))), se(day_of)
+    out.update(per=per, clusters=g1, days=g2)
+    if s1 is not None and s2 is not None:
+        sd = max(s1, s2)
+        out.update(se=sd, lo=per - Z_FINAL * sd, hi=per + Z_FINAL * sd, z=max(-99.0, min(99.0, per / max(sd, 1e-9))))
+    return out
+
+
+def look(s, n, final, floor_n, futile_n):
+    """What one scheduled check says of the settled record so far: "PASS", "FAIL", at the final check "NOT PROVEN",
+    or None (alive, carry on)."""
+    if s["z"] is not None and n >= floor_n and s["per"] >= BAR_EDGE and s["z"] >= (Z_FINAL if final else Z_EARLY):
+        return "PASS"
+    if s["hi"] is not None and n >= futile_n and s["hi"] < BAR_EDGE:
+        return "FAIL"
+    return "NOT PROVEN" if final else None
+
+
+def judge(rows, now, qty, when, floor_n, futile_n, min_qty=0.0):
+    """The pass bar. Each check in INTERIM, then the final one, is read on the rows made before it (when(r), ISO)
+    once they have all settled; the first PASS or FAIL stands."""
+    r4 = lambda v: None if v is None else round(v, 4)
+    settled = lambda rs: [r for r in rs if r.get("result") in ("win", "loss", "void")]
+    count = lambda rs: sum(1 for r in rs if num(r[qty]) >= min_qty)
+    checks, state, nxt = [], None, None
+    for d, final in [(x, False) for x in INTERIM] + [(CHECKPOINT, True)]:
+        at = d + CHECK_HOUR
+        if now < S.ts(at):
+            nxt = d
+            break
+        rs = [r for r in rows if when(r) < at]
+        if len(settled(rs)) < len(rs):
+            state, nxt = "waiting for the last days to settle", d
+            break
+        st = edge_stats(settled(rs), qty)
+        out = look(st, count(settled(rs)), final, floor_n, futile_n)
+        checks.append({"date": d, "final": final, "result": out or "alive, not proven", "n": count(settled(rs)),
+                       "per_contract": r4(st["per"]), "z": None if st["z"] is None else round(st["z"], 2)})
+        if out:
+            state = out
+            break
+    st, n = edge_stats(settled(rows), qty), count(settled(rows))
+    today = look(st, n, False, floor_n, futile_n)
+    return {"state": state or "running", "next_check": nxt, "checkpoint": CHECKPOINT, "interim": list(INTERIM),
+            "checks": checks, "n": n,
+            "need_n": floor_n, "per_contract": r4(st["per"]), "need_per_contract": BAR_EDGE, "se": r4(st["se"]),
+            "z": None if st["z"] is None else round(st["z"], 2), "need_z": Z_FINAL, "early_z": Z_EARLY,
+            "lo": r4(st["lo"]), "hi": r4(st["hi"]), "ci95": None if st["se"] is None else round(Z_FINAL * st["se"], 4),
+            "city_days": st["clusters"], "futile_n": futile_n,
+            "today": "nothing settled yet" if not n else {"PASS": "would pass an interim check today",
+                                                         "FAIL": "would fail an interim check today"}.get(today, "alive, not proven yet"),
+            "days_left": max(0, math.ceil((S.ts(nxt + CHECK_HOUR) - now) / 86400)) if nxt else 0}
+
+
 def verdict(rs, now):
-    """kalshi_temp_mm.judge() on the paper entries."""
-    v = MM.judge(rs, now, "qty", lambda r: r["placed_at"], BAR_N, FUTILE_N)
+    """judge() on the paper entries."""
+    v = judge(rs, now, "qty", lambda r: r["placed_at"], BAR_N, FUTILE_N)
     v.update(trades=v["n"], need_trades=BAR_N,
              bar=f"+{BAR_EDGE * 100:.0f}c a contract after fees with the 95% band above zero, over {BAR_N}+ paper "
                  f"trades, at the final check on {CHECKPOINT}")
@@ -357,12 +447,12 @@ def digest_text(rows, since, now):
                    + (f" First markets open {r['first_open'][:16].replace('T', ' ')} UTC." if r.get("first_open") else ""))
     if len(leads) > 8:
         out.append(f"- and {len(leads) - 8} more on the dashboard")
-    mv, tv = MM.verdict(list(MM.load().values()), now), verdict(list(load(TAKES, "id").values()), now)
+    tv = verdict(list(load(TAKES, "id").values()), now)
     c = lambda v: "n/a" if v is None else f"{v * 100:+.1f}c"
     z = lambda v: "" if v["z"] is None else f", z {v['z']:+.1f}"
-    out.append(f"Temperature market making (paper): {mv['fills']} fills, {c(mv['per_contract'])} a contract{z(mv)}. "
-               f"Taker rule: {tv['trades']} trades, {c(tv['per_contract'])}{z(tv)}. Bar: +3c with z of 2 or more at the "
-               f"final check on {CHECKPOINT}" + (f"; next check {mv['next_check']}." if mv["next_check"] else "."))
+    out.append(f"Temperature taker rule (paper): {tv['trades']} trades, {c(tv['per_contract'])} a contract{z(tv)}. Bar: +3c "
+               f"with z of 2 or more at the final check on {CHECKPOINT}"
+               + (f"; next check {tv['next_check']}." if tv["next_check"] else "."))
     return "\n".join(out)[:1900]
 
 
@@ -383,9 +473,20 @@ def digest(now):
 
 
 # ---------------------------------------------------------------- the thread
+def reprice(now):
+    """kalshi_temp's event book: fair values for the taker rule. A failed cycle leaves the last prices (the rule
+    refuses any over FAIR_MAX_AGE old) and doesn't stop the watch."""
+    try:
+        T.price_events(now)
+    except Exception as e:
+        T.BOOK["error"] = f"{type(e).__name__}: {e}"
+        S.log("kalshi temp prices failed: " + traceback.format_exc().replace("\n", " | "))
+
+
 def run():
     with RLOCK:
         now = clock()
+        reprice(now)
         st = load_state()
         if not st.get("baseline") or now - st.get("last_watch", 0) >= WATCH_EVERY:
             watch(now)
@@ -396,7 +497,7 @@ def run():
 
 
 def loop():
-    time.sleep(150)  # after the market-making test's first cycle
+    time.sleep(75)  # let the dashboard start first
     while True:
         t0 = time.time()
         try:
@@ -422,8 +523,8 @@ def view(now=None):
             "found_week": sum(1 for r in rows if r["found_at"] >= week),
             "leads_week": sum(1 for r in rows if r["found_at"] >= week and num(r.get("lead"))),
             "digest": {"on": bool(hook()), "last": st.get("digest_at")},
-            "rules": {"take_edge": TAKE_EDGE, "qty": TAKE_QTY, "event_takes": EVENT_TAKES, "taker_fee": KM.TAKER,
-                      "watch_min": WATCH_EVERY // 60},
+            "rules": {"take_edge": TAKE_EDGE, "qty": TAKE_QTY, "event_takes": EVENT_TAKES, "taker_fee": T.TAKER,
+                      "watch_min": WATCH_EVERY // 60, "price_min": PRICE_EVERY // 60}, "model": T.book_view(),
             "verdict": verdict(takes, now), "taker": summarise(takes),
             "by_side": [dict(side=s, **summarise([r for r in takes if r["side"] == s])) for s in ("yes", "no")],
             "series": sorted(rows, key=lambda r: (r["found_at"], r["ticker"]), reverse=True)[:500],

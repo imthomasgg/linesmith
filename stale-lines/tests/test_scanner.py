@@ -95,8 +95,8 @@ for f in ("stale-lines/stale_lines.py", "stale-lines/late_scratch.py", "stale-li
           "requirements.txt", "deploy/systemd/linesmith-scanner.service"):
     assert scan(f) == "1", f
 for f in ("nfl-props-tracker/app.html", "nfl-props-tracker/dashboard.py", "stale-lines/weekly_report.py",
-          "stale-lines/kalshi_temp_mm.py", "stale-lines/kalshi_temp.py", "stale-lines/kalshi_new_series.py",
-          "stale-lines/kalshi_maker_paper.py", "stale-lines/tests/test_stale_lines.py", "README.md", "deploy/update.sh",
+          "stale-lines/kalshi_temp.py", "stale-lines/kalshi_new_series.py",
+          "stale-lines/tests/test_stale_lines.py", "README.md", "deploy/update.sh",
           "deploy/systemd/linesmith.service", "Model/tennis-longshots/nba_live_props.py", "research/odds_budget.py",
           "nba-props/paper_pull.py"):
     assert scan(f) == "0", f

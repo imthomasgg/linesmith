@@ -10,11 +10,9 @@ S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(
 S.DAILY_FILE = os.path.join(tmp, "daily_hook")
 import late_scratch as L
 L.TRACK, L.CSV = tmp, os.path.join(tmp, "scratch.csv")
-import kalshi_maker_paper as M
-M.ORDERS, M.ACTIONS, M.KILL, M.ON_FILE, M.NDX_ORDERS = (os.path.join(tmp, f) for f in ("o.csv", "a.jsonl", "KILL", "ON", "n.csv"))
 import weekly_report as W
 W.STATE, W.WEEKLY_FILE = os.path.join(tmp, "weekly.json"), os.path.join(tmp, "weekly_hook")
-for k in ("WEEKLY_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK", "KALSHI_MAKER_ON", "KALSHI_MAKER_OFF"):
+for k in ("WEEKLY_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK"):
     os.environ.pop(k, None)
 posted, down = [], [False]
 
@@ -121,54 +119,14 @@ L.save_rows({"s1": {"id": "s1", "commence": "2026-12-17T00:30:00Z", "first_seen"
 sf = W.scratch_field(MON, SEND)
 assert sf["value"] == "2 alerts · `1-1` · `-0.09u` · line CLV `+0.50` · CLV `+4.00%`", sf
 
-# ---- Kalshi paper test: settled results count in the week they settled; P/L since the start; stop check
-open(M.ON_FILE, "w").write("x")
-base = dict(category="Economics", series="X", event="E", title="t", yes_bid="", yes_ask="", mid="", spread="", volume="",
-            close_time="", fee_type="quadratic", fee_mult="1", opt="", opt_filled="0", opt_cost="0", last_check="",
-            last_vol="", last_mid="", closed_at="", note="", payout="", opt_profit="", fees="0")
-M.save({"a": dict(base, id="a", strategy="fav_maker_no", placed_at="2026-12-17T19:00:00Z", ticker="A", side="no", price="0.92",
-                  qty="3", status="filled", filled="3", cost="2.76", result="win", profit="0.24", graded_at="2026-12-18T15:00:00Z"),
-        "b": dict(base, id="b", strategy="fav_maker_no", placed_at="2026-12-17T19:00:00Z", ticker="B", side="no", price="0.95",
-                  qty="3", status="filled", filled="3", cost="2.85", result="loss", profit="-2.85", graded_at="2026-12-21T15:00:00Z"),
-        "c": dict(base, id="c", strategy="fav_maker_no", placed_at="2026-12-17T19:30:00Z", ticker="C", side="no", price="0.93",
-                  qty="3", status="resting", filled="0", cost="0", result="", profit="", graded_at=""),
-        "g": dict(base, id="g", strategy="gas_weekly", placed_at="2026-12-18T14:00:00Z", ticker="G", side="yes", price="0.85",
-                  qty="3", status="filled", filled="3", cost="2.55", result="win", profit="0.45", graded_at="2026-12-19T05:00:00Z")})
-M.save({"n1": {"id": "n1", "strategy": "ndx_hourly", "placed_at": "2026-12-18T16:00:00Z", "side": "yes", "qty": "3", "edge": "0.07",
-               "shown": "10", "net_edge": "0.06", "cost": "1.2", "fees": "0.05", "result": "win", "profit": "1.75",
-               "graded_at": "2026-12-18T17:00:00Z"}}, M.NDX_ORDERS, M.NDX_COLS)
-k, pl, have = W.kalshi_card(MON, SEND)
-kd = {f["name"]: f["value"] for f in k["fields"]}
-assert have and round(pl, 2) == 2.44 and k["color"] == S.GREEN, (pl, k)
-assert kd["Test"] == "Day 4 of 28 · ends Wed Jan 13 · running", kd["Test"]
-assert kd["This week"] == "`+$2.44` on 3 settled" and kd["Since the start"] == "`-$0.41` on 4 settled", kd
-assert kd["Paper bankroll"] == "`$999.59` of `$1,000`", kd
-lines = kd["By strategy (since the start)"].split("\n")
-assert lines[0].startswith("**Weekly gas** · 1 order, 1 filled, 1 settled (1-0) · `+$0.45`") and lines[0].endswith("week `+$0.45`")
-assert lines[1].startswith("**Longshot NO** · 3 orders, 2 filled, 2 settled (1-1) · `-$2.61`") and "week `+$0.24`" in lines[1], lines
-assert lines[2].startswith("**Nasdaq-100 hourly** · 1 entry, 1 settled (1-0) · `+$1.75`"), lines
-assert kd["Longshot NO stop check"] == "2/300 settled fills · 1 lost (50.0%) · stops above 5%", kd
-# a bid filled only at our price (optimistic fill, no conservative fill) settles at $0: not a settled result
-mk = M.load()
-M.save(dict(mk, o=dict(base, id="o", strategy="fav_maker_no", placed_at="2026-12-17T20:00:00Z", ticker="O", side="no",
-                       price="0.93", qty="3", status="cancelled", filled="0", cost="0", opt="1", opt_filled="3",
-                       opt_cost="2.79", result="loss", profit="0.0", opt_profit="-2.79", graded_at="2026-12-18T16:00:00Z")))
-kd = {f["name"]: f["value"] for f in W.kalshi_card(MON, SEND)[0]["fields"]}
-assert kd["This week"] == "`+$2.44` on 3 settled" and kd["Since the start"] == "`-$0.41` on 4 settled", kd
-M.save(mk)
-M.set_kill(True)
-assert W.kalshi_card(MON, SEND)[0]["fields"][0]["value"].endswith("kill switch on")
-M.set_kill(False); os.remove(M.ON_FILE)
-assert W.kalshi_card(MON, SEND)[0]["fields"][0]["value"].endswith("· off")
-assert W.kalshi_card(date(2027, 1, 18), S.ts("2027-01-25T14:30:00Z"))[0]["fields"][0]["value"].startswith("Done: 28 days, Dec 17 – Jan 13")
-assert W.kalshi_card(date(2026, 12, 7), S.ts("2026-12-14T14:30:00Z"))[0]["fields"][0]["value"].startswith("Starts Thu Dec 17")
-
-# ---- the whole message: three cards, within Discord's limits, and it changes no file
+# ---- the whole message: two cards (the Kalshi paper test's was dropped with the test, 2026-12-21), within Discord's
+# limits, and it changes no file
+assert not hasattr(W, "kalshi_card") and "kalshi_maker_paper" not in sys.modules
 p = W.payload(MON, SEND)
-assert [x["title"] for x in p["embeds"]] == ["Stale lines · week of Dec 14 – 20", "Markets", "Kalshi paper test"]
+assert [x["title"] for x in p["embeds"]] == ["Stale lines · week of Dec 14 – 20", "Markets"]
 clv = [r["clv"] for r in wk if r["clv"] != ""]
 assert units == 2.7 and round(sum(clv) / len(clv), 2) == 1.38
-assert p["content"] == "Weekly report, Dec 14 – 20: stale lines 7-4-1 +2.70u, CLV +1.38% · Kalshi paper +$2.44", p["content"]
+assert p["content"] == "Weekly report, Dec 14 – 20: stale lines 7-4-1 +2.70u, CLV +1.38%", p["content"]
 assert len(p["content"]) <= 2000 and len(p["embeds"]) <= 10
 assert sum(len(x.get("title", "")) + sum(len(f["name"]) + len(f["value"]) for f in x["fields"]) + len(x["footer"]["text"])
            for x in p["embeds"]) <= 6000
@@ -177,11 +135,11 @@ json.dumps(p)
 assert open(S.LOG_CSV).read() == before
 
 # a section that fails is left out; the rest still goes
-real = W.kalshi_card
-W.kalshi_card = lambda mon, now: 1 / 0
+real = W.markets_card
+W.markets_card = lambda rows, mon, now: 1 / 0
 p2 = W.payload(MON, SEND)
-assert len(p2["embeds"]) == 2 and "Kalshi" not in p2["content"]
-W.kalshi_card = real
+assert [x["title"] for x in p2["embeds"]] == ["Stale lines · week of Dec 14 – 20"] and p2["content"] == p["content"]
+W.markets_card = real
 
 # ---- send: once a week, to the weekly webhook, then waits for the next Monday
 assert not W.send(S.ts("2026-12-21T14:00:00Z"))   # 9 AM: not yet
