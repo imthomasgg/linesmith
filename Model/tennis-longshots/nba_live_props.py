@@ -85,7 +85,7 @@ def http(url, want_headers=False):
                 time.sleep(5 * (i + 1)); continue
             log(f"HTTP {e.code} {url.split('?')[0]}"); break
         except Exception as e:
-            log(f"{type(e).__name__}: {e} {url.split('?')[0]}"); time.sleep(3)
+            log(re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", f"{type(e).__name__}: {e} {url.split('?')[0]}")); time.sleep(3)  # no key in logs
     return (None, {}) if want_headers else None
 
 
