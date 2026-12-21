@@ -8,6 +8,9 @@ tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = S.KALSHI_BOT = S.SHADOW_PIN = S.ALT = False
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
+import clv as C, json  # the plays below are NBA moneylines: on the alert list here (the list itself: test_alert_markets.py)
+C.ALERTS = os.path.join(tmp, "alerts.json")
+json.dump({"markets": [{"tracker": "Stale lines", "market": "NBA Moneyline"}]}, open(C.ALERTS, "w"))
 NOW = S.ts("2026-12-16T18:00:00Z")
 assert L.path() == os.path.join(tmp, "stale_lateness.csv") and L.load() == []
 

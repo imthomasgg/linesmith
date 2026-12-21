@@ -783,9 +783,25 @@ def webhook():
             or S.webhook_file() or os.environ.get("DISCORD_WEBHOOK"))
 
 
+def market_name(r):
+    """An alert's market as the CLV tab and the alert list name it, e.g. "NBA Points overs"."""
+    return f"NBA {MKT.get(r['market'], r['market'])} overs"
+
+
 def alert(new):
+    """Discord card for each new play, only in markets on the alert list (Thomas, 2026-12-21: 100+ plays with a close,
+    not losing to it; clv.ALERTS). Every play is still logged and graded. An unreadable list sends nothing."""
     url = webhook()
     if not url or not new:
+        return
+    try:
+        import clv
+        on = clv.alerting()
+    except Exception as e:
+        log(f"alert list unreadable, {len(new)} alert(s) not sent: {type(e).__name__}: {e}")
+        return
+    new = [r for r in new if ("Late scratch", market_name(r)) in on]
+    if not new:
         return
     new = sorted(new, key=lambda r: -float(r["edge"]))
     for i in range(0, len(new), 10):

@@ -8,6 +8,9 @@ S.TRACK = tmp
 S.MORE_SPORTS = False  # more sports: test_more_sports.py
 S.KALSHI_BOT = False  # the Kalshi paper bot has its own test (test_kalshi_bot.py)
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
+import clv as C, json  # the alerts below are NBA moneylines: on the alert list here (the list itself: test_alert_markets.py)
+C.ALERTS = os.path.join(tmp, "alerts.json")
+json.dump({"markets": [{"tracker": "Stale lines", "market": "NBA Moneyline"}]}, open(C.ALERTS, "w"))
 NOW = S.ts("2026-12-13T18:00:00Z")
 UP = "2026-12-13T17:58:00Z"
 

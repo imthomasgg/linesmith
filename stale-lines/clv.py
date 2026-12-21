@@ -17,16 +17,25 @@ Flag only: nothing is switched off automatically (Thomas decides). view() feeds 
 Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
 play in all three, so the ROI is the total units over the total graded plays.
 
+Discord alerts (Thomas, 2026-12-21): only plays in a market on the alert list (ALERTS, alert_markets.json, by tracker
+and market as named here) go to Discord; every play is still logged and graded, so the other markets keep building
+toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()). The
+nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the markets that have earned it (add_alerts())
+and asks Thomas about any listed market that is now losing to the close: nothing is taken off the list automatically.
+Only stale lines and late scratch send alerts (ALERT_TRACKERS); the other trackers are paper only.
+
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
 scanner (stale_lines.GAME_WATCH): this split is the record that says whether it should ever gate alerts."""
-import csv, os, sys, time
+import csv, json, os, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 NBA_PROPS = os.path.join(ROOT, "nba-props")
 TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba_live_props.py
 FLAG_N = 100  # plays with a close before a market is judged
+ALERTS = os.path.join(HERE, "alert_markets.json")  # the markets whose plays go to Discord (Thomas, 2026-12-21)
+ALERT_TRACKERS = ("Stale lines", "Late scratch")  # the trackers that send Discord alerts; the rest are paper only
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
@@ -80,11 +89,11 @@ def stale(now):
     for r in S.load_log().values():
         if S.ts(r["commence"]) > now:  # pre-game CLV is still moving; it counts once the game starts
             continue
-        k = (r["sport"], S.MKT.get(r["market"], r["market"]), r["kind"])
+        k = (S.market_name(r), r["kind"])
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
         groups.setdefault(k, []).append((S.play_clv(r), p))
-    return [market("Stale lines", f"{s} {m}", v, "stale/log",
-                   "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (s, m, kind), v in groups.items()]
+    return [market("Stale lines", name, v, "stale/log",
+                   "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (name, kind), v in groups.items()]
 
 
 def scratch(now):
@@ -94,9 +103,9 @@ def scratch(now):
         if S.ts(r["commence"]) > now:
             continue
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(L.MKT.get(r["market"], r["market"]), []).append((S.play_clv(r), p))
-    return [market("Late scratch", f"NBA {m} overs", v, "stale/scratch", "FanDuel devigged, at our line")
-            for m, v in groups.items()]
+        groups.setdefault(L.market_name(r), []).append((S.play_clv(r), p))
+    return [market("Late scratch", name, v, "stale/scratch", "FanDuel devigged, at our line")
+            for name, v in groups.items()]
 
 
 def threes(now):
@@ -191,6 +200,76 @@ def scorecard(now=None):
     return rows, errors
 
 
+# ---------------------------------------------------------------- Discord alert list (Thomas, 2026-12-21)
+_AL = {"v": (None, frozenset())}  # the last read of the alert list: ((path, mtime), {(tracker, market)}), swapped whole
+
+
+def load_alerts(path=None):
+    """The alert list's entries: [{tracker, market, added, with_close, clv}]. Raises if the file can't be read."""
+    with open(path or ALERTS, encoding="utf-8") as f:
+        ms = json.load(f)["markets"]
+    if not all(isinstance(m.get("tracker"), str) and isinstance(m.get("market"), str) for m in ms):
+        raise ValueError("every entry needs a tracker and a market")
+    return ms
+
+
+def alerting(path=None):
+    """{(tracker, market)} whose plays go to Discord. Re-read only when the file changes (each alert asks). Raises if
+    the file can't be read: the callers then send nothing and log it, never every market by default."""
+    p = path or ALERTS
+    key = (p, os.stat(p).st_mtime_ns)
+    seen, on = _AL["v"]  # one read: both scanner threads ask, so the pair is replaced in one step, never cleared
+    if seen != key:
+        on = frozenset((m["tracker"], m["market"]) for m in load_alerts(p))
+        _AL["v"] = (key, on)
+    return on
+
+
+def ready(row):
+    """A scorecard row that has earned Discord alerts: FLAG_N+ plays with a close and an average CLV of 0 or more."""
+    c = row["clv"]
+    return c["n"] >= FLAG_N and c["mean"] is not None and c["mean"] >= 0
+
+
+def alert_check(rows, entries, now=None):
+    """What the nightly self-audit acts on. on: the listed markets with their numbers today; add: markets of the
+    alerting trackers that have earned alerts but aren't listed, as entries ready for add_alerts(); losing: listed
+    markets now losing to the close (Thomas's call, never removed automatically); missing: listed markets the
+    scorecard no longer has (renamed, or their tracker failed to load)."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    day = datetime.fromtimestamp(now or time.time(), ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
+    listed = {(m["tracker"], m["market"]): m for m in entries}
+    by = {(r["tracker"], r["market"]): r for r in rows}
+    num = lambda r: {"with_close": r["clv"]["n"], "clv": r["clv"]["mean"], "status": r["clv"]["status"]}
+    on = [dict(tracker=t, market=m, added=e.get("added"), **(num(by[(t, m)]) if (t, m) in by else {}))
+          for (t, m), e in listed.items()]
+    add = [{"tracker": r["tracker"], "market": r["market"], "added": day, "with_close": r["clv"]["n"],
+            "clv": r["clv"]["mean"]} for r in rows
+           if r["tracker"] in ALERT_TRACKERS and (r["tracker"], r["market"]) not in listed and ready(r)]
+    losing = [x for x in on if x.get("status") == "losing"]
+    missing = [{"tracker": t, "market": m} for t, m in listed if (t, m) not in by]
+    return {"flag_n": FLAG_N, "trackers": list(ALERT_TRACKERS), "on": on, "add": add, "losing": losing,
+            "missing": missing}
+
+
+def add_alerts(add, path=None):
+    """Append alert_check()'s add entries to the alert list (the nightly self-audit, in its checkout). Markets already
+    listed are left as they are. Returns the entries added."""
+    p = path or ALERTS
+    with open(p, encoding="utf-8") as f:
+        d = json.load(f)
+    have = {(m["tracker"], m["market"]) for m in d["markets"]}
+    new = [{k: a[k] for k in ("tracker", "market", "added", "with_close", "clv")} for a in add
+           if a["tracker"] in ALERT_TRACKERS and (a["tracker"], a["market"]) not in have]
+    if new:
+        d["markets"] += new
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(d, f, indent=2)
+            f.write("\n")
+    return new
+
+
 def view(now=None):
     now = now or time.time()
     rows, errors = scorecard(now)
@@ -200,14 +279,35 @@ def view(now=None):
     except Exception as e:
         pm = []
         errors.append(f"Polymarket check: {type(e).__name__}: {e}")
+    try:
+        al = alert_check(rows, load_alerts(), now)
+    except Exception as e:
+        al = None
+        errors.append(f"Alert list: {type(e).__name__}: {e}")
+    listed = {(m["tracker"], m["market"]) for m in (al or {}).get("on", [])}
+    ready_now = {(m["tracker"], m["market"]) for m in (al or {}).get("add", [])}
+    for r in rows:  # on: sent to Discord; ready: earned it, added at the next nightly audit; off: building; None: no alerts
+        k = (r["tracker"], r["market"])
+        r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
+                       "on" if k in listed else "ready" if k in ready_now else "off")
     import stale_lines as S
     return {"flag_n": FLAG_N, "markets": rows, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
-            "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE}
+            "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE, "alerts": al}
 
 
 if __name__ == "__main__":
-    for r in scorecard()[0]:
-        c = r["clv"]
-        mean = "" if c["mean"] is None else f"{c['mean']:+.2f}%"
-        print(f"{r['tracker']:20} {r['market']:28} {c['n']:5} {mean:>8} {c['status']}")
+    if "--alerts" in sys.argv:  # the nightly self-audit's check, as JSON (the same as /api/clv's "alerts")
+        rows, errors = scorecard()
+        print(json.dumps(dict(alert_check(rows, load_alerts()), errors=errors), indent=2))
+    elif "--add-alerts" in sys.argv:  # --add-alerts FILE [--to LIST]: FILE holds /api/clv's answer or its "alerts" part
+        arg = lambda k: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else None
+        with open(arg("--add-alerts"), encoding="utf-8") as f:
+            d = json.load(f)
+        d = (d.get("alerts") or d) if isinstance(d, dict) else {}
+        print(json.dumps(add_alerts(d.get("add") or [], arg("--to")), indent=2))
+    else:
+        for r in scorecard()[0]:
+            c = r["clv"]
+            mean = "" if c["mean"] is None else f"{c['mean']:+.2f}%"
+            print(f"{r['tracker']:20} {r['market']:28} {c['n']:5} {mean:>8} {c['status']}")
