@@ -71,8 +71,12 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   A measurement only.
 - Markets switched off (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt spreads, NFL moneylines
   and alt totals, NHL alt team totals (OFF_MARKETS). record() drops their flags, so they are never logged, alerted or
-  shown on the board; the pulls are unchanged. Plays logged in them before are moved out of the log into OFF_CSV
-  (kept, not deleted) and left out of the board, results, CLV tab, Kelly tracking and the daily and weekly reports.
+  shown on the board. Plays logged in them before are moved out of the log into OFF_CSV (kept, not deleted) and left
+  out of the board, results, CLV tab, Kelly tracking and the daily and weekly reports.
+  Not pulled either since 2026-12-21 (Thomas: "Stop pulling them"; the self-audit put them at about 8-14k credits a
+  day), with two exceptions (pulled()): a game's off alternate ladder is still pulled while that game has a logged
+  play on the same market (its main line moved off our number: the close comes from the ladder), and NFL moneylines
+  are pulled while the Kalshi paper bot is running (bot_live(); paused by its kill file since 2026-12-17).
 view() feeds /api/stale."""
 import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -174,9 +178,10 @@ PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("N
              ("NHL", "player_shots_on_goal"): 1.1, ("NHL", "player_points"): 1.0, ("NHL", "player_assists"): 1.0,
              ("NHL", "player_total_saves"): 1.9, ("NHL", "player_blocked_shots"): 1.2}
 # Markets switched off (Thomas, 2026-12-20, after the Dec 19-20 results): (sport label, Odds API market). Never flagged,
-# logged, alerted or shown on the board. Still pulled, at the same credits: the Kalshi bot prices off the same quotes
-# (NFL moneylines) and the closes of logged main-line plays use the alternate ladders. Plays logged in them before are
-# moved out of the log into OFF_CSV (Thomas: "remove those plays from the log and history"; kept there, not deleted).
+# logged, alerted or shown on the board. Plays logged in them before are moved out of the log into OFF_CSV (Thomas:
+# "remove those plays from the log and history"; kept there, not deleted). Not pulled since 2026-12-21 (Thomas: "Stop
+# pulling them"), except where something still reads them (pulled()): a game's alternate ladder while it has a logged
+# play on that market (the close), NFL moneylines while the Kalshi paper bot runs.
 OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"), ("NBA", "alternate_spreads"),
                ("NFL", "h2h"), ("NFL", "alternate_totals"), ("NHL", "alternate_team_totals")}
 MIN_EV = {"game": 0.02, "prop": 0.03}
@@ -989,7 +994,7 @@ def poll(rows=None, now=None):
         if got is not None:  # the fast loop pulled and logged these a moment ago
             scanned += got
             continue
-        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(GAME_MARKETS), oddsFormat="american",
+        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(pulled(sport, GAME_MARKETS)), oddsFormat="american",
                   includeLinks="true")
         if evs is None:
             errors.append(f"{sport} game lines"); continue
@@ -1002,7 +1007,8 @@ def poll(rows=None, now=None):
             if got is not None:
                 scanned += got
                 continue
-            evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(mkts), oddsFormat="american", includeLinks="true")
+            evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(pulled(sport, mkts)), oddsFormat="american",
+                      includeLinks="true")
             if evs is None:
                 errors.append(f"{sport} game lines"); continue
             scan(evs, sport, sk)
@@ -1075,15 +1081,16 @@ def hot(start, now):
     return FAST and not saver() and now < start <= now + HOT_HOURS * 3600
 
 
-def fast_jobs(now):
+def fast_jobs(now, logged=()):
     """What the fast loop covers now, game lines of the 4 main sports first:
-    [(key, sport label, kind, seconds between pulls, pull())]."""
+    [(key, sport label, kind, seconds between pulls, pull())]. logged: (event id, market) of the logged plays."""
     jobs = []
     for sk, sport in SPORTS.items():
         starts = [ts(x[0]["commence_time"]) for x in (FAST_CACHE.get(("game", sk)) or (0, []))[1]]
         jobs.append((("game", sk), sport, "game", game_every(starts, now),
-                     lambda sk=sk: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS), markets=",".join(GAME_MARKETS),
-                                       oddsFormat="american", includeLinks="true")))
+                     lambda sk=sk, sport=sport: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
+                                                    markets=",".join(pulled(sport, GAME_MARKETS)),
+                                                    oddsFormat="american", includeLinks="true")))
     if not FAST or saver():
         return jobs
     pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
@@ -1099,11 +1106,11 @@ def fast_jobs(now):
         for sk, (sport, mkts) in more.items():
             if any(hot(t, now) for t in (MORE_EVENTS.get(sk) or (0, None))[1] or []):
                 jobs.append((("game", sk), sport, "game", HOT_EVERY,
-                             lambda sk=sk, mkts=mkts: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
-                                                          markets=",".join(mkts), oddsFormat="american",
-                                                          includeLinks="true")))
+                             lambda sk=sk, sport=sport, mkts=mkts: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
+                                                                       markets=",".join(pulled(sport, mkts)),
+                                                                       oddsFormat="american", includeLinks="true")))
     if ALT:
-        jobs += alt_jobs(now)
+        jobs += alt_jobs(now, logged)
     return jobs
 
 
@@ -1115,10 +1122,32 @@ def alt_capped():
     return m is not None and h is not None and h >= ALT_CAP_HOURS and m > ALT_CAP
 
 
-def alt_jobs(now):
+def bot_live():
+    """True while the Kalshi paper bot trades after each poll (KALSHI_BOT on, no kill switch): it prices NFL
+    moneylines, so they are pulled then. Can't tell: True (pull as before)."""
+    if not KALSHI_BOT:
+        return False
+    try:
+        import kalshi_bot
+        return not kalshi_bot.killed()
+    except Exception:
+        return True
+
+
+def pulled(sport, markets, logged=(), event_id=None):
+    """The markets of one pull, without the switched-off ones (OFF_MARKETS; Thomas, 2026-12-21: "Stop pulling them").
+    Kept: an off alternate ladder of a game with a logged play on that market or its main line (`logged`: (event id,
+    market) pairs; the close of a main-line play whose number the sharp moved off comes from the ladder), and NFL
+    moneylines while the Kalshi paper bot runs (bot_live())."""
+    keep = lambda m: (event_id is not None and ((event_id, m) in logged or (event_id, ALT_MAIN.get(m, m)) in logged)) \
+        or (m == "h2h" and bot_live())
+    return [m for m in markets if (sport, m) not in OFF_MARKETS or keep(m)]
+
+
+def alt_jobs(now, logged=()):
     """Alternate lines and team totals (Thomas, 2026-12-18): one per-event pull for each game within ALT_HOURS whose
     main lines Pinnacle and a target book quote in the latest game-line pull (no Pinnacle main line: no fair price
-    for its alternates either, so no credits spent on it)."""
+    for its alternates either, so no credits spent on it). The switched-off markets are left out (pulled())."""
     jobs, hot_ok = [], not alt_capped()
     for sk in ALT_SPORTS:
         sport = SPORTS.get(sk) or MORE.get(sk, (sk,))[0]
@@ -1128,10 +1157,13 @@ def alt_jobs(now):
                     or not any(q.get(b) for b in FAST_TARGETS):
                 continue
             every = HOT_EVERY if hot_ok and start - now <= ALT_HOT_HOURS * 3600 else ALT_EVERY
+            mkts = ",".join(pulled(sport, ALT_MARKETS, logged, ev["id"]))
+            if not mkts:
+                continue
             jobs.append((start, (("alt", ev["id"]), sport, "alt", every,
-                                 lambda sk=sk, ev=ev: get(f"{sk}/events/{ev['id']}/odds", bookmakers=",".join(FAST_BOOKS),
-                                                          markets=",".join(ALT_MARKETS), oddsFormat="american",
-                                                          includeLinks="true"))))
+                                 lambda sk=sk, ev=ev, mkts=mkts: get(f"{sk}/events/{ev['id']}/odds",
+                                                                     bookmakers=",".join(FAST_BOOKS), markets=mkts,
+                                                                     oddsFormat="american", includeLinks="true"))))
     return [j for _, j in sorted(jobs, key=lambda x: x[0])]  # the soonest start first
 
 
@@ -1149,7 +1181,9 @@ def fast_poll(rows=None, now=None):
     now = now or time.time()
     rows = load_log() if rows is None else rows
     _TL.used, board, errors, ran = 0, [], [], 0
-    jobs = fast_jobs(now)
+    with LOCK:  # the log is shared with the 5-minute poll
+        logged = {(r["event_id"], r["market"]) for r in rows.values()} if ALT and OFF_MARKETS else set()
+    jobs = fast_jobs(now, logged)
     while True:
         t = now if fixed else time.time()
         due = next((j for j in jobs if t - FAST_LAST.get(j[0], -1e18) >= j[3] - 1), None)
