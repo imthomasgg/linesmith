@@ -80,6 +80,8 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   day), with two exceptions (pulled()): a game's off alternate ladder is still pulled while that game has a logged
   play on the same market (its main line moved off our number: the close comes from the ladder), and NFL moneylines
   are pulled while the Kalshi paper bot is running (bot_live(); paused by its kill file since 2026-12-17).
+- Daily results (Thomas, 2026-12-15; to the alerts channel since 2026-12-21): one Discord message at 9 AM Eastern with
+  yesterday's plays, record, units and CLV (daily()).
 view() feeds /api/stale."""
 import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -1041,6 +1043,11 @@ def webhook_file(path=None):
         return None
 
 
+def alert_webhook():
+    """The alerts channel: STALE_WEBHOOK, else the file WEBHOOK_FILE, else the server's DISCORD_WEBHOOK."""
+    return os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
+
+
 def market_name(r):
     """A play's market as the CLV tab and the alert list name it: sport and market label, e.g. "NBA Points"."""
     return f"{r['sport']} {MKT.get(r['market'], r['market'])}"
@@ -1055,7 +1062,7 @@ def alert(new):
     Only plays in a market on the alert list are sent (Thomas, 2026-12-21: markets with 100+ plays with a close that
     aren't losing to it; clv.ALERTS, added to by the nightly self-audit). The rest are logged and graded as before, so
     they keep building toward it. An unreadable list sends nothing (and says so in the log), never everything."""
-    url = os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
+    url = alert_webhook()
     new = [r for r in new or [] if agree(r.get("confirm")) == "yes"]
     if not url or not new:
         return
@@ -1513,6 +1520,7 @@ def fast_loop(rows):
 
 # ---------------------------------------------------------------- daily results message (Thomas, 2026-12-15)
 DAILY_HOUR = 9  # Eastern; last night's games are graded by then (grading waits 2.5 h after each start)
+DAILY_UNTIL = 12  # not after noon: a morning missed that long is skipped, not sent in the evening
 DAILY_FILE = os.path.expanduser("~/.config/linesmith/stale_daily_webhook")  # never in git
 DAILY_STATE = os.path.join(TRACK, "stale_daily_state.json")
 
@@ -1559,7 +1567,9 @@ def daily_payload(rows, day):
         day_e["description"] = "No plays logged for yesterday's games."
     else:
         icon = {"win": "✅", "loss": "❌", "push": "➖", "void": "⚪", "no result": "⚪"}
+        total = ("totals", "alternate_totals")  # "Over 8.5" says nothing without its game
         lines = [f"{icon.get(r.get('result'), '⏳')} **{pick_text(r)}** `{odds_txt(r['price'])}` {NAMES.get(r['book'], r['book'])}"
+                 + (f" · {r['game']}" if r["market"] in total else "")
                  + (f" · `{float(r['profit']):+.2f}u`" if r.get("profit") not in ("", None) else "")
                  + (f" · CLV {float(r['clv']):+.1f}%" if r.get("clv") not in ("", None) else "") for r in rs[:25]]
         if len(rs) > 25:
@@ -1585,11 +1595,12 @@ def daily_payload(rows, day):
 
 
 def daily(rows, now=None):
-    """Once a day at DAILY_HOUR Eastern: grade, then post yesterday's results to the daily webhook (if one is set)."""
+    """Once a day at DAILY_HOUR Eastern: grade, then post yesterday's results to the daily webhook, or to the alerts
+    channel without one (Thomas, 2026-12-21; until then it was never sent, no daily webhook was ever set)."""
     from datetime import timedelta
     now = now or time.time()
     d = et(now)
-    if d.hour < DAILY_HOUR:
+    if not DAILY_HOUR <= d.hour < DAILY_UNTIL:
         return False
     try:
         with open(DAILY_STATE, encoding="utf-8") as f:
@@ -1598,7 +1609,7 @@ def daily(rows, now=None):
         last = None
     if last == d.date().isoformat():
         return False
-    url = os.environ.get("STALE_DAILY_WEBHOOK") or webhook_file(DAILY_FILE)
+    url = os.environ.get("STALE_DAILY_WEBHOOK") or webhook_file(DAILY_FILE) or alert_webhook()
     if not url:
         return False
     grade_save(rows, now)
