@@ -69,6 +69,9 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
 - Lateness (Thomas, 2026-12-18): every alert logs how old its two prices were in the feed, how long since the
   previous pull of that game and how long the alert took to reach Discord (lateness.py, tracking/stale_lateness.csv).
   A measurement only.
+- Discord alerts (Thomas, 2026-12-21): only plays in a market on the alert list (clv.ALERTS, alert_markets.json: 100+
+  plays with a close and an average CLV of 0 or more, added by the nightly self-audit) are sent; every play is still
+  logged, graded and on the board, so the other markets keep building toward the bar (alert()).
 - Markets switched off (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt spreads, NFL moneylines
   and alt totals, NHL alt team totals (OFF_MARKETS). record() drops their flags, so they are never logged, alerted or
   shown on the board. Plays logged in them before are moved out of the log into OFF_CSV (kept, not deleted) and left
@@ -896,15 +899,32 @@ def webhook_file(path=None):
         return None
 
 
+def market_name(r):
+    """A play's market as the CLV tab and the alert list name it: sport and market label, e.g. "NBA Points"."""
+    return f"{r['sport']} {MKT.get(r['market'], r['market'])}"
+
+
 def alert(new):
     """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
     Webhook: STALE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be
     set without root or a restart), else the server's DISCORD_WEBHOOK.
     Only plays where a second sharp source agrees (shows +EV at this price) are sent (Thomas, 2026-12-16); since
-    2026-12-17 the scanner doesn't flag the others at all, so this filter is only a guard."""
+    2026-12-17 the scanner doesn't flag the others at all, so this filter is only a guard.
+    Only plays in a market on the alert list are sent (Thomas, 2026-12-21: markets with 100+ plays with a close that
+    aren't losing to it; clv.ALERTS, added to by the nightly self-audit). The rest are logged and graded as before, so
+    they keep building toward it. An unreadable list sends nothing (and says so in the log), never everything."""
     url = os.environ.get("STALE_WEBHOOK") or webhook_file() or os.environ.get("DISCORD_WEBHOOK")
     new = [r for r in new or [] if agree(r.get("confirm")) == "yes"]
     if not url or not new:
+        return
+    try:
+        import clv
+        on = clv.alerting()
+    except Exception as e:
+        log(f"alert list unreadable, {len(new)} alert(s) not sent: {type(e).__name__}: {e}")
+        return
+    new = [r for r in new if ("Stale lines", market_name(r)) in on]
+    if not new:
         return
     new = sorted(new, key=lambda r: -float(r["ev"]))
     for i in range(0, len(new), 10):  # Discord takes up to 10 embeds a message
