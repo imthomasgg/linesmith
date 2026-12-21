@@ -275,7 +275,10 @@ class H(BaseHTTPRequestHandler):
         if gz:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Vary", "Accept-Encoding"); self.send_header("Content-Length", str(len(body)))
-        self.end_headers(); self.wfile.write(body)
+        try:
+            self.end_headers(); self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):  # the page was closed or reloaded before the answer was read
+            self.close_connection = True
     def do_POST(self):
         # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bot's kill switch.
         # Only JSON, and never from another site: a web page Thomas opens elsewhere could otherwise send a plain form

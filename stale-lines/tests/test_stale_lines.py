@@ -306,6 +306,10 @@ frows = {"a": dict(base, id="a", market="player_pass_yds", player="Joe Passer", 
          "b": dict(base, id="b", market="player_receptions", player="Joe Passer", pick="Under", point="0.5"),
          "c": dict(base, id="c", market="player_rush_reception_yds", player="Rb Runner", pick="Over", point="99.5"),
          "d": dict(base, id="d", market="player_rush_yds", player="Not Playing", pick="Over", point="9.5")}
+# not in the box score: ESPN's game roster decides (took_field, test_quiet_failures.py); here he never got on the field
+NFLSB["events"][0]["competitions"][0]["competitors"][0]["team"]["id"], NFLSB["events"][0]["competitions"][0]["competitors"][1]["team"]["id"] = "24", "7"
+S.espn_core = lambda url: ({"entries": [{"valid": False, "displayName": "Playing", "athlete": {"$ref": S.NFL_CORE + "seasons/2026/athletes/9"}}]}
+                           if url.endswith("/roster") else {"fullName": "Not Playing"})
 assert S.grade(frows, now=S.ts("2026-12-18T07:00:00Z")) == 4
 assert [frows[k]["result"] for k in "abcd"] == ["win", "win", "loss", "void"], frows
 

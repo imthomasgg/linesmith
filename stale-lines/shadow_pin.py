@@ -104,6 +104,8 @@ def run(scanned, now, rows=None):
         for r in rows.values():
             if r["event_id"] != ev["id"]:
                 continue
+            if r["commence"] != ev["commence_time"] and not r.get("result"):  # delayed or moved, as in the main log
+                r["commence"] = ev["commence_time"]
             pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
             key = (r["market"], r["player"], r["pick"], pt)
             f, at = sl.fair(q.get(SHARP), key), pt

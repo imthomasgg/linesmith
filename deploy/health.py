@@ -29,6 +29,18 @@ def minutes_ago(clock):
         t -= timedelta(days=1)
     return (now - t).total_seconds() / 60
 
+def scanner(st, now):
+    """(healthy, note) from the stale-line scanner's status: the 5-minute poll, the fast loop (when it runs) and the
+    odds feed each came through in the last 15 minutes. Each on its own: one loop's clock stays fresh when the other
+    is stuck, and both do when every odds pull fails, a dead key for one (self-audit 2026-12-21)."""
+    need = {"last_poll": "poll", "last_feed": "odds feed"}
+    if st.get("last_fast") or st.get("fast_error"):
+        need["last_fast"] = "fast loop"
+    age = {n: (now - datetime.fromisoformat(st[k].replace("Z", "+00:00")).timestamp()) / 60 if st.get(k) else None
+           for k, n in need.items()}
+    return (all(a is not None and a < 15 for a in age.values()),
+            ", ".join(f"{n} never" if a is None else f"{n} {a:.0f} min ago" for n, a in age.items()))
+
 # NFL: dashboard answers, the last scan did not error, and it finished in the last hour (scans run every 15 min;
 # a scan stuck behind a hung download keeps the old last_scan and no error). With the NFL scan off on purpose
 # (Thomas, 2026-12-20) the check says only that the dashboard answers.
@@ -57,11 +69,9 @@ try:
 except Exception as e:
     ping("HC_KALSHI", False, str(e))
 
-# Stale lines: the 5-minute poll or the fast loop wrote the board in the last 15 minutes
+# Stale lines: both loops and the odds feed came through in the last 15 minutes
 try:
     st = json.load(open(f"{R}/stale-lines/tracking/stale_board.json")).get("status", {})
-    last = max(datetime.fromisoformat(st[k].replace("Z", "+00:00")).timestamp() for k in ("last_poll", "last_fast") if st.get(k))
-    age = (time.time() - last) / 60
-    ping("HC_STALE", age < 15, f"board {age:.0f} min old")
+    ping("HC_STALE", *scanner(st, time.time()))
 except Exception as e:
     ping("HC_STALE", False, str(e))

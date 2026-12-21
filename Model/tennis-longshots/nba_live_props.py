@@ -86,6 +86,8 @@ def http(url, want_headers=False):
             log(f"HTTP {e.code} {url.split('?')[0]}"); break
         except Exception as e:
             log(re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", f"{type(e).__name__}: {e} {url.split('?')[0]}")); time.sleep(3)  # no key in logs
+    else:  # busy or unreachable every time: say so, or a feed that is down leaves no trace (self-audit 2026-12-21)
+        log(f"gave up after 4 tries {url.split('?')[0]}")
     return (None, {}) if want_headers else None
 
 
