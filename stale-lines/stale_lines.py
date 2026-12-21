@@ -180,6 +180,14 @@ PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("N
 OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"), ("NBA", "alternate_spreads"),
                ("NFL", "h2h"), ("NFL", "alternate_totals"), ("NHL", "alternate_team_totals")}
 MIN_EV = {"game": 0.02, "prop": 0.03}
+# Top plays filter (Thomas, 2026-12-21): with the live trackers the models flag 300+ plays a day, too many to bet by
+# hand. A backtest of this log (Dec 13-20, 681 graded plays; files in the project folder trim-plays/) found EV at the
+# first flag of 5%+ the best cut: about 20 plays a day of 89, +29.3u at +18.7% ROI vs +67.3u at +9.9% for every play,
+# average CLV +4.6% vs +2.5%, 84% beat the close vs 76%, and it held on Dec 17-20 alone. Plays at or above TOP_EV get a
+# filter on the Logged stale lines tab with their own results (top_view()). The paper test counts plays whose game
+# starts on TOP_SINCE or later (the dashboard day); the days before are the backtest and are shown apart. A filter only:
+# the alerts, the log and every other total are unchanged.
+TOP_EV, TOP_SINCE = 5.0, "2026-12-21"
 MAX_EV = 0.25
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
 SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
@@ -1496,6 +1504,33 @@ def summarise(rs):
             "median_life": round(life[len(life) // 2]) if life else None}
 
 
+def is_top(r):
+    """A play in the top plays filter: EV at the first flag of TOP_EV % or more (Thomas, 2026-12-21)."""
+    e = _f(r.get("ev"))
+    return e is not None and e >= TOP_EV
+
+
+def top_view(rows, now):
+    """Figures for the top plays filter (TOP_EV): the paper test from TOP_SINCE (all of it, started games, today, and
+    its graded units in order for the chart) and the backtest days before TOP_SINCE, apart."""
+    from datetime import date
+    since = date.fromisoformat(TOP_SINCE)
+    day = bet_day(now)
+    d = lambda r: bet_day(ts(r["commence"]))
+    top = [r for r in rows if is_top(r)]
+    test = [r for r in top if d(r) >= since]
+    before = [r for r in top if d(r) < since and ts(r["commence"]) <= now]
+    graded = sorted((r for r in test if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None),
+                    key=lambda r: r["commence"])
+    days = sorted({d(r) for r in before})
+    return {"min_ev": TOP_EV, "since": TOP_SINCE, "logged_summary": summarise(test),
+            "summary": summarise([r for r in test if ts(r["commence"]) <= now]),
+            "today": dict(label=f"{day:%a %b} {day.day}", **summarise([r for r in test if d(r) == day])),
+            "profits": [round(_f(r["profit"]), 4) for r in graded],
+            "backtest": dict(summarise(before), first=days[0].isoformat() if days else None,
+                             last=days[-1].isoformat() if days else None, days=len(days))}
+
+
 # ---------------------------------------------------------------- Kelly tracking (background only, not on the page)
 def kelly_frac(r):
     """Full-Kelly fraction of bankroll at the flagged price, with the devigged fair price as the win probability."""
@@ -1584,6 +1619,7 @@ def view(now=None):
             "by_market": sorted([dict(sport=s, market=m, clv=cs(g), **summarise(g)) for (s, m), g in groups.items()],
                                 key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),
             "by_book": sorted([dict(book=k, clv=cs(g), **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
+            "top": top_view(rows, now),
             "logged": len(rows), "month": month, "today": today, "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
 
 
