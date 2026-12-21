@@ -69,6 +69,10 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
 - Lateness (Thomas, 2026-12-18): every alert logs how old its two prices were in the feed, how long since the
   previous pull of that game and how long the alert took to reach Discord (lateness.py, tracking/stale_lateness.csv).
   A measurement only.
+- Markets switched off (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt spreads, NFL moneylines
+  and alt totals, NHL alt team totals (OFF_MARKETS). record() drops their flags, so they are never logged, alerted or
+  shown on the board; the pulls are unchanged. Plays logged in them before are moved out of the log into OFF_CSV
+  (kept, not deleted) and left out of the board, results, CLV tab, Kelly tracking and the daily and weekly reports.
 view() feeds /api/stale."""
 import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -78,6 +82,7 @@ TRACK = os.path.join(HERE, "tracking")
 LOG_CSV = os.path.join(TRACK, "stale_flags.csv")
 OTHER_CSV = os.path.join(TRACK, "stale_flags_other_books.csv")  # plays at books no longer recommended
 DISAGREE_CSV = os.path.join(TRACK, "stale_flags_disagree.csv")  # plays every second sharp source disagreed with
+OFF_CSV = os.path.join(TRACK, "stale_flags_off_markets.csv")  # plays in markets switched off since (OFF_MARKETS)
 BOARD = os.path.join(TRACK, "stale_board.json")
 LOG = os.path.join(TRACK, "stale_lines.log")
 KELLY = os.path.join(TRACK, "stale_kelly.json")
@@ -168,6 +173,12 @@ PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("N
              ("NFL", "player_receptions"): 1.1, ("NFL", "player_rush_reception_yds"): 20.0,
              ("NHL", "player_shots_on_goal"): 1.1, ("NHL", "player_points"): 1.0, ("NHL", "player_assists"): 1.0,
              ("NHL", "player_total_saves"): 1.9, ("NHL", "player_blocked_shots"): 1.2}
+# Markets switched off (Thomas, 2026-12-20, after the Dec 19-20 results): (sport label, Odds API market). Never flagged,
+# logged, alerted or shown on the board. Still pulled, at the same credits: the Kalshi bot prices off the same quotes
+# (NFL moneylines) and the closes of logged main-line plays use the alternate ladders. Plays logged in them before are
+# moved out of the log into OFF_CSV (Thomas: "remove those plays from the log and history"; kept there, not deleted).
+OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"), ("NBA", "alternate_spreads"),
+               ("NFL", "h2h"), ("NFL", "alternate_totals"), ("NHL", "alternate_team_totals")}
 MIN_EV = {"game": 0.02, "prop": 0.03}
 MAX_EV = 0.25
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
@@ -528,6 +539,9 @@ def load_log():
         rows = list(csv.DictReader(f))
     retire([r for r in rows if r["book"] not in ALL_TARGETS])
     rows = [r for r in rows if r["book"] in ALL_TARGETS]
+    off = lambda r: (r["sport"], r["market"]) in OFF_MARKETS
+    retire([r for r in rows if off(r)], OFF_CSV)
+    rows = [r for r in rows if not off(r)]
     ag = {r["id"]: agree(json.loads(r.get("confirm") or "{}")) for r in rows}
     retire([r for r in rows if ag[r["id"]] == "no"], DISAGREE_CSV)
     return dedupe({r["id"]: r for r in rows if ag[r["id"]] == "yes"})  # no second source: dropped
@@ -535,7 +549,7 @@ def load_log():
 
 def retire(rows, path=None):
     """Plays at books no longer recommended go to OTHER_CSV, plays every second sharp source disagreed with to
-    DISAGREE_CSV (merged by id), so the next save_log can't lose them."""
+    DISAGREE_CSV, plays in switched-off markets to OFF_CSV (merged by id), so the next save_log can't lose them."""
     path = path or OTHER_CSV
     if not rows:
         return
@@ -577,6 +591,7 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
     feed: which pull this is ("game", "prop" or "alt"; kind if not given), for the lateness measure: a new play
     carries how old its two prices were and how long ago this event was last pulled (lateness.py)."""
     feed = feed or kind
+    flags = [fl for fl in flags if (sport, fl["market"]) not in OFF_MARKETS]  # switched-off markets (OFF_MARKETS)
     prev = LAST_PULL.get((ev["id"], feed))
     LAST_PULL[(ev["id"], feed)] = now
     if len(LAST_PULL) > 5000:  # events long over
