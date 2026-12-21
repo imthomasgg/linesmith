@@ -111,8 +111,8 @@ def tone(x, have=True):
 
 # ---------------------------------------------------------------- 1. stale lines
 def in_week(r, mon):
-    """The play's game started in the Monday-Sunday week from `mon` (Eastern dates)."""
-    return 0 <= (S.et(S.ts(r["commence"])).date() - mon).days < 7
+    """The play's game started in the Monday-Sunday week from `mon` (the dashboard's days, S.bet_day: to 3 AM Eastern)."""
+    return 0 <= (S.bet_day(S.ts(r["commence"])) - mon).days < 7
 
 
 def stale_card(rows, mon, now):

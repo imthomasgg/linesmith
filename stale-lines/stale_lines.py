@@ -123,7 +123,8 @@ PROPS = {
                                   "player_blocked_shots"],
                       "stat": {"player_shots_on_goal": "S", "player_points": "PTS", "player_assists": "A",
                                "player_total_saves": "SV", "player_blocked_shots": "BS"}},
-    # NFL (Thomas, 2026-12-15). A player in the box score but missing from a group (no catches, no carries) had 0.
+    # NFL (Thomas, 2026-12-15). A player in the box score but missing from a group (no catches, no carries) had 0; so did
+    # one who isn't in it at all but got on the field (took_field).
     "americanfootball_nfl": {"sport": "NFL", "espn": "football/nfl", "missing_zero": True,
                              "markets": ["player_pass_yds", "player_rush_yds", "player_reception_yds", "player_receptions",
                                          "player_pass_attempts", "player_pass_completions", "player_pass_tds",
@@ -222,7 +223,7 @@ KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see k
 SHADOW_PIN = True  # log Pinnacle-priced prop flags plus random controls (paper only, see shadow_pin.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
 PROP_SNAP = {}  # NBA props: event id -> (poll time, {home, away, commence}, quotes); late_scratch.py reads it
-STATUS = {"last_poll": None, "error": None, "credits_left": None, "credits_used_poll": 0,
+STATUS = {"last_poll": None, "last_feed": None, "error": None, "credits_left": None, "credits_used_poll": 0,
           "last_fast": None, "fast_error": None, "credits_used_fast": 0, "fast_mode": None, "fast_plan": {},
           "credits_day": None, "credits_month": None, "credits_window_h": None}
 BOARDS = {"main": [], "fast": []}  # the latest flags of each loop; the board file shows both
@@ -273,9 +274,11 @@ def no_key(text):
 def get(path, **params):
     """GET from the Odds API; returns parsed JSON or None. Records credits left from the response headers.
     Asks for gzip (self-audit 2026-12-21): the JSON comes down about 10x smaller, so each pull, and the alert
-    waiting on it, finishes sooner. An answer that isn't gzipped is read as before."""
+    waiting on it, finishes sooner. An answer that isn't gzipped is read as before.
+    STATUS["last_feed"] is the time of the last odds answer that came through (health.py checks it: the loops keep
+    their own clocks fresh even while every pull fails)."""
     params["apiKey"] = os.environ.get("ODDS_API_KEY", "")
-    url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
+    url, busy = f"{API}/{path}?{urllib.parse.urlencode(params)}", None
     for i in range(3):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "linesmith", "Accept-Encoding": "gzip"})
@@ -291,13 +294,19 @@ def get(path, **params):
                 raw = r.read()
                 if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
                     raw = gzip.decompress(raw)
-                return json.loads(raw)
+                got = json.loads(raw)
+                if path.endswith("/odds"):
+                    STATUS["last_feed"] = iso(time.time())
+                return got
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
+                busy = e.code
                 time.sleep(3 * (i + 1)); continue
             log(f"HTTP {e.code} {path}"); return None
         except Exception as e:
             log(no_key(f"{type(e).__name__}: {e} {path}")); time.sleep(3)
+    if busy:
+        log(f"HTTP {busy} {path}: gave up after 3 tries")
     return None
 
 
@@ -676,6 +685,8 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
         for r in rows.values():
             if r["event_id"] != ev["id"]:
                 continue
+            if r["commence"] != ev["commence_time"] and not r.get("result"):  # delayed or moved (self-audit 2026-12-21)
+                r["commence"] = ev["commence_time"]
             pt = None if r["point"] in ("", None) else round(float(r["point"]), 1)
             key = (r["market"], r["player"], r["pick"], pt)
             f, at = fair(sharp, key), pt
@@ -705,28 +716,109 @@ def espn(path, league="basketball/nba"):
     return None
 
 
+# Players the odds feed and ESPN spell differently: the feed's name (norm) -> ESPN's. These three were all of them on
+# 2026-12-21, out of 252 NBA, 159 NHL and 109 NFL names checked; the log names the next one (find_player).
+PLAYER_ALIAS = {"herb jones": "herbert jones", "ron holland": "ronald holland", "dmitry simashev": "dmitri simashev"}
+
+
 def norm(name):
     import unicodedata
     n = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
     n = "".join(c for c in n if c.isalnum() or c == " ")
-    return " ".join(w for w in n.split() if w not in ("jr", "sr", "ii", "iii", "iv"))
+    n = " ".join(w for w in n.split() if w not in ("jr", "sr", "ii", "iii", "iv"))
+    return PLAYER_ALIAS.get(n, n)
+
+
+def same_person(a, b):
+    """Two names (norm) for one player: equal, or the same last name with one first name a longer form of the other
+    ("Cam" and "Cameron"). Three letters at least, and never just a similar spelling: Jalen and Jaylin Williams share
+    a team."""
+    if a == b:
+        return True
+    (fa, _, la), (fb, _, lb) = a.partition(" "), b.partition(" ")
+    short, long = sorted((fa, fb), key=len)
+    return bool(la) and la == lb and len(short) >= 3 and long.startswith(short)
+
+
+def find_player(b, name, sport="NBA"):
+    """A player's stats in box(), or None if he isn't in it. NBA: without the exact name, the one player there who can
+    only be him (same_person); not in the other sports, where a team can hold two such players (Vancouver's Elias
+    Petterssons). Until 2026-12-21 only the exact name counted, and Herb Jones's plays were graded void in a game he
+    played 22 minutes of. Not found, but someone with his last name played: the log says so, it may be him."""
+    n = norm(name)
+    if n in b:
+        return b[n]
+    near = [k for k in b if same_person(n, k)] if sport == "NBA" else []
+    if len(near) == 1:
+        return b[near[0]]
+    kin = [k for k, v in b.items() if v and k.split()[-1:] == n.split()[-1:]]
+    if kin:
+        log(f"{sport} {name} is not in ESPN's box score; same last name there: {', '.join(sorted(kin))}")
+    return None
 
 
 def nick(team):
     return team.split()[-1].lower()
 
 
+def espn_game(away, home, commence, league):
+    """The game on ESPN's scoreboard once it is final; None if it isn't final or isn't there."""
+    day = datetime.fromtimestamp(ts(commence) - 8 * 3600, timezone.utc).strftime("%Y%m%d")  # US date of the game
+    for e in (espn(f"/scoreboard?dates={day}", league) or {}).get("events", []):
+        t = {c["homeAway"]: nick(c["team"]["displayName"]) for c in e["competitions"][0]["competitors"]}
+        if t.get("home") == nick(home) and t.get("away") == nick(away):
+            return e if e["status"]["type"].get("completed") else None
+    return None
+
+
+NFL_CORE = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/"
+
+
+def espn_core(url):
+    """One answer of ESPN's other public feed (free), or None."""
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (linesmith)"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.load(r)
+    except Exception as e:
+        log(f"ESPN {type(e).__name__}: {e} {url}")
+        return None
+
+
+def took_field(name, away, home, commence):
+    """Did this NFL player get on the field? The box score leaves out everyone without a stat, so a receiver with no
+    catch looks the same there as one who sat out. ESPN's game roster tells them apart: "valid" is true only for those
+    who played (checked on 225 entries of two games, 2026-12-21). True, False, or None if ESPN didn't answer."""
+    g = espn_game(away, home, commence, "football/nfl")
+    if not g:
+        return None
+    n, seen, kin = norm(name), True, []
+    for c in g["competitions"][0]["competitors"]:
+        d = espn_core(f"{NFL_CORE}events/{g['id']}/competitions/{g['id']}/competitors/{c['team']['id']}/roster")
+        if not (d or {}).get("entries"):
+            seen = False
+            continue
+        for e in d["entries"]:
+            if norm(e.get("displayName") or "") != n.partition(" ")[2]:  # the roster gives last names only
+                continue
+            ref = str((e.get("athlete") or {}).get("$ref") or "").split("?")[0].replace("http://", "https://")
+            who = espn_core(ref) if ref.startswith(NFL_CORE) else None
+            if not who:
+                seen = False
+            elif norm(who.get("fullName") or who.get("displayName") or "") == n:
+                return e.get("valid") is True
+            elif e.get("valid") is True:
+                kin.append(str(who.get("fullName") or who.get("displayName")))
+    if kin:
+        log(f"NFL {name} is not on ESPN's game roster; same last name there: {', '.join(kin)}")
+    return False if seen else None
+
+
 def box(away, home, commence, league="basketball/nba"):
     """{normalized player: {stat label: value}} from ESPN once the game is final; None if not final or not found.
     A player listed as not playing gets {} (void)."""
-    day = datetime.fromtimestamp(ts(commence) - 8 * 3600, timezone.utc).strftime("%Y%m%d")  # US date of the game
-    sb = espn(f"/scoreboard?dates={day}", league)
-    for e in (sb or {}).get("events", []):
-        t = {c["homeAway"]: nick(c["team"]["displayName"]) for c in e["competitions"][0]["competitors"]}
-        if t.get("home") != nick(home) or t.get("away") != nick(away):
-            continue
-        if not e["status"]["type"].get("completed"):
-            return None
+    e = espn_game(away, home, commence, league)
+    if e:
         s = espn(f"/summary?event={e['id']}", league)
         if not s:
             return None
@@ -755,7 +847,7 @@ def box(away, home, commence, league="basketball/nba"):
                         d["PTS"] = d["G"] + d["A"]
                     if "rushing.rushingYards" in d or "receiving.receivingYards" in d:  # NFL rush + rec yards
                         d["RUSHREC"] = d.get("rushing.rushingYards", 0.0) + d.get("receiving.receivingYards", 0.0)
-        return out
+        return out or None  # final, but the box score isn't up yet: not "nobody played"
     return None
 
 
@@ -775,13 +867,22 @@ def settle(r, actual):
     return "win" if x > 0 else "loss" if x < 0 else "push"
 
 
+# Props graded void before this are looked at once more (void_again): until 2026-12-21 a player the odds feed and ESPN
+# spell differently, and an NFL player who played without recording a stat, were graded void as if they had sat out.
+VOID_FIX = "2026-12-22T00:00:00Z"
+
+
+def void_again(r):
+    return r.get("result") == "void" and r.get("kind") == "prop" and (r.get("graded_at") or "") < VOID_FIX
+
+
 def grade(rows, now=None, sport_scores=None):
     """Grade flags whose game should be over. Returns how many were graded."""
     now = now or time.time()
-    todo = [r for r in rows.values() if not r.get("result") and now - ts(r["commence"]) > GRADE_AFTER]
+    todo = [r for r in rows.values() if (not r.get("result") or void_again(r)) and now - ts(r["commence"]) > GRADE_AFTER]
     if not todo:
         return 0
-    scores, boxes, n = {}, {}, 0
+    scores, boxes, fields, n = {}, {}, {}, 0
     inv = {v: k for k, v in SPORTS.items()}
     for r in todo:
         res = actual = None
@@ -816,15 +917,22 @@ def grade(rows, now=None, sport_scores=None):
             b = boxes[r["event_id"]]
             stat = prop_cfg(r["sport"])["stat"][r["market"]]
             if b is not None:
-                p = b.get(norm(r["player"]))
+                p, known = find_player(b, r["player"], r["sport"]), True
+                if p is None and r["sport"] == "NFL":  # not in the box score: sat out, or played without a stat
+                    who = (r["event_id"], r["player"])
+                    if who not in fields:
+                        fields[who] = took_field(r["player"], away, home, r["commence"])
+                    p, known = {stat: 0.0} if fields[who] else None, fields[who] is not None
                 if p and stat not in p and prop_cfg(r["sport"]).get("missing_zero"):
                     p = dict(p, **{stat: 0.0})
-                if not p or stat not in p:
-                    res = "void"
-                else:
+                if p and stat in p:
                     actual = p[stat]
                     res = settle(r, actual)
+                elif known:  # else ESPN's game roster didn't answer: asked again at the next grading
+                    res = "void"
         if res is None:
+            if void_again(r):
+                continue  # ESPN didn't answer: it stays void until it does
             if now - ts(r["commence"]) > GIVE_UP:
                 res = "no result"
             else:
@@ -859,13 +967,47 @@ def odds_txt(x):
     return f"{int(round(float(x))):+d}"
 
 
+# Discord refuses a whole message (HTTP 400, every play in it) over one bad link or one character too many, so a link
+# goes in only if it is a plain https address, and a message is cut before either limit (self-audit 2026-12-21).
+LINK = re.compile(r'https://[^\s<>{}()\[\]"\\]{1,1500}')
+MAX_EMBEDS, MAX_CHARS = 10, 5500  # Discord's limits: 10 embeds and 6,000 characters across them (500 spare)
+
+
+def bet_link(r):
+    """The play's bet-slip link if Discord will take it, else ""."""
+    u = str(r.get("link") or "").strip()
+    return u if LINK.fullmatch(u) else ""
+
+
+def embed_chars(e):
+    """The characters of one embed that count toward Discord's limit for the message."""
+    n = lambda v: len(str(v or "").encode("utf-16-le")) // 2
+    return (n(e.get("title")) + n(e.get("description")) + n((e.get("footer") or {}).get("text"))
+            + n((e.get("author") or {}).get("name")) + sum(n(f["name"]) + n(f["value"]) for f in e.get("fields") or []))
+
+
+def messages(plays, embed):
+    """The plays cut into Discord messages: [(plays, their embeds)], each within MAX_EMBEDS and MAX_CHARS."""
+    out, size = [], 0
+    for r in plays:
+        e = embed(r)
+        n = embed_chars(e)
+        if not out or len(out[-1][0]) >= MAX_EMBEDS or size + n > MAX_CHARS:
+            out.append(([], []))
+            size = 0
+        out[-1][0].append(r)
+        out[-1][1].append(e)
+        size += n
+    return out
+
+
 def alert_embed(r):
     """One Discord embed per play, laid out like the dashboard's live-board card: sport, market and start on top,
     the pick and price as the title (linked to the bet slip), book and game under it, then the numbers as chips."""
     from zoneinfo import ZoneInfo
     start = datetime.fromtimestamp(ts(r["commence"]), ZoneInfo("America/New_York")).strftime("%a %-I:%M %p ET")
     conf = " · ".join(f"{NAMES.get(b, b)} {'✓' if v > 0 else '✗'} {v:+g}%" for b, v in (r.get("confirm") or {}).items())
-    fair = float(r["fair"])
+    fair, link = float(r["fair"]), bet_link(r)
     fields = [{"name": "EV", "value": f"`+{float(r['ev']):.1f}%`", "inline": True}]
     if r.get("playable_to") is not None:
         fields.append({"name": "Playable to", "value": f"`{odds_txt(r['playable_to'])}`", "inline": True})
@@ -874,10 +1016,10 @@ def alert_embed(r):
     e = {"color": AMBER, "author": {"name": f"{r['sport']} · {MKT.get(r['market'], r['market'])} · {start}"},
          "title": f"{pick_text(r)}   {odds_txt(r['price'])}",
          "description": f"**{NAMES.get(r['book'], r['book'])}** · {r['game']}"
-                        + (f"\n[Open bet slip ↗]({r['link']})" if r.get("link") else ""),
+                        + (f"\n[Open bet slip ↗]({link})" if link else ""),
          "fields": fields, "footer": FOOTER}
-    if r.get("link"):
-        e["url"] = r["link"]
+    if link:
+        e["url"] = link
     if r.get("first_seen"):
         e["timestamp"] = r["first_seen"]
     return e
@@ -927,11 +1069,10 @@ def alert(new):
     if not new:
         return
     new = sorted(new, key=lambda r: -float(r["ev"]))
-    for i in range(0, len(new), 10):  # Discord takes up to 10 embeds a message
-        part = new[i:i + 10]
+    for part, cards in messages(new, alert_embed):
         head = (f"New stale line: {alert_text(part[0])}" if len(new) == 1
                 else f"{len(new)} new stale lines: " + " | ".join(alert_text(r) for r in part))
-        ok = post(url, {"content": head[:1900], "embeds": [alert_embed(r) for r in part]}, "alert failed")
+        ok = post(url, {"content": head[:1900], "embeds": cards}, "alert failed")
         try:  # how late the alert was (a measurement only, lateness.py); it must never cost an alert
             import lateness
             lateness.sent(part, bool(ok), time.time())
@@ -1403,8 +1544,9 @@ def band_bar(x, width=25):
 
 
 def daily_payload(rows, day):
-    """Results of the plays whose games started on `day` (an Eastern date), plus all-time totals, as two Discord cards."""
-    rs = sorted([r for r in rows.values() if et(ts(r["commence"])).date() == day], key=lambda r: r["commence"])
+    """Results of the plays whose games started on `day` (the dashboard's day, bet_day: to 3 AM Eastern), plus all-time
+    totals, as two Discord cards."""
+    rs = sorted([r for r in rows.values() if bet_day(ts(r["commence"])) == day], key=lambda r: r["commence"])
     g = [r for r in rs if r.get("result") in ("win", "loss", "push")]
     s, tot = summarise(g), summarise([r for r in rows.values() if r.get("result") in ("win", "loss", "push")])
     sig = signal([r for r in rows.values() if ts(r["commence"]) <= time.time()])
@@ -1478,8 +1620,9 @@ NO_PINGS = {"parse": []}
 
 def post(url, payload, what="discord post failed"):
     """Send a Discord webhook message: a dict payload (content + embeds) or plain text. Rate limited (429, nothing
-    posted): wait as Discord asks (10 s at most) and send again, twice at most; any other error is not retried.
-    True if Discord took it."""
+    posted): wait as Discord asks (10 s at most) and send again, twice at most. Refused (400: Discord didn't like
+    something in the cards, nothing posted): log what it said and send the text line without the cards, so the play
+    still arrives. Any other error is not retried. True if Discord took it."""
     if isinstance(payload, str):
         payload = {"content": payload}
     payload = {**payload, "allowed_mentions": NO_PINGS}
@@ -1496,6 +1639,15 @@ def post(url, payload, what="discord post failed"):
                 except Exception:
                     wait = 2.0
                 time.sleep(min(max(wait, 0.0), 10.0))
+                continue
+            if isinstance(e, urllib.error.HTTPError) and e.code == 400 and payload.get("embeds") \
+                    and payload.get("content") and i < 2:
+                try:
+                    why = " ".join(e.read().decode("utf-8", "replace").split())[:500]
+                except Exception:
+                    why = ""
+                log(f"{what}: Discord refused the cards (HTTP 400), sending the text only. It said: {why}")
+                payload = {k: v for k, v in payload.items() if k != "embeds"}
                 continue
             log(f"{what}: {type(e).__name__}: {e}")
             return False
@@ -1653,6 +1805,13 @@ def save_kelly(rows):
     os.replace(KELLY + ".tmp", KELLY)
 
 
+# What the Logged tab shows of a play (app.html, log()): the rest (ids, close times) stays out of the answer the page
+# reads every minute. RECENT is far above a season's plays (about 90 a day); past it the page says how many it leaves out.
+RECENT, RECENT_COLS = 20000, ("first_seen", "commence", "sport", "game", "market", "player", "pick", "point", "book",
+                              "price", "playable_to", "fair", "ev", "best_ev", "polls", "confirm", "close_fair", "clv",
+                              "result", "actual", "profit", "link")
+
+
 def view(now=None):
     now = now or time.time()
     b = {}
@@ -1698,7 +1857,8 @@ def view(now=None):
                                 key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),
             "by_book": sorted([dict(book=k, clv=cs(g), **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
             "top": top_view(rows, now),
-            "logged": len(rows), "month": month, "today": today, "recent": sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:2000]}
+            "logged": len(rows), "month": month, "today": today, "recent": [{k: r.get(k) for k in RECENT_COLS} for r in
+                       sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:RECENT]]}
 
 
 if __name__ == "__main__":

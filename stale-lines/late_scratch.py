@@ -93,15 +93,20 @@ def log(s):
         f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
 
 
+ALIAS_K = {a.replace(" ", ""): b.replace(" ", "") for a, b in S.PLAYER_ALIAS.items()}
+
+
 def pkey(name):
-    """Letters-only player key from 'First Last' or 'Last, First' (the NBA report's style)."""
+    """Letters-only player key from 'First Last' or 'Last, First' (the NBA report's style), under ESPN's spelling when
+    the odds feed's differs (S.PLAYER_ALIAS: without it "Herb Jones" never got an alert, ESPN has Herbert Jones)."""
     import unicodedata
     if "," in name:
         last, first = name.split(",", 1)
         name = first + " " + last
     name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
     name = re.sub(r"\b(Jr|Sr|II|III|IV)\b\.?", "", name)
-    return re.sub(r"[^a-z]", "", name.lower())
+    k = re.sub(r"[^a-z]", "", name.lower())
+    return ALIAS_K.get(k, k)
 
 
 def nick(team):
@@ -724,7 +729,7 @@ def grade(rows, now=None):
             boxes[r["event_id"]] = S.box(away, home, r["commence"])
         b, res, actual = boxes[r["event_id"]], None, None
         if b is not None:
-            p = b.get(S.norm(r["player"]))
+            p = S.find_player(b, r["player"])
             st = MARKETS[r["market"]]
             if not p or st not in p:
                 res = "void"
@@ -755,7 +760,7 @@ def alert_embed(r):
     """Amber card in the dashboard's style: who is out on top, the play and price as the title (linked to the slip)."""
     start = S.et(S.ts(r["commence"])).strftime("%a %-I:%M %p ET")
     news = S.et(S.ts(r["news_at"])).strftime("%-I:%M %p")
-    mv = float(r["moved"])
+    mv, link = float(r["moved"]), S.bet_link(r)
     moved = "not moved" if mv == 0 else f"{mv:+g}"
     fields = [{"name": "Projection", "value": f"`{float(r['projection']):.1f}` ({float(r['bump']):+.1f} with him out)", "inline": True},
               {"name": "Edge", "value": f"`{float(r['edge']):+.1f}`", "inline": True},
@@ -766,10 +771,10 @@ def alert_embed(r):
          "title": f"{pick_text(r)}   {S.odds_txt(r['price'])}",
          "description": f"**OUT: {r['out_player']}** ({r['team']}), {r['source']} at {news}\n"
                         f"**{S.NAMES.get(r['book'], r['book'])}** · {r['game']}"
-                        + (f"\n[Open bet slip ↗]({r['link']})" if r.get("link") else ""),
+                        + (f"\n[Open bet slip ↗]({link})" if link else ""),
          "fields": fields, "footer": FOOTER, "timestamp": r["first_seen"]}
-    if r.get("link"):
-        e["url"] = r["link"]
+    if link:
+        e["url"] = link
     return e
 
 
@@ -790,25 +795,25 @@ def market_name(r):
 
 def alert(new):
     """Discord card for each new play, only in markets on the alert list (Thomas, 2026-12-21: 100+ plays with a close,
-    not losing to it; clv.ALERTS). Every play is still logged and graded. An unreadable list sends nothing."""
+    not losing to it; clv.ALERTS). Every play is still logged and graded. An unreadable list sends nothing.
+    Returns how many plays Discord took."""
     url = webhook()
     if not url or not new:
-        return
+        return 0
     try:
         import clv
         on = clv.alerting()
     except Exception as e:
         log(f"alert list unreadable, {len(new)} alert(s) not sent: {type(e).__name__}: {e}")
-        return
+        return 0
     new = [r for r in new if ("Late scratch", market_name(r)) in on]
-    if not new:
-        return
-    new = sorted(new, key=lambda r: -float(r["edge"]))
-    for i in range(0, len(new), 10):
-        part = new[i:i + 10]
+    new, sent = sorted(new, key=lambda r: -float(r["edge"])), 0
+    for part, cards in S.messages(new, alert_embed):
         head = (f"Late scratch: {alert_text(part[0])}" if len(new) == 1
                 else f"Late scratch, {len(new)} plays: " + " | ".join(alert_text(r) for r in part))
-        S.post(url, {"content": head[:1900], "embeds": [alert_embed(r) for r in part]}, "scratch alert failed")
+        if S.post(url, {"content": head[:1900], "embeds": cards}, "scratch alert failed"):
+            sent += len(part)
+    return sent
 
 
 def daily(rows, now=None):
@@ -829,7 +834,7 @@ def daily(rows, now=None):
     if grade(rows, now):
         save_rows(rows)
     day = d.date() - timedelta(days=1)
-    rs = sorted([r for r in rows.values() if S.et(S.ts(r["commence"])).date() == day], key=lambda r: r["first_seen"])
+    rs = sorted([r for r in rows.values() if S.bet_day(S.ts(r["commence"])) == day], key=lambda r: r["first_seen"])
     if rs:
         s, tot = summary(rs), summary(list(rows.values()))
         icon = {"win": "W", "loss": "L", "push": "P", "void": "void", "no result": "–"}
@@ -855,7 +860,7 @@ def daily(rows, now=None):
 
 # ---------------------------------------------------------------- loop
 def tick(state, rows, ctx, now=None):
-    """One pass: schedule, news, triggers, line checks, closes. Returns the alerts sent."""
+    """One pass: schedule, news, triggers, line checks, closes. Returns the plays logged."""
     now = now or time.time()
     if now - ctx.get("sb_at", 0) > SCORE_EVERY or not ctx.get("games"):
         g = scoreboard(now)
@@ -881,8 +886,8 @@ def tick(state, rows, ctx, now=None):
             del HIST[eid]
     if new:
         save_rows(rows)
-        alert(new)
-        log(f"alerted {len(new)}: " + "; ".join(alert_text(r) for r in new))
+        sent = alert(new)
+        log(f"logged {len(new)}, sent {sent or 0} to Discord: " + "; ".join(alert_text(r) for r in new))
     elif closed:
         save_rows(rows)
     save_state(state)
