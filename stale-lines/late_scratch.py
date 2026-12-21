@@ -410,6 +410,17 @@ def check_news(state, now, games):
                                  "report": {kk[:10]: v for kk, v in state["report"].items() if kk[11:] == f"{tn}|{k}"}})
         state["espn"] = {f"{tn}|{k}": [st, name, team] for (tn, k), (st, name, team) in inj.items()}
         state["init"]["espn"] = True
+    try:
+        _report_news(state, now, news)
+    except Exception as e:   # a report that won't read must not cost the ESPN news above, which is already marked seen
+        ST["nba_report"] = {"ok": False, "at": S.iso(now), "error": f"{type(e).__name__}: {e}"[:200]}
+        log("nba report failed: " + traceback.format_exc().replace("\n", " | "))
+    return news
+
+
+def _report_news(state, now, news):
+    """The NBA's injury report PDF: new 'Out' entries go onto `news` (self-audit 2026-12-21: its own function, so a
+    report that fails to parse can't take the ESPN feed's news down with it)."""
     for url in report_urls(now):
         if url in state["report_urls"]:
             break  # newest report already read
@@ -437,7 +448,6 @@ def check_news(state, now, games):
         state["report"] = {k: v for k, v in state["report"].items() if k[:10] >= cutoff}
         state["report_teams"] = {k: v for k, v in seen_teams.items() if k[:10] >= cutoff}
         break
-    return news
 
 
 # ---------------------------------------------------------------- lines
@@ -884,7 +894,9 @@ def loop():
                 prewarm(ctx, time.time())
             except Exception:
                 log("prewarm crashed: " + traceback.format_exc().replace("\n", " | "))
-            time.sleep(1800)
+            # until the first tick has loaded today's games there is nothing to warm: look again shortly instead of
+            # in 30 minutes, so a scratch soon after a restart doesn't wait on box-score fetches (self-audit 2026-12-21)
+            time.sleep(1800 if ctx.get("games") else 15)
     threading.Thread(target=warm, daemon=True, name="late_scratch_warm").start()
     while True:
         t0, busy = time.time(), False

@@ -29,7 +29,7 @@ PASS BAR (locked 2026-12-11):
 - 40 bets is a weak test (true +17% ROI shows as positive ~90% of the time, a true 0% ~50%), so a pass means
   keep going to 100 bets before any real money; ROI below 0 at the checkpoint means stop.
 - Credit guard: stop polling if the key drops under 100,000 credits."""
-import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import csv, json, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -75,7 +75,7 @@ def http(url, want_headers=False):
                 time.sleep(5 * (i + 1)); continue
             log(f"HTTP {e.code} {url.split('?')[0]}"); break
         except Exception as e:
-            log(f"{type(e).__name__}: {e} {url.split('?')[0]}"); time.sleep(3)
+            log(re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", f"{type(e).__name__}: {e} {url.split('?')[0]}")); time.sleep(3)  # no key in logs
     return (None, {}) if want_headers else None
 
 

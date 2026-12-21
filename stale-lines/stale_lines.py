@@ -74,7 +74,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   shown on the board; the pulls are unchanged. Plays logged in them before are moved out of the log into OFF_CSV
   (kept, not deleted) and left out of the board, results, CLV tab, Kelly tracking and the daily and weekly reports.
 view() feeds /api/stale."""
-import csv, json, os, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -256,13 +256,22 @@ def ts(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 
+def no_key(text):
+    """An error message with any apiKey= value masked: a malformed URL's error quotes the whole URL (self-audit
+    2026-12-21), and the logs go into the nightly backup."""
+    return re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", str(text))
+
+
 def get(path, **params):
-    """GET from the Odds API; returns parsed JSON or None. Records credits left from the response headers."""
+    """GET from the Odds API; returns parsed JSON or None. Records credits left from the response headers.
+    Asks for gzip (self-audit 2026-12-21): the JSON comes down about 10x smaller, so each pull, and the alert
+    waiting on it, finishes sooner. An answer that isn't gzipped is read as before."""
     params["apiKey"] = os.environ.get("ODDS_API_KEY", "")
     url = f"{API}/{path}?{urllib.parse.urlencode(params)}"
     for i in range(3):
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "linesmith"}), timeout=30) as r:
+            req = urllib.request.Request(url, headers={"User-Agent": "linesmith", "Accept-Encoding": "gzip"})
+            with urllib.request.urlopen(req, timeout=30) as r:
                 left, last, used = (r.headers.get(h) for h in ("x-requests-remaining", "x-requests-last",
                                                                 "x-requests-used"))
                 if left is not None:
@@ -271,13 +280,16 @@ def get(path, **params):
                     _TL.used = getattr(_TL, "used", 0) + int(float(last))
                 if used is not None:
                     meter(int(float(used)))
-                return json.load(r)
+                raw = r.read()
+                if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return json.loads(raw)
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
                 time.sleep(3 * (i + 1)); continue
             log(f"HTTP {e.code} {path}"); return None
         except Exception as e:
-            log(f"{type(e).__name__}: {e} {path}"); time.sleep(3)
+            log(no_key(f"{type(e).__name__}: {e} {path}")); time.sleep(3)
     return None
 
 
@@ -348,15 +360,27 @@ def quotes(ev, kind):
         if b.get("link"):
             pages[b["key"]] = b["link"]
         for m in b.get("markets", []):
-            up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
+            # a broken quote (a price of 0 or under 100 either way, a point or price that isn't a number, no name, a
+            # time that won't read) is skipped: one such quote from any book used to stop the scan of its whole
+            # sport, every pull, with the health check still green (self-audit 2026-12-21)
+            try:
+                up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
+            except (TypeError, ValueError, AttributeError, OverflowError):
+                continue
             for o in m.get("outcomes", []):
-                pt = o.get("point")
-                pt = None if pt is None or m["key"] == "h2h" else round(float(pt), 1)
+                try:
+                    pt = o.get("point")
+                    pt = None if pt is None or m["key"] == "h2h" else round(float(pt), 1)
+                    price = None if o.get("price") is None else float(o["price"])
+                except (TypeError, ValueError, AttributeError, OverflowError):
+                    continue
+                if (price is None or not math.isfinite(price) or abs(price) < 100 or not isinstance(o.get("name"), str)
+                        or (pt is not None and not math.isfinite(pt))):
+                    continue
                 player = o.get("description", "") if kind == "prop" or m["key"] in TEAM_MARKETS else ""
-                if o.get("price") is not None:
-                    q[(m["key"], player, o["name"], pt)] = (float(o["price"]), up)
-                    if o.get("link"):
-                        links[(b["key"], (m["key"], player, o["name"], pt))] = o["link"]
+                q[(m["key"], player, o["name"], pt)] = (price, up)
+                if o.get("link"):
+                    links[(b["key"], (m["key"], player, o["name"], pt))] = o["link"]
     out["_links"], out["_pages"] = links, pages  # bet slip link per outcome; the game's page per book (fallback)
     return out
 
@@ -1011,6 +1035,7 @@ def poll(rows=None, now=None):
         for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
             del PROP_SNAP[k]
         save_log(rows)
+    alert(take_new())  # before the paper bot and the shadow test, which only read `scanned` (self-audit 2026-12-21)
     if KALSHI_BOT:
         try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)
             import kalshi_bot
@@ -1024,7 +1049,6 @@ def poll(rows=None, now=None):
             shadow_pin.run(scanned, now)
         except Exception:
             log("shadow crashed: " + traceback.format_exc().replace("\n", " | "))
-    alert(take_new())
     board.sort(key=lambda b: -b["ev"])
     with LOCK:
         STATUS.update(last_poll=iso(now), error="; ".join(errors) or None, credits_used_poll=_TL.used)
