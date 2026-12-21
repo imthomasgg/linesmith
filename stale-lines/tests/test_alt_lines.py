@@ -17,6 +17,7 @@ H = 3600
 sent = []
 S.alert = lambda new: sent.extend(new)
 S.MORE_SPORTS = False
+S.OFF_MARKETS = set()  # this tests the alternate-line machinery on NCAAB / NBA fixtures; the off list: test_off_markets.py
 for sk in S.PROPS:
     S.EVENTS[sk] = (NOW, [])
 DUKE, GRAM = "Duke Blue Devils", "Grambling St Tigers"

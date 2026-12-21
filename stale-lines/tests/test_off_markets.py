@@ -1,0 +1,127 @@
+"""Offline test for the switched-off markets (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt
+spreads, NFL moneylines and alt totals, NHL alt team totals are never logged, alerted or put on the board; every
+other market of those sports still is; an off alternate line doesn't block its side's main line; plays logged before
+stay in the log and keep their close. Temp files, no network."""
+import os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import stale_lines as S
+
+tmp = tempfile.mkdtemp()
+S.TRACK = tmp
+S.MORE_SPORTS = S.KALSHI_BOT = S.SHADOW_PIN = False
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (
+    os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
+S.get = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network in this test"))
+NOW = S.ts("2026-12-21T18:00:00Z")
+UP = "2026-12-21T17:59:00Z"
+
+assert S.OFF_MARKETS == {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"),
+                         ("NBA", "alternate_spreads"), ("NFL", "h2h"), ("NFL", "alternate_totals"),
+                         ("NHL", "alternate_team_totals")}, S.OFF_MARKETS
+assert S.ALT_MARKETS == ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]  # pulls unchanged
+assert S.GAME_MARKETS == ["h2h", "spreads", "totals"]
+
+
+def game(i):
+    return {"id": i, "commence_time": S.iso(NOW + 3600), "home_team": "Home", "away_team": "Away"}
+
+
+def flag(market, pick="Home", point=-3.5, player="", book="fanduel"):
+    key = (market, player, pick, point)
+    return {"key": key, "book": book, "price": 110, "fair": 0.5, "ev": 0.05, "confirm": {"novig": 4.0},
+            "book_age": 5, "sharp_age": 5, "market": market, "player": player, "pick": pick, "point": point, "link": ""}
+
+
+EMPTY = {"_links": {}, "_pages": {}}
+
+# ---- which (sport, market) pairs log a play
+cases = {  # (sport, kind, market, pick, point, player): logged?
+    ("NCAAB", "game", "alternate_spreads", "Home", -3.5, ""): False,
+    ("NCAAB", "game", "alternate_team_totals", "Over", 70.5, "Home"): False,
+    ("NCAAB", "game", "alternate_totals", "Over", 150.5, ""): True,
+    ("NCAAB", "game", "team_totals", "Under", 70.5, "Away"): True,
+    ("NCAAB", "game", "spreads", "Away", 3.5, ""): True,
+    ("NCAAB", "game", "h2h", "Away", None, ""): True,
+    ("NBA", "game", "alternate_spreads", "Home", -3.5, ""): False,
+    ("NBA", "game", "alternate_team_totals", "Over", 110.5, "Home"): True,
+    ("NBA", "game", "alternate_totals", "Over", 220.5, ""): True,
+    ("NBA", "game", "h2h", "Away", None, ""): True,
+    ("NBA", "prop", "player_points", "Over", 20.5, "Some Player"): True,
+    ("NFL", "game", "h2h", "Home", None, ""): False,
+    ("NFL", "game", "alternate_totals", "Over", 48.5, ""): False,
+    ("NFL", "game", "totals", "Under", 44.5, ""): True,
+    ("NFL", "game", "spreads", "Away", 3.5, ""): True,
+    ("NFL", "game", "alternate_team_totals", "Under", 21.5, "Away"): True,
+    ("NFL", "prop", "player_receptions", "Under", 4.5, "Some Receiver"): True,
+    ("NHL", "game", "alternate_team_totals", "Under", 3.5, "Home"): False,
+    ("NHL", "game", "alternate_spreads", "Home", 1.5, ""): True,
+    ("NHL", "game", "h2h", "Away", None, ""): True,
+    ("NCAAF", "game", "h2h", "Home", None, ""): True,
+    ("NCAAF", "game", "alternate_spreads", "Away", 7.5, ""): True,
+    ("EPL", "game", "h2h", "Draw", None, ""): True,
+}
+rows = {}
+for n, ((sport, kind, mkt, pick, pt, player), want) in enumerate(cases.items()):
+    S.NEW.clear()
+    board = S.record(rows, game(f"g{n}"), sport, kind, [flag(mkt, pick, pt, player)], EMPTY, NOW)
+    logged = [r for r in rows.values() if r["event_id"] == f"g{n}"]
+    assert bool(logged) == want, (sport, mkt, logged)
+    assert bool(S.NEW) == want, (sport, mkt, "alert")  # an off market is never alerted
+    assert bool(board) == want, (sport, mkt, "board")  # ... nor shown on the board
+    if want:
+        assert logged[0]["sport"] == sport and logged[0]["market"] == mkt
+
+# ---- an off alternate line doesn't take its side's play: the main line logs it later
+S.NEW.clear()
+rows2 = {}
+S.record(rows2, game("nba1"), "NBA", "game", [flag("alternate_spreads", "Home", -5.5)], EMPTY, NOW, feed="alt")
+assert not rows2
+S.record(rows2, game("nba1"), "NBA", "game", [flag("spreads", "Home", -3.5)], EMPTY, NOW + 20)
+assert [(r["market"], r["pick"]) for r in rows2.values()] == [("spreads", "Home")]
+assert len(S.NEW) == 1
+# the same off market at the same time as an on one in one pull: only the on one
+S.NEW.clear()
+rows3 = {}
+S.record(rows3, game("nfl1"), "NFL", "game", [flag("h2h", "Home", None), flag("spreads", "Away", 3.5)], EMPTY, NOW)
+assert [r["market"] for r in rows3.values()] == ["spreads"] and len(S.NEW) == 1
+
+# ---- a play logged before the switch stays in the log, and its close still updates
+off = S.OFF_MARKETS
+S.OFF_MARKETS = set()
+old = {}
+S.record(old, game("nfl2"), "NFL", "game", [flag("h2h", "Home", None)], EMPTY, NOW - 600)
+S.OFF_MARKETS = off
+assert len(old) == 1
+S.save_log(old)
+back = S.load_log()
+assert len(back) == 1 and next(iter(back.values()))["market"] == "h2h"
+sharp = {"pinnacle": {("h2h", "", "Home", None): (-120.0, NOW - 30), ("h2h", "", "Away", None): (100.0, NOW - 30)},
+         "_links": {}, "_pages": {}}
+S.record(back, game("nfl2"), "NFL", "game", [], sharp, NOW)
+r = next(iter(back.values()))
+assert r["close_fair"] and abs(float(r["close_fair"]) - S.fair(sharp["pinnacle"], ("h2h", "", "Home", None))) < 1e-4, r
+assert r["clv"] != "" and r["close_at"] == S.iso(NOW)
+
+# ---- the real pipeline: scan_event finds both, record keeps the NFL spread and drops the NFL moneyline
+def bk(key, markets):
+    return {"key": key, "last_update": UP, "markets": [{"key": m, "last_update": UP, "outcomes": o} for m, o in markets]}
+
+
+ml = lambda h, a: ("h2h", [{"name": "Home", "price": h}, {"name": "Away", "price": a}])
+sp = lambda h, a: ("spreads", [{"name": "Home", "point": -3.5, "price": h}, {"name": "Away", "point": 3.5, "price": a}])
+nfl = {**game("nfl3"), "bookmakers": [bk("pinnacle", [ml(-150, 130), sp(-105, -105)]),
+                                      bk("novig", [ml(-145, 135), sp(-102, -102)]),
+                                      bk("fanduel", [ml(-160, 160), sp(110, -135)])]}
+flags, q = S.scan_event(nfl, "game", NOW)
+assert {f["market"] for f in flags} == {"h2h", "spreads"}, flags  # the pull and pricing still see both
+S.NEW.clear()
+rows4 = {}
+S.record(rows4, nfl, "NFL", "game", flags, q, NOW)
+assert [(r["market"], r["pick"]) for r in rows4.values()] == [("spreads", "Home")], rows4
+assert [n["market"] for n in S.NEW] == ["spreads"]
+# the same game as college football: the moneyline is still on there
+S.NEW.clear()
+rows5 = {}
+S.record(rows5, nfl, "NCAAF", "game", flags, q, NOW)
+assert {r["market"] for r in rows5.values()} == {"h2h", "spreads"}
+print("ok")
