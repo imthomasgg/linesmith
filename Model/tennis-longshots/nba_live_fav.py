@@ -134,6 +134,13 @@ def today(rows, now=None):
             "open": sum(r["result"] == "" for r in t), "void": sum(r["result"] == "void" for r in t)}
 
 
+def curve(rows):
+    """P/L of every settled bet (won or lost), oldest first, for the page's Cumulative units chart. The page gets
+    only the newest rows, so a chart summed from them leaves out the oldest bets and stops matching Units."""
+    s = sorted((r for r in rows if r["result"] in ("won", "lost")), key=lambda r: r["logged_at"])
+    return [round(_f(r["pl"]) or 0, 4) for r in s]
+
+
 def event_ticker(away, home, tip):
     d = et_date(tip)
     return f"KXNBAGAME-{d:%y}{MON[d.month - 1]}{d:%d}{away}{home}"
@@ -384,7 +391,7 @@ def view():
             "avg_edge": round(100 * sum(_f(r["edge"]) for r in rows) / len(rows), 1) if rows else None,
             "avg_edge_5m": round(100 * sum(e5) / len(e5), 1) if e5 else None,
             "still_offered_pct": round(100 * sum(r["still_offered"] == "1" for r in so) / len(so)) if so else None,
-            "by_book": by, "checkpoint": "2027-01-01", "today": today(rows),
+            "by_book": by, "checkpoint": "2027-01-01", "today": today(rows), "curve": curve(rows),
             "rows": [dict(r, day=day_of(r)) for r in rows[::-1][:200]]}
 
 

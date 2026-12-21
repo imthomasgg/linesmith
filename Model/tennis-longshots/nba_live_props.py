@@ -475,7 +475,8 @@ def view():
                           "roi": v["roi"] is not None and v["roi"] > BAR["roi"],
                           "edge_5m": v["avg_edge_5m"] is not None and v["avg_edge_5m"] >= BAR["edge_5m"],
                           "still_offered": v["still_offered_pct"] is not None and v["still_offered_pct"] >= BAR["still_offered"]},
-              "today": F.today(rows), "rows": [dict(r, day=F.day_of(r)) for r in rows[::-1][:300]]})
+              "today": F.today(rows), "curve": F.curve(rows),
+              "rows": [dict(r, day=F.day_of(r)) for r in rows[::-1][:300]]})
     return v
 
 

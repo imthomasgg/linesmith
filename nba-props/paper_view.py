@@ -77,13 +77,17 @@ TEXT = ("date", "name", "team", "opp", "side", "best_book")
 
 
 def _rows(path):
+    """The newest 200 bets for the table, and the P/L of every settled bet, oldest first, for the Cumulative units
+    chart (a chart summed from the 200 shown would leave out the oldest bets once there are more)."""
     try:
         with open(path, encoding="utf-8") as f:
             rows = list(csv.DictReader(f))
     except Exception:
-        return []
+        return [], []
+    old_first = sorted(rows, key=lambda r: r.get("date", ""))
+    curve = [round(x, 4) for x in (_num(r.get("pnl_best")) for r in old_first) if x is not None]
     rows.sort(key=lambda r: r.get("date", ""), reverse=True)
-    return [{k: (r.get(k) if k in TEXT else _num(r.get(k))) for k in KEEP} for r in rows[:200]]
+    return [{k: (r.get(k) if k in TEXT else _num(r.get(k))) for k in KEEP} for r in rows[:200]], curve
 
 
 def view():
@@ -101,6 +105,7 @@ def view():
             summ = json.load(open(os.path.join(PAPER, sf)))
         except Exception:
             summ = None
-        out["variants"].append({"key": key, "label": label, "rule": rule, "summary": summ, "rows": _rows(os.path.join(PAPER, bf))})
+        rows, curve = _rows(os.path.join(PAPER, bf))
+        out["variants"].append({"key": key, "label": label, "rule": rule, "summary": summ, "rows": rows, "curve": curve})
     out["summary"], out["rows"] = out["variants"][0]["summary"], out["variants"][0]["rows"]
     return out
