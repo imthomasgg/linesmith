@@ -54,7 +54,8 @@ board = S.fast_poll(rows, now=NOW)
 # the 4 main sports' game lines, first; then the props sports' free events lists (no game within 3 h here: no props)
 assert [c[0] for c in calls if c[0].endswith("/odds")] == [f"{k}/odds" for k in S.SPORTS], calls
 assert [c[0] for c in calls if not c[0].endswith("/odds")] == [f"{k}/events" for k in S.PROPS], calls
-assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS) and c[1]["markets"] == "h2h,spreads,totals"
+assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS)  # NFL moneylines: not pulled since 2026-12-21 (OFF_MARKETS)
+           and c[1]["markets"] == ("spreads,totals" if c[0].startswith("americanfootball_nfl/") else "h2h,spreads,totals")
            for c in calls if c[0].endswith("/odds"))
 assert [(b["book"], b["pick"]) for b in board] == [("fanatics", "Away")], board
 assert list(board[0]["confirm"]) == ["circasports"] and board[0]["confirm"]["circasports"] > 0

@@ -18,7 +18,8 @@ UP = "2026-12-21T17:59:00Z"
 assert S.OFF_MARKETS == {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"),
                          ("NBA", "alternate_spreads"), ("NFL", "h2h"), ("NFL", "alternate_totals"),
                          ("NHL", "alternate_team_totals")}, S.OFF_MARKETS
-assert S.ALT_MARKETS == ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]  # pulls unchanged
+assert S.ALT_MARKETS == ["alternate_spreads", "alternate_totals", "team_totals", "alternate_team_totals"]  # the full
+# lists; since 2026-12-21 the off markets are left out of each pull (pulled(); test_off_pulls.py)
 assert S.GAME_MARKETS == ["h2h", "spreads", "totals"]
 
 
