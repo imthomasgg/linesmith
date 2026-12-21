@@ -1,7 +1,7 @@
 """Offline test for the switched-off markets (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt
 spreads, NFL moneylines and alt totals, NHL alt team totals are never logged, alerted or put on the board; every
-other market of those sports still is; an off alternate line doesn't block its side's main line; plays logged before
-stay in the log and keep their close. Temp files, no network."""
+other market of those sports still is; an off alternate line doesn't block its side's main line; plays logged in them
+before are moved out of the log into OFF_CSV (kept, not deleted), so no total counts them. Temp files, no network."""
 import os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import stale_lines as S
@@ -9,8 +9,8 @@ import stale_lines as S
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = S.KALSHI_BOT = S.SHADOW_PIN = False
-S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (
-    os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
+S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV, S.OFF_CSV = (
+    os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv", "off.csv"))
 S.get = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no network in this test"))
 NOW = S.ts("2026-12-21T18:00:00Z")
 UP = "2026-12-21T17:59:00Z"
@@ -85,22 +85,43 @@ rows3 = {}
 S.record(rows3, game("nfl1"), "NFL", "game", [flag("h2h", "Home", None), flag("spreads", "Away", 3.5)], EMPTY, NOW)
 assert [r["market"] for r in rows3.values()] == ["spreads"] and len(S.NEW) == 1
 
-# ---- a play logged before the switch stays in the log, and its close still updates
-off = S.OFF_MARKETS
-S.OFF_MARKETS = set()
-old = {}
-S.record(old, game("nfl2"), "NFL", "game", [flag("h2h", "Home", None)], EMPTY, NOW - 600)
-S.OFF_MARKETS = off
-assert len(old) == 1
+# ---- plays logged before the switch: moved out of the log into OFF_CSV, every other play stays
+def logged_before(cases):
+    out = {}
+    saved, S.OFF_MARKETS = S.OFF_MARKETS, set()
+    for n, (sport, kind, mkt, pick, pt, player) in enumerate(cases):
+        S.record(out, game(f"old{n}"), sport, kind, [flag(mkt, pick, pt, player)], EMPTY, NOW - 86400 - 3600 + n)
+    S.OFF_MARKETS = saved
+    return out
+
+
+old = logged_before([("NFL", "game", "h2h", "Home", None, ""), ("NCAAB", "game", "alternate_spreads", "Home", -3.5, ""),
+                     ("NCAAB", "game", "alternate_team_totals", "Over", 70.5, "Home"),
+                     ("NBA", "game", "alternate_spreads", "Away", 4.5, ""), ("NFL", "game", "alternate_totals", "Over", 48.5, ""),
+                     ("NHL", "game", "alternate_team_totals", "Under", 3.5, "Home"),
+                     ("NBA", "game", "alternate_team_totals", "Over", 110.5, "Home"), ("NFL", "game", "spreads", "Away", 3.5, ""),
+                     ("NCAAB", "game", "alternate_totals", "Over", 150.5, ""), ("NHL", "game", "alternate_spreads", "Home", 1.5, "")])
+assert len(old) == 10
+for r in old.values():  # graded, as they would be by now
+    r["result"], r["profit"], r["clv"] = "win", 1.1, 2.0
 S.save_log(old)
 back = S.load_log()
-assert len(back) == 1 and next(iter(back.values()))["market"] == "h2h"
-sharp = {"pinnacle": {("h2h", "", "Home", None): (-120.0, NOW - 30), ("h2h", "", "Away", None): (100.0, NOW - 30)},
-         "_links": {}, "_pages": {}}
-S.record(back, game("nfl2"), "NFL", "game", [], sharp, NOW)
-r = next(iter(back.values()))
-assert r["close_fair"] and abs(float(r["close_fair"]) - S.fair(sharp["pinnacle"], ("h2h", "", "Home", None))) < 1e-4, r
-assert r["clv"] != "" and r["close_at"] == S.iso(NOW)
+assert {(r["sport"], r["market"]) for r in back.values()} == {
+    ("NBA", "alternate_team_totals"), ("NFL", "spreads"), ("NCAAB", "alternate_totals"), ("NHL", "alternate_spreads")}, back
+import csv
+with open(S.OFF_CSV, newline="", encoding="utf-8") as f:
+    moved = list(csv.DictReader(f))
+assert {(r["sport"], r["market"]) for r in moved} == S.OFF_MARKETS, moved  # kept, not deleted, with their results
+assert all(r["result"] == "win" and r["profit"] == "1.1" for r in moved)
+assert not {r["id"] for r in moved} & set(back)
+S.save_log(back)  # the next save writes the log without them
+with open(S.LOG_CSV, newline="", encoding="utf-8") as f:
+    assert len(list(csv.DictReader(f))) == 4
+assert len(S.load_log()) == 4  # loading again moves nothing twice
+with open(S.OFF_CSV, newline="", encoding="utf-8") as f:
+    assert len(list(csv.DictReader(f))) == 6
+s4 = S.summarise(list(S.load_log().values()))
+assert s4["n"] == 4 and s4["record"] == "4-0", s4  # the totals no longer count them
 
 # ---- the real pipeline: scan_event finds both, record keeps the NFL spread and drops the NFL moneyline
 def bk(key, markets):
