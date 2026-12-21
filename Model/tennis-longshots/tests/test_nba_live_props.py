@@ -185,6 +185,16 @@ t = N.F.today(N.load_rows(), now=tip + 3 * 3600)
 assert t["bets"] == 3 and t["settled"] == 2 and t["void"] == 1 and t["open"] == 0 and t["units"] == v["units"], t
 assert N.F.today(N.load_rows(), now=tip + 2 * 86400)["bets"] == 0
 assert "label" in v["today"] and all(r["day"] == t["day"] for r in v["rows"]), v["rows"]
+# Cumulative units chart: P/L of every settled bet, oldest first, voids left out
+assert v["curve"] == [1.2, -1.0] and round(sum(v["curve"]), 2) == v["units"], v["curve"]
+# past the page's 300 rows the chart still covers every bet, so it ends at Units (Thomas, 2026-12-21)
+keep = N.load_rows()
+N.save_rows([dict(keep[0], logged_at=iso(tip + 600 + i), result="won" if i % 3 else "lost",
+                  pl="0.5" if i % 3 else "-1.0") for i in range(350)])
+v = N.view()
+assert len(v["rows"]) == 300 and len(v["curve"]) == 350 and round(sum(v["curve"]), 2) == v["units"] == -0.5, v["units"]
+assert v["curve"][0] == -1.0 and v["curve"][1] == 0.5
+N.save_rows(keep)
 
 # monthly cap: this log pauses once it has used 160,000 credits in the month, and starts again next month
 st = N.load_state(); st["used_month"] = N.MONTH_CAP; N.save_state(st)

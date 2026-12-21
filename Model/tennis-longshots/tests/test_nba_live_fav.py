@@ -88,6 +88,11 @@ assert r["result"] == "won" and abs(float(r["pl"]) - 0.6667) < 1e-3, r
 v = N.view()
 assert v["bets"] == 1 and v["settled"] == 1 and v["w"] == 1 and v["roi"] == 66.7 and v["still_offered_pct"] == 0, v
 assert v["by_book"]["fanduel"] == 1 and v["credits"] == 4600000.0
+# Cumulative units chart: every settled bet's P/L, oldest first, even past the page's 200 rows (Thomas, 2026-12-21)
+assert v["curve"] == [round(float(r["pl"]), 4)], v["curve"]
+many = [dict(r, logged_at=iso(ts(r["logged_at"]) + i), result="won" if i % 2 else "lost", pl="1.0" if i % 2 else "-1.0")
+        for i in range(250)] + [dict(r, logged_at=iso(ts(r["logged_at"]) + 999), result="", pl="")]
+assert len(N.curve(many)) == 250 and N.curve(many)[:2] == [-1.0, 1.0] and sum(N.curve(many)) == 0
 # Today box (Thomas, 2026-12-19): the day runs to 3 AM Eastern, a bet counts on the day its game started
 assert str(N.bet_day(ts("2026-12-19T04:30:00Z"))) == "2026-12-18"   # 11:30 PM EST
 assert str(N.bet_day(ts("2026-12-19T07:59:00Z"))) == "2026-12-18"   # 2:59 AM EST: still the night before

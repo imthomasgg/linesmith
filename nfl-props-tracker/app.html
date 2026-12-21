@@ -530,7 +530,7 @@ function threes(){
  const st=p.status||{},fails=Object.entries(st.steps||{}).filter(([k,x])=>!x.ok).map(([k,x])=>k+': '+x.error).join(' · ');
  const V=p.variants||[],cur=V.find(v=>v.key===P3V)||V[0]||{rows:[],summary:{}},s=cur.summary||{},pr=p0,pc=v=>E(v)?'–':sg(v*100,1,'%');
  const w=s.bets?Math.round(s.win_rate*s.bets):0;
- const settled=cur.rows.filter(r=>r.pnl_best!=null).slice().sort((a,b)=>a.date<b.date?-1:1).map(r=>r.pnl_best);
+ const settled=cur.curve||cur.rows.filter(r=>r.pnl_best!=null).slice().sort((a,b)=>a.date<b.date?-1:1).map(r=>r.pnl_best);  // curve: every settled bet (rows are capped at 200)
  const head=lede(paper(),p.running?pill(1,'Running now'):`<span>${st.finished?'Last run '+md(st.finished):'Not run yet'}</span>`,fails?`<span class="err">${fails}</span>`:'',`<span class="num">${(p.credits_used||0).toLocaleString()} / ${(p.credits_cap||0).toLocaleString()} credits</span>`);
  const seg=`<div class="seg">${V.map(v=>`<button class="${v.key===cur.key?'on':''}" onclick="p3v('${v.key}')">${v.label}</button>`).join('')}</div>`;
  const cmp=wide()?table([['Version',v=>`<b>${v.label}</b><span class="t2">${v.rule}</span>`],['Bets',v=>(v.summary||{}).bets||0,'n'],['Record',v=>{const x=v.summary||{};return x.bets?Math.round(x.win_rate*x.bets)+'-'+(x.bets-Math.round(x.win_rate*x.bets)):'–'},'n'],['Units',v=>sg((v.summary||{}).flat_units,2),'n'],['ROI best',v=>pc((v.summary||{}).roi_best),'n'],['ROI median',v=>pc((v.summary||{}).roi_med),'n'],['Kelly u',v=>sg((v.summary||{}).kelly_bet_units,2),'n'],['Avg CLV',v=>pc((v.summary||{}).avg_clv),'n'],['Beat close',v=>pr((v.summary||{}).beat_close),'n'],['z',v=>{const z=(v.summary||{}).z;return z!=null?z.toFixed(2):'–'},'n']],V,{row:v=>` class="click ${v.key===cur.key?'sel':''}" onclick="p3v('${v.key}')"`})
@@ -554,7 +554,7 @@ const dayBar=(k,t,n,all)=>`<div class="bar"><div class="chipset">${['All','Today
 function live(){
  const n=D.nba;if(!n)return empty('Could not load the NBA tracker.');if(n.error)return empty('NBA live favourites: '+n.error);
  const pc=v=>E(v)?'–':sg(v*100,1,'%'),rows=n.rows||[];
- const settled=rows.filter(r=>r.pl!=='').slice().sort((a,b)=>a.logged_at<b.logged_at?-1:1).map(r=>+r.pl);
+ const settled=n.curve||rows.filter(r=>r.pl!=='').slice().sort((a,b)=>a.logged_at<b.logged_at?-1:1).map(r=>+r.pl);  // curve: every settled bet (rows are capped at 200)
  const T=n.today,shown=dayRows('live',rows,T),none=NDAY.live==='Today'?'No live favourite bets today yet.':'No live favourite bets yet.';
  const head=lede(paper(),pill(n.running,'Tracker running',n.stopped||'Not running'),`<span class="num">${n.polls} polls</span>`,n.credits!=null?`<span class="num">${Math.round(n.credits).toLocaleString()} credits left</span>`:'',`<span>Checkpoint ${n.checkpoint}</span>`);
  const list=wide()?table([['Logged',r=>`<span class="num mute">${md(r.logged_at)}</span> <span class="mute">(${r.min_in}m in)</span>`],['Game',r=>r.event.slice(17,20)+' @ '+r.event.slice(20,23)],['Bet',r=>`<b>${r.team}</b> ML`],['Book',r=>BK[r.book]||r.book],['Price',r=>odds(r.american),'n'],['Kalshi',r=>ct(r.kalshi_fair),'n'],['Edge',r=>pc(r.edge),'n'],['Next poll',r=>r.next_american!==''?odds(r.next_american)+(r.still_offered==='1'?' <span class="yes">✓</span>':' <span class="no">✗</span>'):'–','n'],['CLV 5m',r=>pc(r.edge_5m),'n','Kalshi fair 5 min later x our price - 1'],['Result',r=>badge(r.result||'Open',resCls(r.result))],['P/L',r=>r.pl!==''?sg(+r.pl,2):'–','n']],shown,{empty:none})
@@ -572,7 +572,7 @@ function lprops(){
  const gm=r=>r.game.slice(7,10)+' @ '+r.game.slice(10,13),bet=r=>`${r.side} ${r.line} ${ST[r.stat]||r.stat}`,res=r=>badge(r.result||'Open',resCls(r.result));
  const c5=r=>r.edge_5m===''?'–':r.edge_5m==='-'?'<span class="mute" title="Kalshi had no tight quote 5 to 10 minutes later">no quote</span>':pc(r.edge_5m);
  const nx=r=>r.next_poll_at===''?'–':(r.next_american!==''?odds(r.next_american):'gone')+(r.still_offered==='1'?' <span class="yes">✓</span>':' <span class="no">✗</span>');
- const settled=rows.filter(r=>r.pl!==''&&r.result!=='void').slice().sort((a,b)=>a.logged_at<b.logged_at?-1:1).map(r=>+r.pl);
+ const settled=p.curve||rows.filter(r=>r.pl!==''&&r.result!=='void').slice().sort((a,b)=>a.logged_at<b.logged_at?-1:1).map(r=>+r.pl);  // curve: every settled bet (rows are capped at 300)
  const T=p.today,shown=dayRows('lprops',rows,T),none=NDAY.lprops==='Today'?'No live prop bets today yet.':'No live prop bets yet. The first ones log about 10 minutes into the next NBA game.';
  const head=lede(paper(),pill(p.running,'Tracker running',p.stopped||'Not running'),`<span class="num">${p.polls} polls</span>`,`<span class="num">${Math.round(p.used_month||0).toLocaleString()} / ${(p.month_cap||0).toLocaleString()} credits this month</span>`,`<span>Checkpoint ${p.checkpoint}</span>`);
  const cuts=[['All',p],...Object.entries(p.by_stat||{}).map(([k,x])=>[ST[k][0].toUpperCase()+ST[k].slice(1),x]),...Object.entries(p.by_side||{}).map(([k,x])=>[k+'s',x]),...Object.entries(p.by_book||{}).map(([k,x])=>[BK[k]||k,x])];
