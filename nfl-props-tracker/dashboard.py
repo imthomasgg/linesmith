@@ -177,16 +177,6 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 body = json.dumps({"available": True, "error": f"{type(e).__name__}: {e}", "live": {}, "graded": []}).encode()
             ctype = "application/json"
-        elif self.path.startswith("/api/tennis_retire"):
-            try:  # tennis retirement logger: a read-only measurement on Kalshi and Polymarket US (no orders, no logins)
-                import tennis
-                if tennis.DIR not in sys.path:
-                    sys.path.insert(0, tennis.DIR)
-                import tennis_retire_log
-                v = tennis_retire_log.view()
-            except Exception as e:
-                v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/nba"):
             try:
                 import tennis
@@ -248,30 +238,12 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}", "markets": []}
             body, ctype = _json(v), "application/json"
-        elif self.path.startswith("/api/kalshi_temp"):
-            try:  # paper market-making test on Kalshi's international temperature markets (paper only)
-                if STALE not in sys.path:
-                    sys.path.insert(0, STALE)
-                import kalshi_temp_mm
-                v = kalshi_temp_mm.view()
-            except Exception as e:
-                v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/kalshi_new"):
             try:  # Kalshi new-series watcher and its paper taker rule (paper only)
                 if STALE not in sys.path:
                     sys.path.insert(0, STALE)
                 import kalshi_new_series
                 v = kalshi_new_series.view()
-            except Exception as e:
-                v = {"error": f"{type(e).__name__}: {e}"}
-            body, ctype = _json(v), "application/json"
-        elif self.path.startswith("/api/kalshi_maker"):
-            try:  # Kalshi maker paper tracker (paper only; view says whether it is on)
-                if STALE not in sys.path:
-                    sys.path.insert(0, STALE)
-                import kalshi_maker_paper
-                v = kalshi_maker_paper.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = _json(v), "application/json"
@@ -294,7 +266,7 @@ class H(BaseHTTPRequestHandler):
             with open(APP_HTML, encoding="utf-8") as f:  # same page for /, /m and /desktop: it adapts to the screen
                 body = f.read().encode()
             ctype = "text/html; charset=utf-8"
-        # gzip what the phone downloads every minute (/api/kalshi_maker is about 1.3 MB, /api/stale 0.6 MB; JSON
+        # gzip what the phone downloads every minute (/api/stale is about 0.6 MB; JSON
         # shrinks 5-10x) when the browser asks for it; health.py, update.sh and curl don't ask and get it plain
         gz = len(body) > 2048 and _gzip_ok(self.headers.get("Accept-Encoding"))
         if gz:
@@ -305,8 +277,7 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Vary", "Accept-Encoding"); self.send_header("Content-Length", str(len(body)))
         self.end_headers(); self.wfile.write(body)
     def do_POST(self):
-        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bots' kill switches;
-        # the Polymarket US key box (stores a key for the market-data stream, never returns it).
+        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bot's kill switch.
         # Only JSON, and never from another site: a web page Thomas opens elsewhere could otherwise send a plain form
         # POST here through his browser (no login on the tailnet). A JSON POST from another site needs a CORS
         # preflight, which this server never grants; Sec-Fetch-Site is the browser's own word on where it came from.
@@ -325,35 +296,6 @@ class H(BaseHTTPRequestHandler):
                 code, body = 200, json.dumps({"ok": True, "killed": kalshi_bot.set_kill(bool(b.get("on")))}).encode()
             except Exception as e:
                 code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
-        elif self.path.startswith("/api/kalshi_maker/kill"):
-            try:
-                if STALE not in sys.path:
-                    sys.path.insert(0, STALE)
-                import kalshi_maker_paper
-                n = int(self.headers.get("Content-Length") or 0)
-                b = json.loads(self.rfile.read(min(n, 1000)) or b"{}")
-                code, body = 200, json.dumps({"ok": True, "killed": kalshi_maker_paper.set_kill(bool(b.get("on")))}).encode()
-            except Exception as e:
-                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
-        elif self.path.startswith("/api/tennis_retire/key"):
-            # Thomas's Polymarket US key for the live order book (pmus_stream: market data only, no order code). It is
-            # stored on the server and never sent back, logged or echoed: the answer says only whether one is saved.
-            try:
-                import tennis
-                if tennis.DIR not in sys.path:
-                    sys.path.insert(0, tennis.DIR)
-                import pmus_stream
-                n = int(self.headers.get("Content-Length") or 0)
-                try:
-                    b = json.loads(self.rfile.read(min(n, 4000)) or b"{}")
-                except ValueError:
-                    raise ValueError("Could not read that. Try again.")
-                k = pmus_stream.clear_key() if b.get("clear") else pmus_stream.save_key(b.get("key_id"), b.get("secret"))
-                code, body = 200, json.dumps({"ok": True, "key": k}).encode()
-            except ValueError as e:
-                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
-            except Exception as e:
-                code, body = 400, json.dumps({"ok": False, "error": type(e).__name__}).encode()
         elif self.path.startswith("/api/utr"):
             import tennis
             try:
@@ -392,10 +334,6 @@ if __name__ == "__main__":
             import nba_live_props; nba_live_props.start()
         except Exception as e:
             print(f"nba_live_props not started: {e}")
-        try:  # tennis retirement logger (Thomas, 2026-12-20): read-only, public GETs to Kalshi and Polymarket US
-            import tennis_retire_log; tennis_retire_log.start()
-        except Exception as e:
-            print(f"tennis_retire_log not started: {e}")
         try:  # NBA 3s main-line paper test (Thomas, 2026-12-12): nightly run at 09:30 ET in its own process
             if NBA_PROPS not in sys.path:
                 sys.path.insert(0, NBA_PROPS)
@@ -405,20 +343,16 @@ if __name__ == "__main__":
         # The stale-line scanner and the late-scratch alerts do NOT start here any more (Thomas, 2026-12-18): they run
         # in their own service (linesmith-scanner, stale-lines/scanner.py), so a dashboard restart no longer stops the
         # alerts. This process only reads what they write (/api/stale, /api/scratch).
-        try:  # Kalshi paper tracker (Thomas, 2026-12-17): paper only, OFF unless KALSHI_MAKER_ON=1 (start() checks)
+        # Scrapped by Thomas on 2026-12-21, after their first days of paper results: the Kalshi paper test (Longshot
+        # NO, weekly gas, Nasdaq-100 hourly), temperature market making and the tennis retirement logger. Their logs
+        # stay in the tracking folders; nothing starts them.
+        try:  # Kalshi new-series watcher and its temperature taker rule (Thomas, 2026-12-18): paper only
             if STALE not in sys.path:
                 sys.path.insert(0, STALE)
-            import kalshi_maker_paper; kalshi_maker_paper.start()
-        except Exception as e:
-            print(f"kalshi_maker_paper not started: {e}")
-        try:  # paper market making on Kalshi's temperature ladders + new-series watcher (Thomas, 2026-12-18): paper only
-            if STALE not in sys.path:
-                sys.path.insert(0, STALE)
-            import kalshi_temp_mm; kalshi_temp_mm.start()
             import kalshi_new_series; kalshi_new_series.start()
         except Exception as e:
-            print(f"kalshi temperature paper tests not started: {e}")
-        try:  # weekly Discord report (Thomas, 2026-12-17): Mondays 9:30 AM ET, stale lines + CLV + Kalshi paper test
+            print(f"kalshi new-series watcher not started: {e}")
+        try:  # weekly Discord report (Thomas, 2026-12-17): Mondays 9:30 AM ET, stale lines + CLV
             if STALE not in sys.path:
                 sys.path.insert(0, STALE)
             import weekly_report; weekly_report.start()

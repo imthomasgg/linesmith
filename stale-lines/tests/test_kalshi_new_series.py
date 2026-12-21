@@ -8,11 +8,8 @@ S.TRACK = tmp
 S.LOG = os.path.join(tmp, "l.log")
 S.DAILY_FILE = os.path.join(tmp, "no_webhook")
 import kalshi_temp as T
-import kalshi_temp_mm as MM
 import kalshi_new_series as W
-T.CAL_FILE = os.path.join(tmp, "cal.json")
-MM.FILLS, MM.ACTIONS, MM.STATE_FILE, MM.KILL, MM.EXTRA_FILE = (
-    os.path.join(tmp, f) for f in ("f.csv", "a.jsonl", "s.json", "KILL", "x.json"))
+T.CAL_FILE, T.EVENTS_FILE, T.OLD_STATE, T.EXTRA_FILE = (os.path.join(tmp, f) for f in ("cal.json", "e.json", "old.json", "x.json"))
 W.LOG_CSV, W.TAKES, W.STATE_FILE = (os.path.join(tmp, f) for f in ("n.csv", "t.csv", "ns.json"))
 for k in ("KALSHI_NEW_DIGEST", "KALSHI_NEW_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK"):
     os.environ.pop(k, None)
@@ -22,6 +19,9 @@ src = open(W.__file__.replace(".pyc", ".py")).read()
 for bad in ("method=", "POST", "DELETE", "data=", "KALSHI-ACCESS", "private_key", "Authorization", "api_key", "urlopen"):
     assert bad not in src, bad
 assert (W.TAKE_EDGE, W.TAKE_QTY, W.EVENT_TAKES, W.BAR_EDGE, W.BAR_N, W.FUTILE_N, W.CHECKPOINT) == (0.10, 5, 2, 0.03, 200, 100, "2027-03-13")
+assert (W.Z_FINAL, W.Z_EARLY, W.INTERIM, W.CHECK_AT, W.PRICE_EVERY) == (1.96, 3.0, ["2027-01-09", "2027-02-06"], "2027-03-13T17:00:00Z", 600)
+for gone in ("kalshi_temp_mm", "kalshi_maker_paper"):   # scrapped 2026-12-21: nothing may need them again
+    assert gone not in sys.modules and "import " + gone not in src, gone
 
 iso = S.iso
 NOW = [S.ts("2026-12-18T20:00:00Z")]
@@ -60,6 +60,9 @@ def fetch(url, lane, timeout=40):
 
 MK = {}
 T.fetch = fetch
+# the weather model's own cycle is tested in test_kalshi_temp_events.py; here it only has to run first, every cycle
+PRICED = []
+T.price_events = lambda now: PRICED.append(now)
 T.kget = lambda path: fetch(T.KB + path, "kalshi")
 POSTS = []
 S.post = lambda url, payload, what="": POSTS.append((url, payload)) or True
@@ -75,8 +78,8 @@ assert r["why"] == "recurs daily; new contract (GLOBALTEMP.pdf)" and r["sources"
 assert r["markets"] == "2" and r["open_markets"] == "1" and r["first_open"] == "2026-12-16T15:00:00Z"
 st = W.load_state()
 assert st["baseline"] == iso(NOW[0]) and len(st["seen"]) == 5 and "GLOBALTEMP.pdf" in st["contracts"]
-assert "min_updated_ts" not in CALLS[0] and W.STATE["series"] == 5
-assert not os.path.exists(MM.EXTRA_FILE) or json.load(open(MM.EXTRA_FILE)) == []   # EGLL is already in the test's list
+assert "min_updated_ts" not in CALLS[0] and W.STATE["series"] == 5 and PRICED == [NOW[0]]
+assert not os.path.exists(T.EXTRA_FILE) or json.load(open(T.EXTRA_FILE)) == []   # EGLL is already in the book's list
 
 # an hour later: four new series. A recurring one, a new product, a sports one, and one more airport
 SERIES += [ser("KXGASDAILY", "Daily gas price", "Economics", "daily", "POL.pdf", "AAA"),
@@ -119,11 +122,19 @@ assert m["lead"] == "1" and m["why"] == "new contract (MOON.pdf)" and m["model"]
 assert n["lead"] == "0" and n["why"] == "" and n["checked_at"] == ""   # sports: listed, not flagged, no calls spent
 assert y["lead"] == "1" and y["model"] == "temperature" and y["why"] == "recurs daily" and y["new_contract"] == "0"
 assert o["lead"] == "0"
-assert json.load(open(MM.EXTRA_FILE)) == ["KXHIGHCYSSY"] and MM.series_list()[-1] == "KXHIGHCYSSY"
+assert json.load(open(T.EXTRA_FILE)) == ["KXHIGHCYSSY"] and T.series_list()[-1] == "KXHIGHCYSSY"
 assert len(W.load_state()["seen"]) == 10 and W.STATE["new"] == 5
 v = W.view()
 json.dumps(v, allow_nan=False)
 assert v["found"] == 7 and v["leads"] == 5 and v["series"][0]["found_at"] == iso(NOW[0]) and v["verdict"]["state"] == "running"
+assert v["model"]["settled_days"] == 0 and v["rules"]["price_min"] == 10
+# a failed pricing cycle is logged and doesn't stop the watch
+def broken(now):
+    raise RuntimeError("open-meteo down")
+T.price_events = broken
+W.run()
+assert T.BOOK["error"] == "RuntimeError: open-meteo down" and W.STATE["last_run"] == iso(NOW[0])
+T.price_events = lambda now: PRICED.append(now)
 
 # the digest: once a day after 9 am ET, only with a webhook and a new lead
 assert POSTS == [] and W.hook() is None
@@ -136,7 +147,8 @@ W.run()
 assert len(POSTS) == 1 and POSTS[0][0] == "https://discord.test/hook"
 txt = POSTS[0][1]
 assert "5 new since the last digest, 3 worth a look" in txt and "`KXGASDAILY`" in txt and "GAP" in txt
-assert "KXNHLGAME" not in txt and "KXHIGHCEGLL" not in txt and "0 fills" in txt and "0 trades" in txt
+assert "KXNHLGAME" not in txt and "KXHIGHCEGLL" not in txt and "Temperature taker rule (paper): 0 trades" in txt
+assert "market making" not in txt and "fills" not in txt
 assert "final check on 2027-03-13; next check 2027-01-09." in txt
 NOW[0] += 3600
 W.run()
@@ -160,14 +172,14 @@ EV = "KXHIGHCEGLL-26DEC20"
 tks = [f"{EV}-{s}" for s in ("T6", "B6", "B8", "B10", "B12", "T13")]
 probs = dict(zip(tks, (0.0, 0.02, 0.26, 0.50, 0.20, 0.02)))
 NOW[0] = T1 - 30 * 3600
-state = MM.load_state()
+state = T.load_events()
 state["events"][EV] = {"series": "KXHIGHCEGLL", "station": "EGLL", "kind": "high", "unit": "C", "t0": T1 - 86400,
                        "t1": T1, "close": T1 - 60, "bands": [[tks[0], None, 5], [tks[1], 6, 7], [tks[2], 8, 9],
                                                              [tks[3], 10, 11], [tks[4], 12, 13], [tks[5], 14, None]],
                        "fair": {"at": NOW[0] - 60, "skip": None, "mu": 10.3, "sigma": 1.2, "lead_h": 20, "obs": None,
                                 "probs": probs, "quotes": {t: [0.01, 0.33] for t in tks}}}
 state["events"][EV]["fair"]["quotes"][tks[4]] = [0.45, 0.99]   # someone bids 45c for a 20% band
-MM.save_state(state)
+T.save_events(state)
 BOOKS[tks[3]] = {"yes_dollars": [["0.0100", "10.00"]], "no_dollars": [["0.6700", "3.00"], ["0.5000", "40.00"]]}
 BOOKS[tks[4]] = {"yes_dollars": [["0.4500", "50.00"], ["0.0100", "9.00"]], "no_dollars": []}
 BOOKS[tks[2]] = {"yes_dollars": [], "no_dollars": [["0.6700", "8.00"]]}   # 26% vs 33c ask: no signal anyway
@@ -181,18 +193,18 @@ assert float(a["price"]) == 0.33 and float(a["qty"]) == 3 and float(a["shown"]) 
 assert abs(float(a["cost"]) - (3 * 0.33 + 0.05)) < 1e-9 and float(a["fair"]) == 0.5 and a["band"] == "10 to 11"
 assert float(b["price"]) == 0.55 and float(b["qty"]) == 5 and float(b["fair"]) == 0.8 and float(b["edge"]) == 0.25
 NOW[0] += 600
-state = MM.load_state(); state["events"][EV]["fair"]["at"] = NOW[0] - 60; MM.save_state(state)
+state = T.load_events(); state["events"][EV]["fair"]["at"] = NOW[0] - 60; T.save_events(state)
 W.run()
 assert len(W.load(W.TAKES, "id")) == 2                      # one entry per market and side, two per event
 # a stale fair value, a model skip, or a book that no longer shows the price: no entry
 os.remove(W.TAKES)
-state = MM.load_state(); state["events"][EV]["fair"]["at"] = NOW[0] - W.FAIR_MAX_AGE - 1; MM.save_state(state)
+state = T.load_events(); state["events"][EV]["fair"]["at"] = NOW[0] - W.FAIR_MAX_AGE - 1; T.save_events(state)
 W.run()
 assert W.load(W.TAKES, "id") == {}
-state = MM.load_state(); state["events"][EV]["fair"].update(at=NOW[0] - 60, skip="airport reading too old"); MM.save_state(state)
+state = T.load_events(); state["events"][EV]["fair"].update(at=NOW[0] - 60, skip="airport reading too old"); T.save_events(state)
 W.run()
 assert W.load(W.TAKES, "id") == {}
-state = MM.load_state(); state["events"][EV]["fair"].update(skip=None); MM.save_state(state)
+state = T.load_events(); state["events"][EV]["fair"].update(skip=None); T.save_events(state)
 BOOKS[tks[3]]["no_dollars"] = [["0.5000", "40.00"]]         # the 33c offer is gone: the book's ask is 50c
 BOOKS[tks[4]]["yes_dollars"] = []
 W.run()
@@ -213,7 +225,7 @@ json.dumps(v, allow_nan=False)
 assert v["taker"]["trades"] == 1 and v["taker"]["contracts"] == 5 and v["taker"]["per_contract"] == round((5 - 1.65 - 0.08) / 5, 4)
 assert v["by_side"][0]["side"] == "yes" and v["by_side"][0]["wins"] == 1 and len(v["takes"]) == 1
 
-# the verdict: the market-making test's significance bar, on 200+ trades
+# the verdict: a significance bar, on 200+ trades
 def row(i, profit, when="2026-12-25T00:00:00Z"):
     return {"id": str(i), "placed_at": when, "event": f"KXHIGHCS{i % 10}-D{i // 10}", "station": f"S{i % 10}", "qty": 1,
             "profit": profit, "result": "win" if profit > 0 else "loss", "net_edge": 0.1, "side": "yes"}
@@ -223,7 +235,7 @@ def rows(n, wins):
     return [row(i, 0.5 if (i * 37) % 100 < wins else -0.5) for i in range(n)]
 
 
-jan, fin = S.ts("2027-01-09T17:00:00Z") + 1, S.ts(MM.CHECK_AT) + 1
+jan, fin = S.ts("2027-01-09T17:00:00Z") + 1, S.ts(W.CHECK_AT) + 1
 assert W.verdict(rows(300, 65), jan - 10)["state"] == "running" and W.verdict(rows(300, 65), jan - 10)["next_check"] == "2027-01-09"
 assert W.verdict(rows(300, 65), jan)["state"] == "PASS"              # +15c, z over 3: an early pass
 assert W.verdict(rows(300, 58), jan)["state"] == "running"           # +8c, z 2.8: alive, not proven
@@ -232,4 +244,29 @@ assert W.verdict(rows(200, 53), fin)["state"] == "NOT PROVEN"        # the old b
 assert W.verdict(rows(199, 70), fin)["state"] == "NOT PROVEN"        # under 200 trades never passes
 assert W.verdict(rows(300, 40), jan)["state"] == "FAIL" and W.verdict(rows(99, 30), jan)["state"] == "running"
 json.dumps(W.verdict(rows(300, 58), fin), allow_nan=False)
+# the standard error: entries of one city and day (or of one day, if wider) count as one bet
+def rec(i, profit, station="EGLL", day="D1", qty=1.0, when="2026-12-25T00:00:00Z", result=None):
+    return {"id": str(i), "placed_at": when, "event": f"KXHIGHC{station}-{day}", "station": station, "qty": qty,
+            "profit": profit, "result": ("win" if profit > 0 else "loss") if result is None else result, "net_edge": 0.1,
+            "side": "yes"}
+
+
+es = W.edge_stats([rec(1, 1.0, "EGLL", "D1", 5), rec(2, -0.5, "EGLL", "D2", 5)])
+assert abs(es["per"] - 0.05) < 1e-9 and abs(es["se"] - 0.15) < 1e-9 and abs(es["z"] - 1 / 3) < 1e-9 and es["clusters"] == 2
+assert abs(es["lo"] - (0.05 - 1.96 * 0.15)) < 1e-9 and abs(es["hi"] - (0.05 + 1.96 * 0.15)) < 1e-9
+es = W.edge_stats([rec(1, 1.0, "EGLL", "D1", 5), rec(2, -0.5, "EGLL", "D2", 5), rec(3, 0.5, "RJTT", "D1", 5)])
+assert abs(es["per"] - 1 / 15) < 1e-9 and es["clusters"] == 3 and es["days"] == 2 and abs(es["se"] - 5 / 3 / 15) < 1e-6
+assert W.edge_stats([])["per"] is None and W.edge_stats([rec(1, 1.0)])["se"] is None   # one bet: no error to speak of
+res = lambda v: [c["result"] for c in v["checks"]]
+feb = S.ts("2027-02-06T17:00:00Z") + 1
+# +10c over 300 entries packed into 15 city-days is z under 1, not 3+
+packed = [rec(i, 0.5 if (i // 20) % 5 < 3 else -0.5, f"S{(i // 20) % 10}", f"D{i // 20}") for i in range(300)]
+v = W.verdict(packed, fin)
+assert v["per_contract"] == 0.1 and v["city_days"] == 15 and v["z"] < 1.2 and v["state"] == "NOT PROVEN"
+# a check reads only the entries made before it, once they have settled
+late = rows(150, 62) + [rec(1000 + i, 0.5, f"S{i % 10}", f"L{i}", when="2027-01-20T00:00:00Z") for i in range(100)]
+assert res(W.verdict(late, jan)) == ["alive, not proven"] and W.verdict(late, jan)["checks"][0]["n"] == 150
+assert W.verdict(rows(300, 65) + [rec(999, "", result="")], jan)["state"] == "waiting for the last days to settle"
+assert W.verdict(rows(300, 65) + [rec(999, "", result="", when="2027-01-20T00:00:00Z")], jan)["state"] == "PASS"
+assert W.verdict(rows(300, 40), jan - 10)["today"] == "would fail an interim check today"
 print("kalshi_new_series ok")

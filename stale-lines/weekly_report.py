@@ -2,7 +2,7 @@
 
 Every Monday at WEEKLY_HOUR:WEEKLY_MIN Eastern (9:30 AM, after the 9 AM daily results), one Discord message about the
 week that just ended, Monday to Sunday Eastern. A stale-line play or late-scratch alert counts in the week its game
-started (as in the daily message); a Kalshi paper result counts in the week it settled.
+started (as in the daily message).
 1. Stale lines, CLV first: average CLV, how often the play beat the close, then record, units and ROI, for the week
    and all time; units for each of the last 4 weeks; the CLV confidence band (stale_lines.signal: is the edge real
    yet?); and the late-scratch alerts' week (record, units, line CLV).
@@ -10,9 +10,7 @@ started (as in the daily message); a Kalshi paper result counts in the week it s
    with MARKET_MIN+ plays with a close that week (one week of P/L is mostly luck; CLV is the honest read). Each line
    also shows the record and units. Then, all time: any market with DROP_N+ plays with a close whose average CLV is
    below zero (losing to the close: a drop candidate), or the market closest to DROP_N if none is there yet.
-3. Kalshi paper test (kalshi_maker_paper.py): day N of the TEST_DAYS-day test from TEST_START, on / off / kill switch,
-   P/L this week and since the start with the paper bankroll, each strategy (Longshot NO, Weekly gas, Nasdaq-100
-   hourly): orders, fills, settled record, P/L, ROI, and the Longshot NO pre-set stop check.
+(Until 2026-12-21 a third part covered the Kalshi paper test, kalshi_maker_paper.py; Thomas scrapped that test.)
 Webhook: WEEKLY_WEBHOOK (environment), else the file WEEKLY_FILE, else the daily results webhook (STALE_DAILY_WEBHOOK
 or its file), else the server's DISCORD_WEBHOOK. Sent once a week (STATE file). If the dashboard is down (or Discord
 can't be reached) at 9:30 on Monday the report goes out when it is back, through the end of Tuesday; later than that it
@@ -35,8 +33,6 @@ STATE = os.path.join(S.TRACK, "weekly_report_state.json")
 WEEKLY_FILE = os.path.expanduser("~/.config/linesmith/weekly_webhook")  # never in git
 MARKET_MIN = 3     # plays with a close in the week for a market to be ranked
 DROP_N = 100       # plays with a close before a market's all-time CLV is called (Thomas: "about 100 plays")
-TEST_START, TEST_DAYS = date(2026, 12, 17), 28  # Kalshi 4-week paper test (README)
-STRAT_NAMES = {"fav_maker_no": "Longshot NO", "gas_weekly": "Weekly gas", "ndx_hourly": "Nasdaq-100 hourly"}
 FOOTER = {"text": "linesmith · weekly report · paper"}
 BLUE = 0x5B8CFF
 
@@ -98,10 +94,6 @@ def u(x):
 
 def pct(x, k=2):
     return "–" if x is None else f"{x:+.{k}f}%"
-
-
-def usd(x):
-    return f"{'-' if x < 0 else '+'}${abs(x):,.2f}"
 
 
 def n_of(n, one, many=None):
@@ -221,58 +213,6 @@ def markets_card(rows, mon, now):
     return {"color": S.AMBER, "title": "Markets", "fields": f, "footer": FOOTER}
 
 
-# ---------------------------------------------------------------- 3. Kalshi paper test
-def settled_in(rs, lo, hi):
-    return [r for r in rs if r.get("result") in ("win", "loss", "void") and lo <= S.ts(r.get("graded_at") or r["placed_at"]) < hi]
-
-
-def kalshi_card(mon, now):
-    import kalshi_maker_paper as M
-    rows, nrows = list(M.load().values()), list(M.load(M.NDX_ORDERS).values())
-    lo, hi = et_midnight(mon), et_midnight(mon + timedelta(days=7))
-    end = TEST_START + timedelta(days=TEST_DAYS - 1)
-    day = min(TEST_DAYS, (min(S.et(now).date(), mon + timedelta(days=6)) - TEST_START).days + 1)
-    status = "kill switch on" if M.killed() else "running" if M.on() else "off"
-    if day < 1:
-        prog = f"Starts {TEST_START:%a %b %-d}"
-    elif day >= TEST_DAYS and S.et(now).date() > end:
-        prog = f"Done: {TEST_DAYS} days, {TEST_START:%b %-d} – {end:%b %-d}"
-    else:
-        prog = f"Day {day} of {TEST_DAYS} · ends {end:%a %b %-d}"
-    filled = [r for r in rows if M.num(r["filled"]) > 0]  # a bid filled only at our price (optimistic) settles at $0
-    wk = settled_in(filled, lo, hi) + settled_in(nrows, lo, hi)
-    wk_pl = sum(M.num(r["profit"]) for r in wk)
-    every = [r for r in filled + nrows if r.get("result") in ("win", "loss", "void")]
-    pl = sum(M.num(r["profit"]) for r in every)
-    rk = M.risk({r["id"]: r for r in rows})
-    f = [{"name": "Test", "value": f"{prog} · {status}", "inline": False},
-         {"name": "This week", "value": f"`{usd(wk_pl)}` on {len(wk)} settled", "inline": True},
-         {"name": "Since the start", "value": f"`{usd(pl)}` on {len(every)} settled", "inline": True},
-         {"name": "Paper bankroll", "value": f"`${rk['start'] + pl:,.2f}` of `${rk['start']:,.0f}`", "inline": True}]
-    lines = []
-    for st in M.STRATS:
-        x = M.summarise([r for r in rows if r["strategy"] == st])
-        w = [r for r in wk if r.get("strategy") == st]
-        lines.append(f"**{STRAT_NAMES.get(st, st)}** · {n_of(x['orders'], 'order')}, {x['filled']} filled, {x['settled']} settled"
-                     + (f" ({x['record']})" if x["settled"] else "") + f" · `{usd(x['pl'])}`"
-                     + ("" if x.get("roi") is None else f" · ROI {x['roi']:+.1f}%")
-                     + (f" · week `{usd(sum(M.num(r['profit']) for r in w))}`" if w else ""))
-    n = M.ndx_summary(nrows)
-    w = [r for r in wk if r.get("strategy") == "ndx_hourly"]
-    lines.append(f"**{STRAT_NAMES['ndx_hourly']}** · {n_of(n['entries'], 'entry', 'entries')}, {n['settled']} settled"
-                 + (f" ({n['record']})" if n["settled"] else "") + f" · `{usd(n['pl'])}`"
-                 + ("" if n.get("pl_per_contract_c") is None else f" · {n['pl_per_contract_c']:+.1f}c a contract")
-                 + (f" · week `{usd(sum(M.num(r['profit']) for r in w))}`" if w else ""))
-    f.append({"name": "By strategy (since the start)", "value": "\n".join(lines)[:1024], "inline": False})
-    sc = M.stop_check(rows)
-    f.append({"name": "Longshot NO stop check" + (" · STOP" if sc["flag"] == "STOP" else ""),
-              "value": f"{sc['settled_fills']}/{M.STOP_N} settled fills · {sc['losses']} lost"
-                       + ("" if sc["loss_rate"] is None else f" ({sc['loss_rate']:.1f}%)")
-                       + f" · stops above {100 * M.STOP_RATE:g}%", "inline": False})
-    col = S.RED if sc["flag"] == "STOP" else tone(wk_pl, bool(wk))
-    return {"color": col, "title": "Kalshi paper test", "fields": f, "footer": FOOTER}, wk_pl, bool(wk)
-
-
 # ---------------------------------------------------------------- message
 def payload(mon=None, now=None):
     """The whole Discord message for the week starting Monday `mon` (default: the last full week)."""
@@ -290,12 +230,6 @@ def payload(mon=None, now=None):
         embeds.append(markets_card(rows, mon, now))
     except Exception as e:
         log(f"markets section failed: {type(e).__name__}: {e}")
-    try:
-        e, pl, have = kalshi_card(mon, now)
-        embeds.append(e)
-        head.append(f"Kalshi paper {usd(pl)}" if have else "Kalshi paper: nothing settled")
-    except Exception as e:
-        log(f"kalshi section failed: {type(e).__name__}: {e}")
     return {"content": (head[0] + ": " + " · ".join(head[1:]))[:1900], "embeds": embeds}
 
 
