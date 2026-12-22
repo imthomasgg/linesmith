@@ -55,7 +55,10 @@ assert abs(t["logged_summary"]["units"] - 0.1) < 1e-9 and t["logged_summary"]["r
 assert t["logged_summary"]["avg_clv"] == 4.0 and t["logged_summary"]["avg_ev"] == round((5.5 + 12 + 7) / 3, 2)
 assert t["summary"]["n"] == 2, t["summary"]  # started games only
 assert t["today"]["label"] == "Mon Dec 21" and t["today"]["n"] == 3 and t["today"]["record"] == "1-1", t["today"]
-assert t["profits"] == [1.1, -1.0], t["profits"]  # graded, in start order, for the chart
+# the chart is the whole month, not just the test's days (Thomas, 2026-12-21): graded top plays in start order (1, 2, 3
+# from the backtest, 5 and 6 from the test); 4 and 7 are under 5%, 8 isn't graded
+assert t["month"] == {"label": "December", "profits": [1.1, -1.0, 1.1, 1.1, -1.0], "units": 1.3, "graded": 5, "backtest": 3}, t["month"]
+assert v["month"]["graded"] == 7 and "backtest" not in v["month"], v["month"]  # all plays: 4 and 7 too
 # backtest: plays 1, 2 and 3 (3 starts 2:30 AM ET Dec 21, still the Dec 20 day); 4 is under 5%
 b = t["backtest"]
 assert b["n"] == 3 and b["record"] == "2-1" and abs(b["units"] - 1.2) < 1e-9 and b["avg_clv"] == 4.0, b
@@ -70,6 +73,12 @@ v = S.view(now=S.ts("2026-12-21T07:00:00Z"))  # 2 AM ET Dec 21: still Dec 20
 t = v["top"]
 assert t["logged_summary"]["n"] == 3 and t["summary"]["n"] == 0 and t["today"]["n"] == 0, t
 assert t["today"]["label"] == "Sun Dec 20" and t["backtest"]["n"] == 2, t  # play 3 hasn't started yet
+
+# the month turns at 3 AM Eastern on the 1st: December stays on the chart until then, January starts empty
+assert S.view(now=S.ts("2027-01-01T07:59:00Z"))["top"]["month"]["graded"] == 5
+t = S.view(now=S.ts("2027-01-01T08:00:00Z"))["top"]
+assert t["month"] == {"label": "January", "profits": [], "units": 0, "graded": 0, "backtest": 0}, t["month"]
+assert t["logged_summary"]["n"] == 3 and t["backtest"]["n"] == 3, t  # the tiles keep every play
 
 # an empty log still answers
 os.remove(S.LOG_CSV)
