@@ -202,6 +202,11 @@ TOP_EV, TOP_SINCE = 5.0, "2026-12-21"
 MAX_EV = 0.25
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
 SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
+# A second source's quote older than this backs no play (Thomas, 2026-12-22; it had no limit). They are normally read
+# within the minute: of about 8,500 markets at Betfair, Novig, Circa and Pinnacle (props) in 110 snapshots of Dec
+# 15-21 none was over 4 minutes old. A quote past 10 means that book's feed has stopped, and its old price could make
+# a bad play look like value. No play is lost while the feeds work.
+CONFIRM_MAX_AGE = 600
 EVERY, PROPS_HOURS = 300, 8.0  # props: from 8 h before tip (Thomas, 2026-12-14)
 GRADE_EVERY, GRADE_AFTER, GIVE_UP = 1800, 2.5 * 3600, 4 * 86400  # grade checks; wait after start; stop trying after
 ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
@@ -428,12 +433,12 @@ def opposite(q, key):
     return (mkt, player, flip, pt) if flip else None
 
 
-def fair(q, key, now=None):
+def fair(q, key, now=None, max_age=SHARP_MAX_AGE):
     """Devigged probability of `key` from one book's quotes, or None. An alternate line the book doesn't quote as an
-    alternate is priced from its main line at the same number."""
-    f = fair1(q, key, now)
+    alternate is priced from its main line at the same number. now: skip quotes older than max_age seconds."""
+    f = fair1(q, key, now, max_age)
     if f is None and key[0] in ALT_MAIN and q:
-        f = fair1(q, main_key(key), now)
+        f = fair1(q, main_key(key), now, max_age)
     return f
 
 
@@ -441,7 +446,7 @@ def main_key(key):
     return (ALT_MAIN.get(key[0], key[0]),) + tuple(key[1:])
 
 
-def fair1(q, key, now=None):
+def fair1(q, key, now=None, max_age=SHARP_MAX_AGE):
     if not q or key not in q:
         return None
     if key[0] == "h2h" and any(k[0] == "h2h" and k[2] == "Draw" for k in q):  # soccer: 3-way moneyline
@@ -451,7 +456,7 @@ def fair1(q, key, now=None):
         imps = [imp(q[k][0]) for k in three]
         if not (0.98 <= sum(imps) <= MAX_OVERROUND):
             return None
-        if now is not None and now - min(q[k][1] for k in three) > SHARP_MAX_AGE:
+        if now is not None and now - min(q[k][1] for k in three) > max_age:
             return None
         return devig_n(imps)[three.index(key)]
     o = opposite(q, key)
@@ -460,7 +465,7 @@ def fair1(q, key, now=None):
     a, b = imp(q[key][0]), imp(q[o][0])
     if a + b > MAX_OVERROUND or a + b < 0.98:
         return None
-    if now is not None and now - min(q[key][1], q[o][1]) > SHARP_MAX_AGE:
+    if now is not None and now - min(q[key][1], q[o][1]) > max_age:
         return None
     return devig(a, b)
 
@@ -576,6 +581,17 @@ def devig(a, b):
     return a ** ((lo + hi) / 2)
 
 
+OLD_SOURCE = {}  # second source -> when the log last said its prices are old
+
+
+def old_source(book, now):
+    """One log line an hour for a second source whose prices are over CONFIRM_MAX_AGE old: plays only it would have
+    backed are dropped, and that shouldn't happen unseen."""
+    if now - OLD_SOURCE.get(book, -1e18) >= 3600:
+        OLD_SOURCE[book] = now
+        log(f"{NAMES.get(book, book)}'s prices are over {CONFIRM_MAX_AGE // 60} min old: not used as a second source until they move")
+
+
 def scan_event(ev, kind, now, targets=None, conf=None, base=None):
     """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more.
     base: the same game's main-line quotes; the sharp and confirmation books' main lines are added where this pull
@@ -602,9 +618,11 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None):
                 continue
             c = {}
             for cb in list(conf) + watch:
-                cf = fair(q.get(cb), key)
+                cf = fair(q.get(cb), key, now, CONFIRM_MAX_AGE)
                 if cf is not None:
                     c[cb] = round(100 * (cf * dec(price) - 1), 1)
+                elif fair(q.get(cb), key) is not None:
+                    old_source(cb, now)
             if agree(c) != "yes":  # needs a second sharp source quoting the same line (2026-12-15) that also
                 continue            # shows +EV at this price (Thomas, 2026-12-17: drop the disagree plays)
             mkt, player, name, pt = key
