@@ -168,6 +168,17 @@ assert v["by_book"]["fanduel"]["bets"] == 1 and v["by_stat"]["REB"]["roi"] == -1
 assert v["checkpoint"] == "2027-01-08" and v["passing"] == {"settled": False, "roi": True, "edge_5m": True, "still_offered": True}, v
 assert v["used_month"] == 20 and len(v["rows"]) == 2 and v["rows"][0]["player"] == "Walker Kessler", v
 json.dumps(v)
+# the second record (Thomas, 2026-12-21): only the bet still up at the next poll (Kessler, lost); the first counts both
+s = v["still"]
+assert s["bets"] == 1 and s["settled"] == 1 and s["w"] == 0 and s["units"] == -1.0 and s["roi"] == -100.0 and s["curve"] == [-1.0], s
+assert [r["player"] for r in s["rows"]] == ["Walker Kessler"] and s["by_stat"]["REB"]["bets"] == 1 and s["by_stat"]["PTS"]["bets"] == 0, s
+assert s["open"] == s["void"] == 0 and "label" in s["today"] and v["next_check"] == {"up": 1, "worse": 1, "gone": 0, "old": 0}, v["next_check"]
+# 95% band of the ROI, one game counted once: +50 and -10 in one game, -100 in another, so mean -20 and game sums 80, -80
+mk = lambda g, pl, res="won": {"game": g, "pl": pl, "result": res}
+h = 1.96 * (2 * 80 ** 2 * 2) ** 0.5 / 3
+assert N.roi_band([mk("a", "0.5"), mk("a", "-0.1"), mk("b", "-1.0", "lost"), mk("c", "0.0", "void"), mk("d", "", "")]) == (round(-20 - h, 1), round(-20 + h, 1))
+assert N.roi_band([mk("a", "0.5"), mk("a", "-1.0", "lost")]) == (None, None) and N.roi_band([]) == (None, None)
+assert v["roi_lo"] is None                                      # both bets are on one game
 
 # a market Kalshi voids is a void, 0 units
 rows = N.load_rows()
@@ -194,6 +205,11 @@ N.save_rows([dict(keep[0], logged_at=iso(tip + 600 + i), result="won" if i % 3 e
 v = N.view()
 assert len(v["rows"]) == 300 and len(v["curve"]) == 350 and round(sum(v["curve"]), 2) == v["units"] == -0.5, v["units"]
 assert v["curve"][0] == -1.0 and v["curve"][1] == 0.5
+assert v["still"]["bets"] == 0 and v["still"]["roi"] is None and v["still"]["rows"] == []   # none was still up
+# an unmoved -110 is still up: the logged decimal is rounded to 1.9091, above the real 1.90909 (fixed 2026-12-21)
+r = dict(keep[0], american="-110", decimal="1.9091", next_american="-110", next_age_s="9", still_offered="0")
+N.save_rows([r]); loop, N.loop = N.loop, lambda: None; N.start(); N.loop = loop
+assert N.load_rows()[0]["still_offered"] == "1" and N.view()["still"]["bets"] == 1
 N.save_rows(keep)
 
 # monthly cap: this log pauses once it has used 160,000 credits in the month, and starts again next month

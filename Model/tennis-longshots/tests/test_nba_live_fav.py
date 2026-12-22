@@ -112,6 +112,26 @@ assert t["label"] == "Fri Dec 11" and t["bets"] == 1 and t["w"] == 1 and t["unit
 assert N.today(rows, now=ts("2026-12-11T08:00:00Z"))["roi"] is None
 assert v["today"]["label"] and v["rows"][0]["day"] == "2026-12-10", v["rows"][0]
 
+# what the next poll found: prices compared as quoted, not with the decimal column rounded to 4 places, where an
+# unmoved -110 (1.9091 against 1.90909) read as worse (2026-12-21)
+def nxt(am, new, age=5, at="x"):
+    return N.next_check({"next_poll_at": at, "american": am, "decimal": round(N.dec(am), 4), "next_american": new, "next_age_s": age})
+for a in list(range(-400, -99)) + list(range(100, 401)):
+    assert nxt(str(a), a) == "up" and nxt(str(a), str(a), "60") == "up", a   # as polled (int) and as read back (text)
+assert nxt("-110", "-105") == "up" and nxt("-110", "-112") == "worse" and nxt("-105", "100") == "up" and nxt("100", "-105") == "worse"
+assert nxt("-110", "-110", 61) == "old" and nxt("-110", "-110", "") == "old" and nxt("-110", "-120", 300) == "worse"
+assert nxt("-110", "", "") == "gone" and nxt("-110", "", "", "") == ""
+# the flags that rounding got wrong are put right once, when the tracker starts; the rest are left as they are
+old = [dict(rows[0], american=a, decimal=str(round(N.dec(a), 4)), next_american=b, next_age_s=g, next_poll_at=t, still_offered=f)
+       for a, b, g, t, f in (("-110", "-110", "9", "x", "0"), ("-110", "-115", "9", "x", "0"), ("120", "130", "9", "x", "1"),
+                             ("-110", "-110", "99", "x", "0"), ("-110", "", "", "x", "0"), ("-110", "", "", "", ""))]
+assert N.fix_flags(old) == 1 and [r["still_offered"] for r in old] == ["1", "0", "1", "0", "0", ""], old
+assert N.fix_flags(old) == 0
+keep, loop, N.loop = N.load_rows(), N.loop, lambda: None
+N.save_rows([dict(old[0], still_offered="0")]); N.start()
+assert N.load_rows()[0]["still_offered"] == "1" and "put right on 1 bets" in open(N.LOG, encoding="utf-8").read()
+N.loop = loop; N.save_rows(keep)
+
 # credit guard
 state["remaining"] = "99999"; state["now"] += 60
 N.poll(now=state["now"])

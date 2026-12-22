@@ -67,6 +67,9 @@ for gone in ("/api/kalshi_maker", "/api/kalshi_temp", "/api/tennis_retire", "fun
              "function retire()", "Temp making", "Kalshi bot", "Tennis retirements", "Retirement logger", "pksave", "D.km", "D.kt", "D.tr"):
     assert gone not in page, gone
 assert "label:'Kalshi'" not in page
+# live props has two records (Thomas, 2026-12-21): every play, and only the ones still up at the next check
+for need in ("S=p.still||null", "<h2>Two records</h2>", "Still up at the next check", "lpup(", "localStorage.ls_lpup"):
+    assert need in page, need
 src = open(D.__file__, encoding="utf-8").read()
 for gone in ("kalshi_maker_paper", "kalshi_temp_mm", "tennis_retire_log", "pmus_stream", "/api/tennis_retire", "/api/kalshi_temp", "/api/kalshi_maker"):
     assert gone not in src, gone
