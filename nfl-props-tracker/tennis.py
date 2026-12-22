@@ -7,6 +7,10 @@
 - longshots.py (ATP / WTA tour, The Odds API, ~1 credit per active tournament): scan every 30 minutes,
   grade hourly.
 These are paper trackers of +500 underdogs and warning signs on the favourite, not bet picks.
+
+All of it is OFF since 2026-12-22 (Thomas: "Shut them down"), unless TENNIS_LOGS=1. The free OddsPapi plan had run
+out of requests for the month on Dec 13 and the logs had stalled with it; no page tab showed them. Nothing is scanned,
+graded or spent. The saved logs in tracking/ stay, and /api/tennis and /api/tennis_results still read them.
 """
 import json, os, sys, threading, time, traceback
 from datetime import datetime
@@ -20,7 +24,8 @@ EVERY = {"lowtier_scan": 4 * 3600, "lowtier_grade": 2 * 3600, "tour_scan": 30 * 
 # tabs can show each player's internal Elo. Display only: it is not a warning sign and nothing filters on it.
 # fav_sets_sweep (Thomas, 2026-12-09): research paper log of favourite -1.5 sets on every finished low-tier match,
 # free history calls only (at most 60 an hour, ~5 minutes), written to tracking/fav_sets.csv; not shown anywhere.
-STATE = {"available": os.path.isdir(DIR), "last": {}, "error": None, "quota": None, "running": None}
+TENNIS_LOGS = os.environ.get("TENNIS_LOGS") == "1"  # also read by kalshi_tracker.py and deploy/health.py
+STATE = {"available": os.path.isdir(DIR), "last": {}, "error": None, "quota": None, "running": None, "off": not TENNIS_LOGS}
 
 def _load_state():
     try:
@@ -94,7 +99,8 @@ def worker():
         time.sleep(5 * 60)
 
 def start():
-    threading.Thread(target=worker, daemon=True).start()
+    if TENNIS_LOGS:
+        threading.Thread(target=worker, daemon=True).start()
 
 def _f(v):
     try:
@@ -444,7 +450,7 @@ def data():
             "fav_flags", "notes", "result", "profit", "beat_close", "flags",
             "fav_elo", "dog_elo", "fav_elo_n", "dog_elo_n", "elo_dog_pct"]
     E = _elo()  # UTR columns retired 2026-12-09 (utr.csv / utr_players.csv kept, no longer shown or prefilled)
-    out = {"available": True, "error": STATE["error"], "running": STATE["running"], "quota": STATE["quota"],
+    out = {"available": True, "off": STATE["off"], "error": STATE["error"], "running": STATE["running"], "quota": STATE["quota"],
            "last": {k: datetime.fromtimestamp(v).strftime("%a %I:%M %p") for k, v in STATE["last"].items()}}
     for key, fn in (("lowtier", "lowtier.csv"), ("tour", "longshots.csv")):
         rows = [_add_elo(r, E) for r in _rows(os.path.join(DIR, "tracking", fn))]

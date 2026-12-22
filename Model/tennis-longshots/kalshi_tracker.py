@@ -2,6 +2,9 @@
 Public read-only Kalshi API only (no account, no key, no trading). Not on the dashboard, no notifications.
 Logs to tracking/kalshi_big_trades.csv. Run: python kalshi_tracker.py [--once]
 Kalshi trades are anonymous, so this tracks order size only (no accounts).
+OFF since 2026-12-22 with the other tennis paper logs (Thomas: "Shut them down"), unless TENNIS_LOGS=1: the service
+starts, says so in its log and stops. Its rows had no favourite or underdog since mid December, when OddsPapi's start
+times ran out. tracking/kalshi_big_trades.csv stays, and view() still reads it.
 
 Order = fills in one market, same taker side, same second. Flagged if any rule holds:
   10x the market's median order so far (20+ earlier orders) and $500+;  $1,000+  ($2,500+ / $5,000+ noted in 'rule').
@@ -515,6 +518,9 @@ def view(recent=1500):
 def main():
     os.makedirs(os.path.dirname(CSV), exist_ok=True)
     once = "--once" in sys.argv
+    if not once and os.environ.get("TENNIS_LOGS") != "1":
+        log("off (Thomas, 2026-12-22: tennis paper logs shut down); TENNIS_LOGS=1 turns them back on")
+        return  # a clean exit: systemd leaves the service stopped (Restart=on-failure)
     if not once:
         open(PID, "w").write(str(os.getpid()))
     T = Tracker()

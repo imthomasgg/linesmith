@@ -325,7 +325,7 @@ if __name__ == "__main__":
         if NFL_SCAN:
             threading.Thread(target=worker, args=(a.every, a.hours), daemon=True).start()
             threading.Thread(target=grader, daemon=True).start()
-        import tennis; tennis.start()
+        import tennis; tennis.start()  # does nothing unless TENNIS_LOGS=1 (Thomas, 2026-12-22: tennis paper logs off)
         # NBA spread-fade paper log removed (Thomas, 2026-12-18); its old CSV stays in tracking/
         if tennis.DIR not in sys.path:
             sys.path.insert(0, tennis.DIR)

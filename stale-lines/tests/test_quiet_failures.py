@@ -192,7 +192,7 @@ assert "odds feed 30 min ago" in H["scanner"](dict(good, last_feed=ago(30)), now
 
 def health(status, dash):
     """What health.py pings, from the scanner's status (None: no board file) and the dashboard's NFL state (None: down)."""
-    code = src.split("# Tennis: tour_scan")[0]
+    code = src
     env = {}
     exec(code.split("# Stale lines: both loops")[0], env)
     out = {}
@@ -229,6 +229,19 @@ assert health(None, off)["HC_NFL"][0] is False                          # no boa
 assert health(fresh, None)["HC_NFL"][0] is False                        # dashboard down
 assert health(fresh, {"last_scan": None})["HC_NFL"][0] is False         # the NFL scan switched back on and not scanning
 assert health(fresh, {"last_scan": time.strftime("%I:%M %p")})["HC_NFL"][0] is True
+# the tennis paper logs and the Kalshi big-order tracker are off (Thomas, 2026-12-22): their checks stay green, no
+# false alarm. Switched back on, they answer for the jobs again: here neither has ever run
+os.environ.pop("TENNIS_LOGS", None)
+assert [health(fresh, off)[k] for k in ("HC_TENNIS", "HC_KALSHI")] == [(True, "tennis paper logs off")] * 2
+os.environ["TENNIS_LOGS"] = "1"
+assert not any(health(fresh, off)[k][0] for k in ("HC_TENNIS", "HC_KALSHI"))
+tt = os.path.join(tmp, "srv", "Model", "tennis-longshots", "tracking")
+os.makedirs(tt)
+with open(os.path.join(tt, "dashboard_state.json"), "w") as fh:
+    json.dump({"last": {"tour_scan": real - 600}}, fh)
+open(os.path.join(tt, "kalshi_tracker.log"), "w").close()
+assert all(health(fresh, off)[k][0] for k in ("HC_TENNIS", "HC_KALSHI"))
+del os.environ["TENNIS_LOGS"]
 
 # ---------------------------------------------------------------- 5. one day everywhere: 12:30 AM is still last night
 night = S.ts("2026-12-21T05:30:00Z")                    # Monday 12:30 AM Eastern: Sunday's game
