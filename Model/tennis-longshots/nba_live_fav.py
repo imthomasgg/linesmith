@@ -143,6 +143,31 @@ def curve(rows):
     return [round(_f(r["pl"]) or 0, 4) for r in s]
 
 
+def next_check(r, max_age=MAX_AGE):
+    """What the poll after a bet found at that book: "up" (same line, same price or better, in a quote max_age s old or
+    newer), "worse" (a worse price), "old" (no worse, but the quote is too old to tell), "gone" (no quote) or "" (no
+    poll yet). The American prices are compared as quoted: until 2026-12-21 the new price was compared with the decimal
+    column, which is rounded to 4 places (-110 is 1.9091 there, 1.90909 unrounded), so about a quarter of all prices
+    read as worse when they had not moved."""
+    if r["next_poll_at"] == "":
+        return ""
+    if r["next_american"] == "":
+        return "gone"
+    if dec(r["next_american"]) < dec(r["american"]):
+        return "worse"
+    return "up" if r["next_age_s"] != "" and float(r["next_age_s"]) <= max_age else "old"
+
+
+def fix_flags(rows):
+    """Put right the still_offered flags the rounding above got wrong, from the logged prices. Returns how many."""
+    n = 0
+    for r in rows:
+        ok = "1" if next_check(r) == "up" else "0"
+        if r["next_poll_at"] != "" and r["still_offered"] != ok:
+            r["still_offered"] = ok; n += 1
+    return n
+
+
 def event_ticker(away, home, tip):
     d = et_date(tip)
     return f"KXNBAGAME-{d:%y}{MON[d.month - 1]}{d:%d}{away}{home}"
@@ -308,8 +333,7 @@ def poll(now=None):
                 r["next_poll_at"] = iso(now)
                 r["next_american"] = "" if not nq else int(nq[0])
                 r["next_age_s"] = "" if not nq or nq[1] is None else nq[1]
-                ok = bool(nq) and nq[1] is not None and nq[1] <= MAX_AGE and dec(nq[0]) >= float(r["decimal"]) - 1e-9
-                r["still_offered"] = "1" if ok else "0"
+                r["still_offered"] = "1" if next_check(r) == "up" else "0"
                 changed = True
             if r["kalshi_fair_5m"] == "" and now >= t0 + 300 and fair.get(r["team"]):
                 f5 = fair[r["team"]][0]
@@ -367,6 +391,9 @@ def loop():
 def start():
     os.makedirs(TRACK, exist_ok=True)
     log("start")
+    rows = load_rows(); n = fix_flags(rows)
+    if n:
+        save_rows(rows); log(f"still_offered put right on {n} bets (rounded price)")
     threading.Thread(target=loop, daemon=True, name="nba_live_fav").start()
 
 

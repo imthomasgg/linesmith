@@ -32,7 +32,13 @@ PASS BAR (locked 2026-12-18):
 - A pass means the edge looks real and takeable on paper; real money is Thomas's call after that. ROI below 0
   at the checkpoint means stop.
 - Credit guards: stop polling if the key drops under 100,000 credits, and pause for the rest of the month once
-  this log has used 160,000 credits in it (the plan is about 130,000 a month)."""
+  this log has used 160,000 credits in it (the plan is about 130,000 a month).
+
+SECOND RECORD (Thomas, 2026-12-21): view() also answers "still", the same figures for only the bets whose book still
+showed the same line at the same price or better, 60 s old or newer, at the next poll (still_offered = 1), counted at
+the logged price. It is what someone a minute behind the log could have had. "next_check" counts what the next poll
+found for every bet (nba_live_fav.next_check); a quote too old to tell is left out of the second record. Reporting
+only: the rule, the log and the pass bar above are unchanged and still count every bet."""
 import csv, gzip, json, os, re, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
@@ -388,8 +394,7 @@ def poll(now=None):
             r["next_poll_at"] = iso(now)
             r["next_american"] = "" if not nq else int(nq[0])
             r["next_age_s"] = "" if not nq or nq[1] is None else nq[1]
-            ok = bool(nq) and nq[1] is not None and nq[1] <= MAX_AGE and dec(nq[0]) >= float(r["decimal"]) - 1e-9
-            r["still_offered"] = "1" if ok else "0"
+            r["still_offered"] = "1" if F.next_check(r) == "up" else "0"
             changed = True
         # the rule
         for c in candidates(book, kg):
@@ -444,6 +449,9 @@ def loop():
 def start():
     os.makedirs(TRACK, exist_ok=True)
     log("start")
+    rows = load_rows(); n = F.fix_flags(rows)
+    if n:
+        save_rows(rows); log(f"still_offered put right on {n} bets (rounded price)")
     threading.Thread(target=loop, daemon=True, name="nba_live_props").start()
 
 
@@ -460,25 +468,46 @@ def _cut(rows):
             "still_offered_pct": round(100 * sum(r["still_offered"] == "1" for r in so) / len(so)) if so else None}
 
 
+def roi_band(rows):
+    """95% band of the ROI in %, as (low, high), or (None, None) with under two settled games. Bets on one game move
+    together, so the standard error counts each game once (clustered by game)."""
+    s = [(r["game"], 100 * (_num(r["pl"]) or 0)) for r in rows if r["result"] in ("won", "lost")]
+    by, m = {}, sum(x for _, x in s) / len(s) if s else 0
+    for g, x in s:
+        by[g] = by.get(g, 0) + x - m
+    if len(by) < 2:
+        return None, None
+    h = 1.96 * (sum(v * v for v in by.values()) * len(by) / (len(by) - 1)) ** 0.5 / len(s)
+    return round(m - h, 1), round(m + h, 1)
+
+
+def record(rows):
+    """Everything the page shows of one set of bets. The list holds the newest 300; every figure counts them all."""
+    lo, hi = roi_band(rows)
+    return dict(_cut(rows), roi_lo=lo, roi_hi=hi, open=sum(r["result"] == "" for r in rows),
+                void=sum(r["result"] == "void" for r in rows),
+                by_book={b: _cut([r for r in rows if r["book"] == b]) for b in BOOKS},
+                by_stat={s: _cut([r for r in rows if r["stat"] == s]) for s in SERIES},
+                by_side={s: _cut([r for r in rows if r["side"] == s]) for s in ("Over", "Under")},
+                today=F.today(rows), curve=F.curve(rows),
+                rows=[dict(r, day=F.day_of(r)) for r in rows[::-1][:300]])
+
+
 def view():
     rows = load_rows(); st = load_state()
-    v = _cut(rows)
-    done = sum(r["result"] != "" for r in rows)
+    v = record(rows)
+    v["still"] = record([r for r in rows if r["still_offered"] == "1"])   # the second record (docstring)
+    found = [F.next_check(r) for r in rows]
+    v["next_check"] = {k: found.count(k) for k in ("up", "worse", "gone", "old")}
     paused = "" if st.get("used_month", 0) < MONTH_CAP else f"paused: {MONTH_CAP:,} credits used this month"
     v.update({"running": time.time() - (st.get("last_poll") or 0) < 1200 and not st.get("stopped") and not paused,
               "stopped": st.get("stopped", "") or paused, "credits": st.get("credits"), "polls": st.get("polls", 0),
               "used_month": st.get("used_month", 0), "used_total": st.get("used_total", 0), "month_cap": MONTH_CAP,
-              "open": len(rows) - done, "void": sum(r["result"] == "void" for r in rows),
-              "by_book": {b: _cut([r for r in rows if r["book"] == b]) for b in BOOKS},
-              "by_stat": {s: _cut([r for r in rows if r["stat"] == s]) for s in SERIES},
-              "by_side": {s: _cut([r for r in rows if r["side"] == s]) for s in ("Over", "Under")},
               "checkpoint": CHECKPOINT, "bar": BAR,
               "passing": {"settled": v["settled"] >= BAR["settled"],
                           "roi": v["roi"] is not None and v["roi"] > BAR["roi"],
                           "edge_5m": v["avg_edge_5m"] is not None and v["avg_edge_5m"] >= BAR["edge_5m"],
-                          "still_offered": v["still_offered_pct"] is not None and v["still_offered_pct"] >= BAR["still_offered"]},
-              "today": F.today(rows), "curve": F.curve(rows),
-              "rows": [dict(r, day=F.day_of(r)) for r in rows[::-1][:300]]})
+                          "still_offered": v["still_offered_pct"] is not None and v["still_offered_pct"] >= BAR["still_offered"]}})
     return v
 
 
