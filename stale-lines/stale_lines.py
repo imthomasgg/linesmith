@@ -1832,9 +1832,19 @@ def is_top(r):
     return e is not None and e >= TOP_EV
 
 
+def month_view(rows, day):
+    """The Logged tab's units chart: this month's graded plays in start order. A play counts in the month of its
+    dashboard day (bet_day), so the month runs to 3 AM Eastern on the 1st."""
+    g = sorted((r for r in rows if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None
+                and bet_day(ts(r["commence"])).replace(day=1) == day.replace(day=1)), key=lambda r: r["commence"])
+    return {"label": day.strftime("%B"), "profits": [round(_f(r["profit"]), 4) for r in g],
+            "units": round(sum(_f(r["profit"]) for r in g), 2), "graded": len(g)}
+
+
 def top_view(rows, now):
-    """Figures for the top plays filter (TOP_EV): the paper test from TOP_SINCE (all of it, started games, today, and
-    its graded units in order for the chart) and the backtest days before TOP_SINCE, apart."""
+    """Figures for the top plays filter (TOP_EV): the paper test from TOP_SINCE (all of it, started games, today), the
+    backtest days before TOP_SINCE, apart, and the chart: the whole month like the all-plays one (Thomas, 2026-12-21;
+    it began on TOP_SINCE before, a Monday, so it read as the week), `backtest` of its plays from the backtest days."""
     from datetime import date
     since = date.fromisoformat(TOP_SINCE)
     day = bet_day(now)
@@ -1842,13 +1852,11 @@ def top_view(rows, now):
     top = [r for r in rows if is_top(r)]
     test = [r for r in top if d(r) >= since]
     before = [r for r in top if d(r) < since and ts(r["commence"]) <= now]
-    graded = sorted((r for r in test if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None),
-                    key=lambda r: r["commence"])
     days = sorted({d(r) for r in before})
     return {"min_ev": TOP_EV, "since": TOP_SINCE, "logged_summary": summarise(test),
             "summary": summarise([r for r in test if ts(r["commence"]) <= now]),
             "today": dict(label=f"{day:%a %b} {day.day}", **summarise([r for r in test if d(r) == day])),
-            "profits": [round(_f(r["profit"]), 4) for r in graded],
+            "month": dict(month_view(top, day), backtest=month_view(before, day)["graded"]),
             "backtest": dict(summarise(before), first=days[0].isoformat() if days else None,
                              last=days[-1].isoformat() if days else None, days=len(days))}
 
@@ -1930,10 +1938,7 @@ def view(now=None):
         by_book.setdefault(NAMES.get(r["book"], r["book"]), []).append(r)
     # Today and this month run to 3 AM Eastern (bet_day), so late games stay on the day they started
     day = bet_day(now)  # a play counts on the day its game started
-    mrows = sorted((r for r in rows if r.get("result") in ("win", "loss", "push") and _f(r.get("profit")) is not None
-                    and bet_day(ts(r["commence"])).replace(day=1) == day.replace(day=1)), key=lambda r: r["commence"])
-    month = {"label": day.strftime("%B"), "profits": [round(_f(r["profit"]), 4) for r in mrows],
-             "units": round(sum(_f(r["profit"]) for r in mrows), 2), "graded": len(mrows)}
+    month = month_view(rows, day)
     today = dict(label=f"{day:%a %b} {day.day}", **summarise([r for r in rows if bet_day(ts(r["commence"])) == day]))
     import clv as C  # CLV by market, flagged once a market has C.FLAG_N plays with a close (Thomas, 2026-12-17)
     cs = lambda g: C.stats([play_clv(r) for r in g])
