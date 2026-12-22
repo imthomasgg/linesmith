@@ -1,9 +1,12 @@
 {
-  "rule": "Discord alerts go out only for the markets listed here (Thomas, 2026-12-21). A market earns its place once the CLV tab shows 100+ plays with a close and an average CLV of 0 or more. The nightly self-audit checks every night (clv.alert_check, /api/clv under alerts) and adds the markets that have earned it; a listed market that falls to losing to the close is Thomas's call, never removed automatically. Names are the CLV tab's: tracker and market. with_close and clv are the numbers on the day a market was added.",
+  "rule": "Discord alerts go out only for the markets listed here (Thomas, 2026-12-21). A market earns its place once the CLV tab shows 100+ plays with a close and an average CLV of 0 or more. The nightly self-audit checks every night (clv.alert_check, /api/clv under alerts) and adds the markets that have earned it; a listed market that falls to losing to the close is Thomas's call, never removed automatically. The NBA live markets (added 2026-12-22, Thomas) follow the same rule, with Kalshi's fair 5 minutes after the play as the close, and go to their own channel. Names are the CLV tab's: tracker and market. with_close and clv are the numbers on the day a market was added.",
   "markets": [
     {"tracker": "Stale lines", "market": "NBA Rebounds", "added": "2026-12-21", "with_close": 140, "clv": 2.79},
     {"tracker": "Stale lines", "market": "NBA Assists", "added": "2026-12-21", "with_close": 112, "clv": 2.07},
     {"tracker": "Stale lines", "market": "NBA Points", "added": "2026-12-21", "with_close": 111, "clv": 2.6},
-    {"tracker": "Stale lines", "market": "NBA 3s made", "added": "2026-12-21", "with_close": 103, "clv": 2.84}
+    {"tracker": "Stale lines", "market": "NBA 3s made", "added": "2026-12-21", "with_close": 103, "clv": 2.84},
+    {"tracker": "NBA live props", "market": "In-game points", "added": "2026-12-22", "with_close": 217, "clv": 8.74},
+    {"tracker": "NBA live props", "market": "In-game threes", "added": "2026-12-22", "with_close": 198, "clv": 9.73},
+    {"tracker": "NBA live props", "market": "In-game rebounds", "added": "2026-12-22", "with_close": 113, "clv": 6.1}
   ]
 }

@@ -8,6 +8,8 @@ N.TRACK = tmp
 N.CSV, N.POLLS, N.STATE, N.LOG = (os.path.join(tmp, f) for f in ("b.csv", "polls", "st.json", "l.log"))
 os.environ["ODDS_API_KEY"] = "test"
 ts, iso = N.ts, N.iso
+sent = []   # what goes to the live plays' Discord alerts (nba_live_alerts.py), with the plays already saved by then
+N.A.alert = lambda tracker, plays, log: sent.append((tracker, plays, len(N.load_rows())))
 
 # ---- helpers
 assert N.norm("Nikola Jokić") == "nikola jokic" and N.norm("Jaren Jackson Jr.") == "jaren jackson"
@@ -74,10 +76,10 @@ def odds_body():
         o, u, age = q
         lu = iso(state["now"] - age)
         return {"key": key, "last_update": lu, "outcomes": [
-            {"name": "Over", "description": name, "price": o, "point": line},
+            {"name": "Over", "description": name, "price": o, "point": line, "link": "https://slip/" + key},
             {"name": "Under", "description": name, "price": u, "point": line}]}
     return {"id": "ev1", "commence_time": iso(tip), "home_team": "Boston Celtics", "away_team": "Utah Jazz", "bookmakers": [
-        {"key": b, "markets": [mk("player_points", "Jayson Tatum", 24.5, state[k]["pts"]),
+        {"key": b, "link": "https://page/" + b, "markets": [mk("player_points", "Jayson Tatum", 24.5, state[k]["pts"]),
                                mk("player_rebounds", "Walker Kessler", 9.5, state[k]["reb"])]}
         for b, k in (("fanduel", "fd"), ("draftkings", "dk"))] + [
         {"key": "betmgm", "markets": [mk("player_points", "Jayson Tatum", 24.5, (-105, -125, 30))]},
@@ -92,6 +94,7 @@ def fake_http(url, want_headers=False):
                 {"X-Requests-Remaining": state["remaining"], "X-Requests-Last": "0"})
     if url.startswith(N.EVENTS + "/ev1/odds"):
         assert "markets=player_points%2Cplayer_rebounds%2Cplayer_assists%2Cplayer_threes" in url and "regions=us" in url
+        assert "includeLinks=true" in url
         assert "bookmakers=fanduel%2Cdraftkings%2Cfanatics%2Cbetmgm" in url and url.count("%2C", url.index("bookmakers=")) == 8
         return (odds_body(), {"x-requests-remaining": state["remaining"], "x-requests-last": "4"})
     if "/markets?series_ticker=" in url:
@@ -118,6 +121,12 @@ r = rows[0]
 assert (r["player"], r["stat"], r["side"], r["line"], r["book"], r["american"]) == ("Jayson Tatum", "PTS", "Over", "24.5", "fanduel", "120"), r
 assert r["edge"] == "0.122" and r["kalshi_fair"] == "0.51" and r["market"] == PT and r["game"] == G and r["min_in"] == "20", r
 assert r["others_n"] == "2", r                                   # DraftKings and BetMGM; "somebook" is not read
+# the new play goes to the live alerts, saved first, with its bet slip link
+assert len(sent) == 1 and sent[0][0] == "NBA live props" and sent[0][2] == 1, sent
+p = sent[0][1][0]
+assert (p["pick"], p["matchup"], p["market_name"], p["link"], p["bar"], p["up_pct"]) == (
+    "Jayson Tatum Over 24.5 points", "UTA @ BOS", "In-game points", "https://slip/player_points", 0.10, None), p
+assert p["american"] == 120 and p["min_in"] == 20 and p["edge"] == 0.122, p
 st = N.load_state()
 assert st["used_month"] == 4 and st["month"] == "2026-12" and st["credits"] == 2800000.0, st
 assert sum("/odds?" in u for u in calls) == 1                    # only the live game is paid for
@@ -141,6 +150,9 @@ state["now"] += 60; state["fd"]["pts"] = (150, -190, 5)
 N.poll(now=state["now"])
 rows = N.load_rows()
 assert len(rows) == 2 and rows[1]["still_offered"] == "1" and rows[1]["next_american"] == "195", rows
+# each play is alerted once; without a slip link the book's page for the game stands in
+assert [q["pick"] for _, ps, _ in sent for q in ps] == ["Jayson Tatum Over 24.5 points", "Walker Kessler Under 9.5 rebounds"], sent
+assert sent[1][1][0]["link"] == "https://page/draftkings" and sent[1][2] == 2, sent[1]
 
 # 5 min after the Tatum bet: he has 25, Kalshi closed the market as yes -> fair 1.0; Kessler's market moved to 70c
 state["now"] = tip + 1200 + 310; state["res"][PT] = "yes"; state["kal"][RB] = (0.69, 0.71)
