@@ -1,6 +1,7 @@
 """Paper log: live NBA player props priced 10%+ above Kalshi's fair value at FanDuel / DraftKings / Fanatics
-(Thomas, 2026-12-18). Paper only: no bets, no alerts. Runs as one thread inside the dashboard (start());
-view() feeds /api/nba under "live_props".
+(Thomas, 2026-12-18). Paper only: no bets. Runs as one thread inside the dashboard (start()); view() feeds /api/nba
+under "live_props". Since 2026-12-22 (Thomas) a new play in a market on the Discord alert list is also sent to the live
+plays' own channel (nba_live_alerts.py); the rule, the log and the pass bar below are unchanged by it.
 
 Research (research/nba_live_props/REPORT.md): Odds API historical in-play prop snapshots vs Kalshi's in-play
 prop prices on the same player and exact line, 257 games (Nov 8 to Dec 16, 2026), graded on the box score.
@@ -42,6 +43,7 @@ only: the rule, the log and the pass bar above are unchanged and still count eve
 import csv, gzip, json, os, re, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
+import nba_live_alerts as A
 import nba_live_fav as F
 from nba_live_fav import ts, iso, nick, dec, et_date, odds_key, MON, CODE
 
@@ -56,6 +58,8 @@ EVENTS = "https://api.the-odds-api.com/v4/sports/basketball_nba/events"
 STATS = {"player_points": ("KXNBAPTS", "PTS"), "player_rebounds": ("KXNBAREB", "REB"),
          "player_assists": ("KXNBAAST", "AST"), "player_threes": ("KXNBA3PT", "3PM")}
 SERIES = {v[1]: v[0] for v in STATS.values()}
+STAT_NAMES = {"PTS": "points", "REB": "rebounds", "AST": "assists", "3PM": "threes"}
+TRACKER = "NBA live props"          # this log's name on the CLV tab and the Discord alert list
 BOOKS = ["fanduel", "draftkings", "fanatics"]          # the books a bet can be logged at; order = tie-break
 OTHERS = ["betmgm", "williamhill_us", "espnbet", "hardrockbet", "betrivers", "novig"]   # recorded only
 EDGE, MAX_AGE, MAX_SPREAD, LIVE_AFTER = 0.10, 60, 0.04, 600
@@ -127,6 +131,11 @@ def fair_over(q):
     return (a + b) / 2
 
 
+def market_name(stat):
+    """A stat's market as the CLV tab and the Discord alert list name it, e.g. "In-game points"."""
+    return f"In-game {STAT_NAMES.get(stat, stat)}"
+
+
 def devig(over_am, under_am):
     """No-vig Over probability from a two-way price, or None."""
     try:
@@ -168,13 +177,15 @@ def candidates(book, kal):
                 out.append({"stat": stat, "pk": pk, "player": v["name"], "side": side, "line": line, "book": b,
                             "american": q[0], "decimal": d, "age": q[1], "fair": fv, "edge": e, "rank": i,
                             "ticker": k["ticker"], "bid": k["bid"], "ask": k["ask"], "others_n": len(fairs),
-                            "others_fair": sum(fairs) / len(fairs) if fairs else None})
+                            "others_fair": sum(fairs) / len(fairs) if fairs else None,
+                            "link": v.get("links", {}).get((b, side), "")})
     out.sort(key=lambda c: (c["pk"], c["stat"], c["side"], -round(c["edge"], 9), c["rank"], c["line"]))
     return out
 
 
 def parse_book(e, now):
-    """One Odds API event answer as {(stat, player key, line): {"name", "q": {book: {side: (american, age)}}}}."""
+    """One Odds API event answer as {(stat, player key, line): {"name", "q": {book: {side: (american, age)}}, "links":
+    {(book, side): bet slip link, else the book's page for the game}}}."""
     out = {}
     for b in (e or {}).get("bookmakers") or []:
         bk = b.get("key")
@@ -190,8 +201,9 @@ def parse_book(e, now):
                 side, name, line, px = o.get("name"), o.get("description"), _num(o.get("point")), _num(o.get("price"))
                 if side not in ("Over", "Under") or not name or line is None or px is None:
                     continue
-                v = out.setdefault((stat, norm(name), line), {"name": name, "q": {}})
+                v = out.setdefault((stat, norm(name), line), {"name": name, "q": {}, "links": {}})
                 v["q"].setdefault(bk, {})[side] = (px, age)
+                v["links"][(bk, side)] = o.get("link") or m.get("link") or b.get("link") or ""
     return out
 
 
@@ -375,7 +387,7 @@ def poll(now=None):
         if capped or st.get("stopped"):
             continue
         q = urllib.parse.urlencode({"apiKey": k, "regions": "us", "markets": ",".join(STATS), "oddsFormat": "american",
-                                    "bookmakers": ",".join(BOOKS + OTHERS)})
+                                    "bookmakers": ",".join(BOOKS + OTHERS), "includeLinks": "true"})
         d, hdr = http(f"{EVENTS}/{eid}/odds?{q}", want_headers=True)
         _credits(st, hdr, now)
         if d is None:
@@ -397,6 +409,7 @@ def poll(now=None):
             r["still_offered"] = "1" if F.next_check(r) == "up" else "0"
             changed = True
         # the rule
+        new = []
         for c in candidates(book, kg):
             key = (game, c["pk"], c["stat"], c["side"])
             if key in have:
@@ -412,8 +425,15 @@ def poll(now=None):
                          "next_poll_at": "", "next_american": "", "next_age_s": "", "still_offered": "",
                          "kalshi_fair_5m": "", "edge_5m": "", "result": "", "pl": ""})
             changed = True
+            new.append(dict(rows[-1], pick=f"{c['player']} {c['side']} {c['line']:g} {STAT_NAMES[c['stat']]}",
+                            matchup=f"{game[7:10]} @ {game[10:13]}", market_name=market_name(c["stat"]), bar=EDGE,
+                            link=c["link"]))
             log(f"BET {game} {c['player']} {c['side']} {c['line']} {c['stat']} {c['book']} {int(c['american'])} "
                 f"fair {c['fair']:.3f} edge {c['edge']:+.1%}")
+        if new:   # saved first, so a play is never sent twice; sent now, before the next game is checked
+            save_rows(rows)
+            up = A.still_up(rows)
+            A.alert(TRACKER, [dict(p, up_pct=up) for p in new], log)
     # Kalshi's fair 5 min after each bet (kept trying for 10 min, then left as no quote)
     flat = {q["ticker"]: q for g in kal.values() for q in g.values()}
     for r in waiting:

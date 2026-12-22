@@ -23,6 +23,7 @@ assert len(keys) == len(set(keys)), keys
 for m in listed:
     assert m["tracker"] in C.ALERT_TRACKERS, m
     assert time.strptime(m["added"], "%Y-%m-%d") and m["with_close"] >= C.FLAG_N and m["clv"] >= 0, m
+assert {("NBA live props", f"In-game {x}") for x in ("points", "threes", "rebounds")} <= set(keys), keys  # 2026-12-22
 assert {("Stale lines", f"NBA {x}") for x in ("Points", "Rebounds", "Assists", "3s made")} <= set(keys), keys
 assert C.alerting() == frozenset(keys)
 
@@ -115,11 +116,14 @@ rows = [row("Stale lines", "NBA Spread", [0.0] * 100),               # exactly 1
         row("Stale lines", "NHL Moneyline", [-0.1] * 150),           # losing to the close: never added
         row("Stale lines", "NBA Points", [-0.5, 0.3] * 60),          # listed and now losing: for Thomas
         row("Late scratch", "NBA Points overs", [2.0] * 120),        # late scratch alerts too
-        row("NBA live props", "In-game points", [6.0] * 144),        # paper only: no alerts to add it to
+        row("NBA live props", "In-game assists", [6.0] * 104),       # live plays alert too (Thomas, 2026-12-22)
+        row("NBA live favourites", "In-game moneyline", [9.0] * 99), # 99: not yet
+        row("NBA 3PT model", "3s, 25% model blend", [6.0] * 144),    # sends no alerts, so never added
         row("Stale lines", "NBA Rebounds", [2.0] * 140)]             # listed and fine
 entries = [{"tracker": "Stale lines", "market": m, "added": "2026-12-21"} for m in ("NBA Points", "NBA Rebounds", "NBA Gone")]
 chk = C.alert_check(rows, entries, NOW)
-assert [(a["tracker"], a["market"]) for a in chk["add"]] == [("Stale lines", "NBA Spread"), ("Late scratch", "NBA Points overs")], chk["add"]
+assert [(a["tracker"], a["market"]) for a in chk["add"]] == [("Stale lines", "NBA Spread"), ("Late scratch", "NBA Points overs"),
+                                                           ("NBA live props", "In-game assists")], chk["add"]
 assert chk["add"][0] == {"tracker": "Stale lines", "market": "NBA Spread", "added": "2026-12-21", "with_close": 100, "clv": 0.0}
 assert [x["market"] for x in chk["losing"]] == ["NBA Points"] and chk["losing"][0]["with_close"] == 120, chk["losing"]
 assert chk["missing"] == [{"tracker": "Stale lines", "market": "NBA Gone"}], chk["missing"]
@@ -131,8 +135,8 @@ assert C.alert_check(rows, entries, S.ts("2026-12-22T04:30:00Z"))["add"][0]["add
 lst = os.path.join(tmp, "copy.json")
 shutil.copy(REPO_LIST, lst)
 before = C.load_alerts(lst)
-got = C.add_alerts(chk["add"] + [{"tracker": "NBA live props", "market": "In-game points", "added": "x"}], lst)
-assert [g["market"] for g in got] == ["NBA Spread", "NBA Points overs"], got
+got = C.add_alerts(chk["add"] + [{"tracker": "NBA 3PT model", "market": "3s, 25% model blend", "added": "x"}], lst)
+assert [g["market"] for g in got] == ["NBA Spread", "NBA Points overs", "In-game assists"], got
 after = json.load(open(lst))
 assert after["rule"] == json.load(open(REPO_LIST))["rule"] and after["markets"][:len(before)] == before
 assert after["markets"][len(before):] == got and C.add_alerts(chk["add"], lst) == []  # a second run adds nothing
@@ -147,8 +151,8 @@ assert [m["market"] for m in json.loads(out.stdout)] == ["NHL Spread"], out.stdo
 assert C.load_alerts(lst)[-1]["market"] == "NHL Spread" and open(REPO_LIST, "rb").read() == repo_before
 
 # ---- view(): every market row says whether it alerts; a broken list shows as an error, not as "off"
-C.SOURCES = (("Stale lines", lambda now: rows[:4] + rows[6:]), ("Late scratch", lambda now: [rows[4]]),
-             ("NBA live props", lambda now: [rows[5]]))
+C.SOURCES = (("Stale lines", lambda now: rows[:4] + rows[8:]), ("Late scratch", lambda now: [rows[4]]),
+             ("NBA live props", lambda now: rows[5:8]))
 C.polymarket = lambda now: []
 put([("Stale lines", "NBA Points"), ("Stale lines", "NBA Rebounds")])
 v = C.view(NOW)
@@ -156,9 +160,10 @@ json.dumps(v)
 A = {(m["tracker"], m["market"]): m["alerts"] for m in v["markets"]}
 assert A == {("Stale lines", "NBA Spread"): "ready", ("Stale lines", "NBA Total"): "off",
              ("Stale lines", "NHL Moneyline"): "off", ("Stale lines", "NBA Points"): "on",
-             ("Late scratch", "NBA Points overs"): "ready", ("NBA live props", "In-game points"): None,
+             ("Late scratch", "NBA Points overs"): "ready", ("NBA live props", "In-game assists"): "ready",
+             ("NBA live favourites", "In-game moneyline"): "off", ("NBA 3PT model", "3s, 25% model blend"): None,
              ("Stale lines", "NBA Rebounds"): "on"}, A
-assert v["alerts"]["trackers"] == ["Stale lines", "Late scratch"] and not v["errors"], v["errors"]
+assert v["alerts"]["trackers"] == ["Stale lines", "Late scratch", "NBA live props", "NBA live favourites"] and not v["errors"], v["errors"]
 os.remove(C.ALERTS)
 v = C.view(NOW)
 assert v["alerts"] is None and any(e.startswith("Alert list:") for e in v["errors"]), v["errors"]

@@ -1,6 +1,7 @@
 """Paper log: live NBA favourites priced 10%+ above Kalshi's fair value at FanDuel / DraftKings / Fanatics
-(Thomas, 2026-12-11). Paper only: no bets, no alerts. Runs as one thread inside the dashboard (start());
-view() feeds /api/kalshi under "nba_live".
+(Thomas, 2026-12-11). Paper only: no bets. Runs as one thread inside the dashboard (start()); view() feeds /api/nba.
+Since 2026-12-22 (Thomas) a new play is also sent to the live plays' own Discord channel (nba_live_alerts.py) once this
+market is on the alert list; the rule, the log and the pass bar below are unchanged by it.
 
 Research (research/nba_live/REPORT.md): Odds API historical live snapshots vs Kalshi in-play prices, ~585 games.
 Live favourites with a 10%+ edge vs Kalshi, quote 60 s old or newer: FanDuel +16.9% (157 bets), DraftKings +15.7%
@@ -32,6 +33,8 @@ PASS BAR (locked 2026-12-11):
 import csv, json, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
+import nba_live_alerts as A
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRACK = os.path.join(HERE, "tracking")
 CSV = os.path.join(TRACK, "nba_live_fav.csv")
@@ -44,6 +47,7 @@ BOOKS = ["fanduel", "draftkings", "fanatics"]          # order = tie-break
 EDGE, MAX_AGE, MAX_SPREAD, LIVE_AFTER = 0.10, 60, 0.03, 600
 FAV_LO, FAV_HI = 0.50, 0.98
 FAST, SLOW, MIN_CREDITS = 60, 600, 100000
+TRACKER, MARKET = "NBA live favourites", "In-game moneyline"   # as on the CLV tab and the Discord alert list
 MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 NICK = {"ATL": "hawks", "BOS": "celtics", "BKN": "nets", "CHA": "hornets", "CHI": "bulls", "CLE": "cavaliers",
         "DAL": "mavericks", "DEN": "nuggets", "DET": "pistons", "GSW": "warriors", "HOU": "rockets", "IND": "pacers",
@@ -272,7 +276,7 @@ def poll(now=None):
     if not k:
         log("no ODDS_API_KEY"); return SLOW
     q = urllib.parse.urlencode({"apiKey": k, "regions": "us", "markets": "h2h", "oddsFormat": "american",
-                                "bookmakers": ",".join(BOOKS)})
+                                "bookmakers": ",".join(BOOKS), "includeLinks": "true"})
     d, hdr = http(f"{ODDS}?{q}", want_headers=True)
     now = now or time.time()
     st["polls"] = st.get("polls", 0) + 1; st["last_poll"] = now
@@ -305,7 +309,7 @@ def poll(now=None):
             continue
         any_live = True
         names = {nick(e["home_team"]): home, nick(e["away_team"]): away}
-        quotes = {home: {}, away: {}}
+        quotes, links, new = {home: {}, away: {}}, {}, []
         for b in e.get("bookmakers") or []:
             if b.get("key") not in BOOKS:
                 continue
@@ -318,6 +322,7 @@ def poll(now=None):
                     c = names.get(nick(o.get("name", "")))
                     if c and o.get("price") is not None:
                         quotes[c][b["key"]] = (float(o["price"]), age)
+                        links[(b["key"], c)] = o.get("link") or m.get("link") or b.get("link") or ""
         fair = {c: kalshi_fair(mk, c, away if c == home else home) for c in (home, away)}
         with open(POLLS, "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": int(now), "ev": ev, "tip": int(tip),
@@ -359,7 +364,13 @@ def poll(now=None):
                          "other_books": others, "next_poll_at": "", "next_american": "", "next_age_s": "",
                          "still_offered": "", "kalshi_fair_5m": "", "edge_5m": "", "result": "", "pl": ""})
             have.add((ev, c)); changed = True
+            new.append(dict(rows[-1], pick=f"{c} ML", matchup=f"{away} @ {home}", market_name=MARKET, bar=EDGE,
+                            link=links.get((book, c), "")))
             log(f"BET {ev} {c} {book} {int(am)} fair {fv:.3f} edge {edge:+.1%}")
+        if new:   # saved first, so a play is never sent twice
+            save_rows(rows)
+            up = A.still_up(rows)
+            A.alert(TRACKER, [dict(p, up_pct=up) for p in new], log)
     # settle
     for r in rows:
         if r["result"] == "" and r["market"] and now > ts(r["tip"]) + 2 * 3600:

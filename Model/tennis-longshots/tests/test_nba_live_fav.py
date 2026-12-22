@@ -8,6 +8,8 @@ N.TRACK = tmp
 N.CSV, N.POLLS, N.STATE, N.LOG = (os.path.join(tmp, f) for f in ("b.csv", "p.jsonl", "st.json", "l.log"))
 os.environ["ODDS_API_KEY"] = "test"
 ts, iso = N.ts, N.iso
+sent = []   # what goes to the live plays' Discord alerts (nba_live_alerts.py), with the plays already saved by then
+N.A.alert = lambda tracker, plays, log: sent.append((tracker, plays, len(N.load_rows())))
 
 # helpers
 assert N.event_ticker("POR", "DAL", ts("2026-12-11T01:10:00Z")) == "KXNBAGAME-26DEC10PORDAL"   # ET date
@@ -39,7 +41,7 @@ def odds_body():
     for b, (am, age) in state["q"].items():
         lu = iso(state["now"] - age)
         bms.append({"key": b, "last_update": lu, "markets": [{"key": "h2h", "last_update": lu, "outcomes": [
-            {"name": "Dallas Mavericks", "price": am}, {"name": "Portland Trail Blazers", "price": 150}]}]})
+            {"name": "Dallas Mavericks", "price": am, "link": "https://slip/" + b}, {"name": "Portland Trail Blazers", "price": 150}]}]})
     return [{"id": "x", "commence_time": iso(tip), "home_team": "Dallas Mavericks", "away_team": "Portland Trail Blazers",
              "bookmakers": bms},
             {"id": "y", "commence_time": iso(tip + 3 * 3600), "home_team": "Utah Jazz", "away_team": "Miami Heat",
@@ -49,7 +51,7 @@ def odds_body():
 def fake_http(url, want_headers=False):
     calls.append(url)
     if url.startswith(N.ODDS):
-        assert "bookmakers=fanduel%2Cdraftkings%2Cfanatics" in url and "markets=h2h" in url
+        assert "bookmakers=fanduel%2Cdraftkings%2Cfanatics" in url and "markets=h2h" in url and "includeLinks=true" in url
         return (odds_body(), {"X-Requests-Remaining": state["remaining"]})
     if "/markets?event_ticker=" + EV in url:
         st = "finalized" if state["result"] else "active"
@@ -75,6 +77,11 @@ N.poll(now=state["now"])
 r = N.load_rows()[0]
 assert r["still_offered"] == "0" and r["next_american"] == "-170", r
 assert len(N.load_rows()) == 1
+# the play went to the live alerts once, saved first, with its bet slip link
+assert len(sent) == 1 and sent[0][0] == "NBA live favourites" and sent[0][2] == 1, sent
+q = sent[0][1][0]
+assert (q["pick"], q["matchup"], q["market_name"], q["link"], q["american"]) == (
+    "DAL ML", "POR @ DAL", "In-game moneyline", "https://slip/fanduel", -150), q
 # 5 min later Kalshi has moved up
 state["now"] += 300; state["kal"] = {"DAL": (0.74, 0.76), "POR": (0.24, 0.26)}
 N.poll(now=state["now"])

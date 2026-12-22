@@ -22,7 +22,8 @@ and market as named here) go to Discord; every play is still logged and graded, 
 toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()). The
 nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the markets that have earned it (add_alerts())
 and asks Thomas about any listed market that is now losing to the close: nothing is taken off the list automatically.
-Only stale lines and late scratch send alerts (ALERT_TRACKERS); the other trackers are paper only.
+Stale lines, late scratch and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live
+plays go to a channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none.
 
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
@@ -35,7 +36,8 @@ NBA_PROPS = os.path.join(ROOT, "nba-props")
 TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba_live_props.py
 FLAG_N = 100  # plays with a close before a market is judged
 ALERTS = os.path.join(HERE, "alert_markets.json")  # the markets whose plays go to Discord (Thomas, 2026-12-21)
-ALERT_TRACKERS = ("Stale lines", "Late scratch")  # the trackers that send Discord alerts; the rest are paper only
+LIVE_TRACKERS = ("NBA live props", "NBA live favourites")  # alerts in their own channel (Thomas, 2026-12-22)
+ALERT_TRACKERS = ("Stale lines", "Late scratch") + LIVE_TRACKERS  # the trackers that send Discord alerts
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
@@ -129,7 +131,7 @@ def live(now):
     import nba_live_fav as F
     plays = [(None if _f(r.get("edge_5m")) is None else 100 * _f(r["edge_5m"]),
               _f(r.get("pl")) if r.get("result") in ("won", "lost") else None) for r in F.load_rows()]
-    return [market("NBA live favourites", "In-game moneyline", plays, "nba/live", "Kalshi fair 5 min later")] if plays else []
+    return [market(F.TRACKER, F.MARKET, plays, "nba/live", "Kalshi fair 5 min later")] if plays else []
 
 
 def liveprops(now):
@@ -140,8 +142,7 @@ def liveprops(now):
         by.setdefault(r.get("stat") or "", []).append(
             (None if _f(r.get("edge_5m")) is None or r.get("result") == "void" else 100 * _f(r["edge_5m"]),
              _f(r.get("pl")) if r.get("result") in ("won", "lost") else None))
-    names = {"PTS": "points", "REB": "rebounds", "AST": "assists", "3PM": "threes"}
-    return [market("NBA live props", f"In-game {names.get(s, s)}", plays, "nba/lprops", "Kalshi fair 5 min later")
+    return [market(L.TRACKER, L.market_name(s), plays, "nba/lprops", "Kalshi fair 5 min later")
             for s, plays in by.items()]
 
 
@@ -270,6 +271,13 @@ def add_alerts(add, path=None):
     return new
 
 
+def live_channel():
+    """True once the live plays' own Discord channel is set up (only that: never the webhook itself)."""
+    _path(TENNIS)
+    import nba_live_alerts
+    return bool(nba_live_alerts.webhook())
+
+
 def view(now=None):
     now = now or time.time()
     rows, errors = scorecard(now)
@@ -290,8 +298,14 @@ def view(now=None):
         k = (r["tracker"], r["market"])
         r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
                        "on" if k in listed else "ready" if k in ready_now else "off")
+    try:
+        lc = live_channel()
+    except Exception as e:
+        lc = None
+        errors.append(f"Live channel: {type(e).__name__}: {e}")
     import stale_lines as S
-    return {"flag_n": FLAG_N, "markets": rows, "count": count, "errors": errors,
+    return {"flag_n": FLAG_N, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc,
+            "markets": rows, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
             "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE, "alerts": al}
 
