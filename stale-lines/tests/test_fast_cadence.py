@@ -75,9 +75,13 @@ S.EVENTS.update(_ev)
 # ------------------------------------------------ the fast loop
 NBA_HOT, NBA_WARM, NHL_LATER = NOW + 2 * H, NOW + 4 * H, NOW + 20 * H
 SOCCER_SOON = NOW + 1 * H
-feeds = {"basketball_nba/odds": [game("g1", NBA_HOT)], "icehockey_nhl/odds": [game("h1", NHL_LATER)],
-         "basketball_nba/events/p1/odds": props("p1", NBA_HOT), "basketball_nba/events/p2/odds": props("p2", NBA_WARM),
-         "soccer_epl/odds": [game("s1", SOCCER_SOON)]}
+def feeds_now():
+    return {"basketball_nba/odds": [game("g1", NBA_HOT)], "icehockey_nhl/odds": [game("h1", NHL_LATER)],
+            "basketball_nba/events/p1/odds": props("p1", NBA_HOT), "basketball_nba/events/p2/odds": props("p2", NBA_WARM),
+            "soccer_epl/odds": [game("s1", SOCCER_SOON)]}
+
+
+feeds = feeds_now()
 events = {"basketball_nba/events": [{k: props(i, t)[k] for k in ("id", "commence_time", "home_team", "away_team")}
                                     for i, t in (("p1", NBA_HOT), ("p2", NBA_WARM))]}
 calls = []
@@ -160,6 +164,8 @@ jobs = S.fast_jobs(NOW)
 assert [(j[0], j[3]) for j in jobs] == [(("game", k), 60) for k in S.SPORTS], jobs  # no props, no extra leagues
 calls.clear()
 T = NOW + 1000
+UP = iso(T - 60)  # the feed moves on too: a second source over 10 min old backs no play (CONFIRM_MAX_AGE)
+feeds.update(feeds_now())
 S.fast_poll(rows, now=T)
 assert [c[0] for c in calls if c[0].endswith("odds")] == [f"{k}/odds" for k in S.SPORTS], calls
 assert S.STATUS["fast_mode"] == "saver"
