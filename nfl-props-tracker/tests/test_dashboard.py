@@ -170,3 +170,32 @@ assert strict(get("/api"))["state"]["off"] is True
 health = open(os.path.join(os.path.dirname(os.path.dirname(D.__file__)), "deploy", "health.py"), encoding="utf-8").read()
 assert 'nfl = s.get("off") or (' in health   # the scan being off on purpose is no fault (what the check says: test_quiet_failures.py)
 print("nfl scan off OK")
+
+# the tennis paper logs are off unless TENNIS_LOGS=1 (Thomas, 2026-12-22): no job thread starts, the saved results
+# still read, and the Kalshi big-order tracker's service starts, says so and stops for good
+import tempfile, threading
+os.environ.pop("TENNIS_LOGS", None)
+import tennis as TN
+assert TN.TENNIS_LOGS is False and TN.STATE["off"] is True
+TN.worker = lambda: (_ for _ in ()).throw(AssertionError("a tennis job started"))
+before = threading.active_count()
+TN.start()
+assert threading.active_count() == before
+t = strict(get("/api/tennis"))
+assert t["off"] is True and t["running"] is None and "lowtier" in t and "tour" in t
+assert strict(get("/api/tennis_results"))["available"] is True
+root = os.path.dirname(os.path.dirname(D.__file__))
+with tempfile.TemporaryDirectory() as tdir:
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import kalshi_tracker as K, os; d = sys.argv[2]\n"
+            "K.CSV, K.LOG, K.PID = (os.path.join(d, x) for x in ('t.csv', 't.log', 't.pid'))\n"
+            "K.Tracker = None\nsys.argv = ['kalshi_tracker.py']\nK.main()")
+    env = {k: v for k, v in os.environ.items() if k != "TENNIS_LOGS"}
+    r = subprocess.run([sys.executable, "-c", code, os.path.join(root, "Model", "tennis-longshots"), tdir], env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "off (Thomas" in open(os.path.join(tdir, "t.log")).read(), r.stderr
+    r = subprocess.run([sys.executable, "-c", code, os.path.join(root, "Model", "tennis-longshots"), tdir],
+                       env=dict(env, TENNIS_LOGS="1"), capture_output=True, text=True, timeout=60)
+    assert r.returncode != 0 and "NoneType" in r.stderr   # switched on it goes on to build its tracker (none here)
+unit = open(os.path.join(root, "deploy", "systemd", "kalshi-tracker.service"), encoding="utf-8").read()
+assert "Restart=on-failure" in unit and "Restart=always" not in unit   # "always" would start it again every 10 s
+print("tennis logs off OK")

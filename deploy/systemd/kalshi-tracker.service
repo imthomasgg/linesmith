@@ -10,7 +10,9 @@ EnvironmentFile=/etc/linesmith.env
 Environment=PYTHONUNBUFFERED=1
 ExecStartPre=/usr/bin/mkdir -p /srv/linesmith/Model/tennis-longshots/tracking
 ExecStart=/srv/linesmith/.venv/bin/python -u kalshi_tracker.py
-Restart=always
+# It stops by itself while the tennis paper logs are off (Thomas, 2026-12-22; TENNIS_LOGS=1 in /etc/linesmith.env turns
+# them back on): only a crash starts it again.
+Restart=on-failure
 RestartSec=10
 
 [Install]

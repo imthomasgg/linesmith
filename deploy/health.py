@@ -61,17 +61,22 @@ try:
 except Exception as e:
     ping("HC_NFL", False, f"stale-line scanner: {stale[1]}; dashboard: {e}")
 
-# Tennis: tour_scan (every 30 min) ran in the last 2 hours
-try:
+# The tennis paper logs are off (Thomas, 2026-12-22), the Kalshi big-order tracker with them. Off on purpose is no
+# fault: both checks keep getting their ping, so they raise no alarm. TENNIS_LOGS=1 turns the logs back on.
+def tennis():
+    """Tennis: tour_scan (every 30 min) ran in the last 2 hours."""
     last = json.load(open(f"{R}/Model/tennis-longshots/tracking/dashboard_state.json")).get("last", {})
     age = (time.time() - last.get("tour_scan", 0)) / 60
-    ping("HC_TENNIS", age < 120, f"tour_scan {age:.0f} min ago")
-except Exception as e:
-    ping("HC_TENNIS", False, str(e))
+    return age < 120, f"tour_scan {age:.0f} min ago"
 
-# Kalshi tracker: its log was written in the last 10 minutes
-try:
+def kalshi():
+    """Kalshi tracker: its log was written in the last 10 minutes."""
     age = (time.time() - os.path.getmtime(f"{R}/Model/tennis-longshots/tracking/kalshi_tracker.log")) / 60
-    ping("HC_KALSHI", age < 10, f"log {age:.0f} min old")
-except Exception as e:
-    ping("HC_KALSHI", False, str(e))
+    return age < 10, f"log {age:.0f} min old"
+
+for var, look in (("HC_TENNIS", tennis), ("HC_KALSHI", kalshi)):
+    try:
+        ok, note = look() if os.environ.get("TENNIS_LOGS") == "1" else (True, "tennis paper logs off")
+    except Exception as e:
+        ok, note = False, str(e)
+    ping(var, ok, note)
