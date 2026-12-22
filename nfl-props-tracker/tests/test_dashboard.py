@@ -75,10 +75,23 @@ for gone in ("kalshi_maker_paper", "kalshi_temp_mm", "tennis_retire_log", "pmus_
     assert gone not in src, gone
 assert "import kalshi_new_series; kalshi_new_series.start()" in src
 
+# the Live board asks for the stale-line answer without the list of logged plays (97% of it); only the Logged tab gets it
+asked = []
+sys.modules["stale_lines"] = types.SimpleNamespace(view=lambda recent=True: asked.append(recent) or {"logged": 1})
+for p in ("/api/stale", "/api/stale?recent=0", "/api/stale?x=1"):
+    assert strict(get(p)) == {"logged": 1}
+assert asked == [True, False, True], asked
+del sys.modules["stale_lines"]
+for need in ("stale:'/api/stale?recent=0',slog:'/api/stale',", "board:['stale'],log:['slog'],", "const v=D.slog;",
+             "if(k==='slog')D.stale=D.slog", "filter(k=>!(k in D)&&k!=='slog')",
+             "if(!document.hidden&&(R.sub==='board'||tick%3===0))refresh()},20000)"):
+    assert page.count(need) == 1, need
+assert page.count("v.recent") == page.split("function log(){")[1].split("\nfunction ")[0].count("v.recent") > 0
+
 
 # ---- security (self-audit 2026-12-19)
-# the write endpoints take JSON from the dashboard's own page only: a plain form POST that a web page elsewhere could send
-# through Thomas's browser, or anything the browser marks cross-site, is refused before it reaches a kill switch
+# the dashboard is read only: the two endpoints that wrote (the Kalshi paper bot's kill switch, hand-entered UTR) are
+# gone since 2026-12-22, so no request can switch the paused bot back on, wherever it comes from
 import email.message
 kills = []
 sys.modules["kalshi_bot"] = types.SimpleNamespace(set_kill=lambda on: kills.append(on) or on)
@@ -97,16 +110,18 @@ def post(path, body, **hdr):
     return int(raw.split(b" ")[1]), json.loads(raw[raw.index(b"\r\n\r\n") + 4:])
 
 
-on = b'{"on": true}'
-assert post("/api/stale_kalshi/kill", on, Content_Type="text/plain")[0] == 403 and kills == []
-assert post("/api/stale_kalshi/kill", b"on=1", Content_Type="application/x-www-form-urlencoded")[0] == 403 and kills == []
-assert post("/api/stale_kalshi/kill", on)[0] == 403 and kills == []  # no Content-Type at all
-assert post("/api/stale_kalshi/kill", on, Content_Type="application/json", Sec_Fetch_Site="cross-site")[0] == 403 and kills == []
-assert post("/api/utr", b'{"source": "x"}', Content_Type="text/plain")[0] == 403
-# the page's own request still works (same-origin, JSON), and so does a JSON request with no browser headers (curl)
-assert post("/api/stale_kalshi/kill", on, Content_Type="application/json", Sec_Fetch_Site="same-origin") == (200, {"ok": True, "killed": True})
-assert post("/api/stale_kalshi/kill", b'{"on": false}', Content_Type="application/json; charset=utf-8") == (200, {"ok": True, "killed": False})
-assert kills == [True, False], kills
+saved = []
+sys.modules["tennis"] = types.SimpleNamespace(save_utr=lambda *a: saved.append(a))
+for path in ("/api/stale_kalshi/kill", "/api/utr", "/api/stale", "/api", "/"):
+    for hdr in ({}, {"Content_Type": "text/plain"}, {"Content_Type": "application/json"},
+                {"Content_Type": "application/json", "Sec_Fetch_Site": "same-origin"},
+                {"Content_Type": "application/json", "Sec_Fetch_Site": "cross-site"}):
+        for body in (b'{"on": true}', b'{"on": false}', b'{"source": "tour", "match_id": "1", "fav_utr": 12}'):
+            assert post(path, body, **hdr) == (403, {"ok": False, "error": "read only"}), (path, hdr)
+assert kills == saved == [], (kills, saved)
+del sys.modules["tennis"]
+for verb in ("PUT", "PATCH", "DELETE"):
+    assert not hasattr(D.H, "do_" + verb), verb
 del sys.modules["kalshi_bot"]
 
 # the page escapes every string from the server as it arrives, so feed text (player and team names, market titles,

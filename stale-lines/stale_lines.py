@@ -200,6 +200,7 @@ MIN_EV = {"game": 0.02, "prop": 0.03}
 # the alerts, the log and every other total are unchanged.
 TOP_EV, TOP_SINCE = 5.0, "2026-12-21"
 MAX_EV = 0.25
+MAX_POINT = 2000          # skip a quote with a line beyond this: no market here comes near it (passing yards: under 400)
 MAX_OVERROUND = 1.12      # skip a sharp market whose two sides add up to more than this (bad quote)
 SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
 # A second source's quote older than this backs no play (Thomas, 2026-12-22; it had no limit). They are normally read
@@ -274,9 +275,9 @@ def ts(s):
 
 
 def no_key(text):
-    """An error message with any apiKey= value masked: a malformed URL's error quotes the whole URL (self-audit
-    2026-12-21), and the logs go into the nightly backup."""
-    return re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", str(text))
+    """An error message with any apiKey= value or Discord webhook token masked: a malformed URL's error quotes the whole
+    URL (self-audit 2026-12-21), and the logs go into the nightly backup."""
+    return re.sub(r"webhooks/[^\s'\"]*", "webhooks/***", re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", str(text)))
 
 
 def get(path, **params):
@@ -302,8 +303,8 @@ def get(path, **params):
                 raw = r.read()
                 if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
                     raw = gzip.decompress(raw)
-                got = json.loads(raw)
-                if path.endswith("/odds"):
+                got = usable(json.loads(raw), path)
+                if got is not None and path.endswith("/odds"):
                     STATUS["last_feed"] = iso(time.time())
                 return got
         except urllib.error.HTTPError as e:
@@ -316,6 +317,34 @@ def get(path, **params):
     if busy:
         log(f"HTTP {busy} {path}: gave up after 3 tries")
     return None
+
+
+UNREAD = {}  # path -> when the log last said a game of it was left out (usable())
+
+
+def usable(got, path):
+    """The answer without the games that can't be read: no id, no team names, or a start time that isn't one. One such
+    game used to end the whole 5-minute poll, every time, for as long as it was in the feed (self-audit 2026-12-22).
+    When not one game of the answer reads, the pull failed (None), so the page and the health check show it: an empty
+    list would look like a day without games. Other answers (sports, scores) pass as they are."""
+    if not got or not path.endswith(("/odds", "/events")):
+        return got
+
+    def reads(e):
+        try:
+            return all(isinstance(e[k], str) and e[k] for k in ("id", "home_team", "away_team")) \
+                and math.isfinite(ts(e["commence_time"]))
+        except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
+            return False
+
+    good = [e for e in (got if isinstance(got, list) else [got]) if reads(e)]
+    bad = (len(got) if isinstance(got, list) else 1) - len(good)
+    if bad and time.time() - UNREAD.get(path, -1e18) >= 3600:  # the loops ask again every 20 s: one line an hour
+        UNREAD[path] = time.time()
+        log(f"{path}: {bad} game(s) left out, no readable start time or teams")
+    if not good:
+        return None
+    return good if isinstance(got, list) else good[0]
 
 
 def meter(used, now=None):
@@ -387,7 +416,8 @@ def quotes(ev, kind):
         for m in b.get("markets", []):
             # a broken quote (a price of 0 or under 100 either way, a point or price that isn't a number, no name, a
             # time that won't read) is skipped: one such quote from any book used to stop the scan of its whole
-            # sport, every pull, with the health check still green (self-audit 2026-12-21)
+            # sport, every pull, with the health check still green (self-audit 2026-12-21). So is a point past
+            # MAX_POINT: p_over() counts up to the line, so one absurd line held both loops for good (2026-12-22)
             try:
                 up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
             except (TypeError, ValueError, AttributeError, OverflowError):
@@ -400,7 +430,7 @@ def quotes(ev, kind):
                 except (TypeError, ValueError, AttributeError, OverflowError):
                     continue
                 if (price is None or not math.isfinite(price) or abs(price) < 100 or not isinstance(o.get("name"), str)
-                        or (pt is not None and not math.isfinite(pt))):
+                        or (pt is not None and not abs(pt) <= MAX_POINT)):  # also drops nan and inf
                     continue
                 player = o.get("description", "") if kind == "prop" or m["key"] in TEAM_MARKETS else ""
                 q[(m["key"], player, o["name"], pt)] = (price, up)
@@ -1772,7 +1802,7 @@ def post(url, payload, what="discord post failed"):
                 log(f"{what}: Discord refused the cards (HTTP 400), sending the text only. It said: {why}")
                 payload = {k: v for k, v in payload.items() if k != "embeds"}
                 continue
-            log(f"{what}: {type(e).__name__}: {e}")
+            log(no_key(f"{what}: {type(e).__name__}: {e}"))
             return False
 
 
@@ -1965,14 +1995,16 @@ def save_kelly(rows):
     os.replace(KELLY + ".tmp", KELLY)
 
 
-# What the Logged tab shows of a play (app.html, log()): the rest (ids, close times) stays out of the answer the page
+# What the Logged tab shows of a play (app.html, log()): the rest (ids, close times) stays out of the answer that tab
 # reads every minute. RECENT is far above a season's plays (about 90 a day); past it the page says how many it leaves out.
 RECENT, RECENT_COLS = 20000, ("first_seen", "commence", "sport", "game", "market", "player", "pick", "point", "book",
                               "price", "playable_to", "fair", "ev", "best_ev", "polls", "confirm", "close_fair", "clv",
                               "result", "actual", "profit", "link")
 
 
-def view(now=None):
+def view(now=None, recent=True):
+    """Everything the stale-line tabs show. recent=False leaves out the list of logged plays, which only the Logged tab
+    reads and which is 97% of the answer: the Live board asks every 20 s (self-audit 2026-12-22)."""
     now = now or time.time()
     b = {}
     if os.path.exists(BOARD):
@@ -2014,8 +2046,9 @@ def view(now=None):
                                 key=lambda x: (x["clv"]["status"] != "losing", -x["n"])),
             "by_book": sorted([dict(book=k, clv=cs(g), **summarise(g)) for k, g in by_book.items()], key=lambda x: -x["n"]),
             "top": top_view(rows, now),
-            "logged": len(rows), "month": month, "today": today, "recent": [{k: r.get(k) for k in RECENT_COLS} for r in
-                       sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:RECENT]]}
+            "logged": len(rows), "month": month, "today": today,
+            **({"recent": [{k: r.get(k) for k in RECENT_COLS} for r in
+                           sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:RECENT]]} if recent else {})}
 
 
 if __name__ == "__main__":

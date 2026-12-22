@@ -5,6 +5,10 @@ set -euo pipefail
 R="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 PY="${2:-/srv/linesmith/.venv/bin/python}"
 cd "$R"
+# the tests' scratch folders go in one place, removed at the end: each run left about 36 in /tmp (2,196 on the server by
+# 2026-12-22)
+TMPDIR=$(mktemp -d); export TMPDIR
+trap 'rm -rf "$TMPDIR" || true' EXIT  # a failed cleanup is not a failed test
 echo "compile"
 "$PY" -m compileall -q nfl-props-tracker Model/tennis-longshots nba-props stale-lines deploy >/dev/null
 test -s nfl-props-tracker/app.html

@@ -109,6 +109,8 @@ b["board"].append(dict(b["board"][0], book="betmgm"))  # a board file written be
 with open(S.BOARD, "w", encoding="utf-8") as f:
     json.dump(b, f)
 v = S.view(now=T + 10)
+short = S.view(now=T + 10, recent=False)  # what the Live board asks for: all of it but the list of logged plays
+assert v["recent"] and short == {k: x for k, x in v.items() if k != "recent"}, short
 assert {x["book"] for x in v["board"]} == {"fanatics", "fanduel"}, v["board"]
 assert {r["book"] for r in v["recent"]} == {"fanatics"} and v["logged"] == 1
 assert [x["book"] for x in v["by_book"]] in ([], ["Fanatics"]), v["by_book"]
