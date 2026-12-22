@@ -387,17 +387,18 @@ function go(s,sub){sub=sub||localStorage['ls_sub_'+s]||ROUTES[s].subs[0][0];if(!
 addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 
 /* ---------------------------------------------------------------- data */
-const EP={nba:'/api/nba',stale:'/api/stale',kn:'/api/kalshi_new',scratch:'/api/scratch',clv:'/api/clv'};
-const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['stale'],knew:['kn'],scratch:['scratch'],clv:['clv']};
+/* the stale-line answer comes in two sizes: `stale` without the list of logged plays (97% of it), `slog` with it, for the Logged tab only */
+const EP={nba:'/api/nba',stale:'/api/stale?recent=0',slog:'/api/stale',kn:'/api/kalshi_new',scratch:'/api/scratch',clv:'/api/clv'};
+const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['slog'],knew:['kn'],scratch:['scratch'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
-async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=safe(await r.json());ERR[k]=null;AT[k]=Date.now()}catch(e){ERR[k]=String(e)}}
+async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=safe(await r.json());ERR[k]=null;AT[k]=Date.now();if(k==='slog')D.stale=D.slog}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
  const ks=NEED[R.sub];busy++;spin();
  await Promise.all(ks.map(get));busy--;spin();
  render(1);chrome();
- if(!refresh.warm){refresh.warm=1;setTimeout(()=>Promise.all(Object.keys(EP).filter(k=>!(k in D)).map(get)).then(chrome),1200)}}
+ if(!refresh.warm){refresh.warm=1;setTimeout(()=>Promise.all(Object.keys(EP).filter(k=>!(k in D)&&k!=='slog').map(get)).then(chrome),1200)}}
 function spin(){['rf1','rf2'].forEach(i=>{const b=document.getElementById(i);if(b)b.classList.toggle('spin',busy>0)})}
-setInterval(()=>{if(!document.hidden)refresh()},60000);
+let tick=0;setInterval(()=>{tick++;if(!document.hidden&&(R.sub==='board'||tick%3===0))refresh()},20000);  // the Live board every 20 s (the scanner's own pace), the rest every 60 s
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
 
 /* ---------------------------------------------------------------- formatting */
@@ -637,7 +638,7 @@ function logs(v){LS=v;LN=150;render()}
 /* Top plays filter (Thomas, 2026-12-21): EV at the first flag of v.top.min_ev (5%)+ only, with its own paper results from v.top.since; the chart is the whole month, as for all plays */
 function logt(on){LT=!!on;localStorage.ls_top=LT?'1':'0';LN=150;render()}
 function log(){
- const v=D.stale;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);if(v.markets)Object.assign(SLM,v.markets);
+ const v=D.slog;if(!v)return empty('Could not load the stale-line scanner.');if(v.error&&!v.status)return empty(v.error);if(v.markets)Object.assign(SLM,v.markets);
  const kd=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}):'–';
  const TP=v.top||null,top=LT&&!!TP,TE=TP?+TP.min_ev:5,B=TP&&TP.backtest||{};
  const N=v.names||{},L=(top?TP.logged_summary:v.logged_summary)||{},all=(v.recent||[]).filter(r=>!top||+r.ev>=TE);

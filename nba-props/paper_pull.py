@@ -8,7 +8,7 @@ Key: ODDS_API_KEY env var or ~/.config/nfl/odds_api_key. Never print or commit i
 Usage: python paper_pull.py <outdir> <statsdir>     Resumable and safe to rerun; it only fetches what is missing.
 On the server it runs nightly from server_paper.py (key from /etc/linesmith.env).
 """
-import glob, os, sys, json, csv, gzip, time, urllib.request, urllib.parse, urllib.error, datetime as dt
+import glob, os, re, sys, json, csv, gzip, time, urllib.request, urllib.parse, urllib.error, datetime as dt
 
 SPORT = "basketball_nba"
 MARKETS = "player_threes"
@@ -50,6 +50,9 @@ def get(path, **params):
             raise
         except (urllib.error.URLError, TimeoutError, ConnectionError):
             time.sleep(5 * (attempt + 1))
+        except Exception as e:  # a malformed URL's error quotes the whole URL, key and all, and server_paper.py puts a
+            # step's error in status.json (the dashboard shows it) and run.log: mask the key (self-audit 2026-12-22)
+            raise RuntimeError(re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", f"{type(e).__name__}: {e}")) from None
     raise RuntimeError("API failed 6 times: " + path)
 
 

@@ -225,7 +225,7 @@ class H(BaseHTTPRequestHandler):
                 if STALE not in sys.path:
                     sys.path.insert(0, STALE)
                 import stale_lines
-                v = stale_lines.view()
+                v = stale_lines.view(recent=not self.path.endswith("?recent=0"))
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = _json(v), "application/json"
@@ -280,37 +280,11 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):  # the page was closed or reloaded before the answer was read
             self.close_connection = True
     def do_POST(self):
-        # endpoints that write: hand-entered UTR ratings for a tennis match; the Kalshi paper bot's kill switch.
-        # Only JSON, and never from another site: a web page Thomas opens elsewhere could otherwise send a plain form
-        # POST here through his browser (no login on the tailnet). A JSON POST from another site needs a CORS
-        # preflight, which this server never grants; Sec-Fetch-Site is the browser's own word on where it came from.
-        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if ctype != "application/json" or (self.headers.get("Sec-Fetch-Site") or "").lower() == "cross-site":
-            self.send_response(403); self.send_header("Content-Type", "application/json"); self.end_headers()
-            self.wfile.write(b'{"ok":false,"error":"JSON from this page only"}')
-            return
-        if self.path.startswith("/api/stale_kalshi/kill"):
-            try:
-                if STALE not in sys.path:
-                    sys.path.insert(0, STALE)
-                import kalshi_bot
-                n = int(self.headers.get("Content-Length") or 0)
-                b = json.loads(self.rfile.read(min(n, 1000)) or b"{}")
-                code, body = 200, json.dumps({"ok": True, "killed": kalshi_bot.set_kill(bool(b.get("on")))}).encode()
-            except Exception as e:
-                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
-        elif self.path.startswith("/api/utr"):
-            import tennis
-            try:
-                n = int(self.headers.get("Content-Length") or 0)
-                b = json.loads(self.rfile.read(min(n, 10000)) or b"{}")
-                tennis.save_utr(b.get("source"), b.get("match_id"), b.get("fav_utr"), b.get("dog_utr"))
-                code, body = 200, b'{"ok":true}'
-            except Exception as e:
-                code, body = 400, json.dumps({"ok": False, "error": str(e)}).encode()
-        else:
-            code, body = 404, b"{}"
-        self.send_response(code); self.send_header("Content-Type", "application/json"); self.end_headers(); self.wfile.write(body)
+        # Read only: nothing here takes a write. The two endpoints that did, the Kalshi paper bot's kill switch and
+        # hand-entered UTR ratings, had no button on the page any more, and anything on the tailnet could still have
+        # turned the paused bot back on through them (self-audit 2026-12-22). The bot: kalshi_bot.py pause | resume.
+        self.send_response(403); self.send_header("Content-Type", "application/json"); self.end_headers()
+        self.wfile.write(b'{"ok":false,"error":"read only"}')
     def log_message(self, *a):
         pass
 

@@ -60,6 +60,32 @@ for weird in ({"last_update": "not a time"}, {"outcomes": ["x", None, {"name": "
     assert ("h2h", "", "A", None) not in S.quotes(e, "game")["fanduel"]
     S.scan_event(e, "game", now)
 
+# ---------------------------------------------------------------- an absurd line can't hold the scanner (2026-12-22)
+# p_over() counts up to the line, 80 times a price: FanDuel's nearest line at 1e12 used to run for hours under LOCK
+for pt in (1e12, -1e12, 2000.1, float("inf"), float("nan")):
+    e = {"bookmakers": [{"key": "fanduel", "last_update": iso, "markets": [{"key": "player_points", "outcomes": [
+        {"name": n, "description": "P", "price": -110, "point": x} for x in (pt, 24.5) for n in ("Over", "Under")]}]}]}
+    q = S.quotes(e, "prop")["fanduel"]
+    assert {k[3] for k in q} == {24.5}, (pt, q)
+    t0 = time.time()
+    assert S.prop_close(q, ("player_points", "P", "Over", 22.5), "NBA")[1] == 24.5 and time.time() - t0 < 2
+assert S.MAX_POINT == 2000
+
+# ---------------------------------------------------------------- a game that can't be read is left out, not the poll
+good = ev(4, -110)
+broken = [dict(good, commence_time=x) for x in (None, "", "soon", 5)] + [dict(good, home_team=None), dict(good, id=""),
+          {k: v for k, v in good.items() if k != "commence_time"}, None, "x", []]
+n = len(logged)
+for p in ("basketball_nba/odds", "basketball_nba/events"):
+    assert S.usable(broken + [good], p) == [good]
+assert len(logged) == n + 2 and f"{len(broken)} game(s) left out" in logged[-1]
+assert S.usable(broken, "basketball_nba/odds") is None          # games came back, none readable: a failed pull
+assert len(logged) == n + 2                                     # one line an hour, not one every 20 s
+assert S.usable(good, "basketball_nba/events/e4/odds") == good and S.usable(broken[0], "basketball_nba/events/e4/odds") is None
+for p, x in (("", [{"key": "basketball_nba"}]), ("basketball_nba/scores", [{"id": "x"}]), ("basketball_nba/odds", []),
+             ("basketball_nba/events/e4/odds", {})):
+    assert S.usable(x, p) == x                                  # sports, scores and empty answers pass as they are
+
 # ---------------------------------------------------------------- the 5-minute poll alerts before the bot and the shadow
 src = open(S.__file__, encoding="utf-8").read()
 poll = src.split("def poll(")[1].split("\ndef ")[0]
@@ -74,7 +100,8 @@ for k, n in (("TRACK", ""), ("LOG_CSV", "f.csv"), ("LOG", "log"), ("BOARD", "b.j
     if hasattr(G, k):
         setattr(G, k, os.path.join(tmp, n) if n else tmp)      # nothing the reload points back at the checkout
 os.environ["ODDS_API_KEY"] = "SECRETKEY123"
-body = json.dumps([{"id": "x"}]).encode()
+GAME = {"id": "x", "home_team": "H", "away_team": "A", "commence_time": "2026-12-22T00:00:00Z"}
+body = json.dumps([GAME, dict(GAME, commence_time=None)]).encode()   # get() itself leaves the unreadable one out
 
 
 class Resp(io.BytesIO):
@@ -102,16 +129,29 @@ def opener(answer):
 
 
 G.urllib.request.urlopen = opener(Resp(gzip.compress(body), "gzip"))
-assert G.get("basketball_nba/odds", markets="h2h") == [{"id": "x"}] and G.STATUS["credits_left"] == 1000
+assert G.get("basketball_nba/odds", markets="h2h") == [GAME] and G.STATUS["credits_left"] == 1000
 assert seen[-1].get_header("Accept-encoding") == "gzip"
 G.urllib.request.urlopen = opener(Resp(body, None))             # an answer that isn't gzipped still reads
-assert G.get("basketball_nba/odds", markets="h2h") == [{"id": "x"}] and G.STATUS["credits_left"] == 999
+assert G.get("basketball_nba/odds", markets="h2h") == [GAME] and G.STATUS["credits_left"] == 999
 G.time.sleep = lambda s: None
 url = seen[-1].full_url
+G.STATUS["last_feed"] = None                                    # the health check's clock for the odds feed: a feed
+G.urllib.request.urlopen = opener(Resp(json.dumps([dict(GAME, commence_time=1797897600)]).encode(), None))
+assert G.get("basketball_nba/odds") is None and G.STATUS["last_feed"] is None    # with no readable game doesn't move it,
+G.urllib.request.urlopen = opener(Resp(b"[]", None))
+assert G.get("basketball_nba/odds") == [] and G.STATUS["last_feed"]              # a day without games does
 G.urllib.request.urlopen = opener(ValueError(f"URL can't contain control characters. {url!r} (found at least ' ')"))
 assert G.get("basketball_nba/events/abc def/odds") is None
 assert logged and all("SECRETKEY123" not in x for x in logged) and "apiKey=***" in logged[-1], logged[-1]
 assert G.no_key("x?a=1&apiKey=abc&b=2 'apiKey=zz'") == "x?a=1&apiKey=***&b=2 'apiKey=***'"
+# a webhook pasted without https:// fails with an error that quotes it, token and all
+import clv, lateness
+play = next(r for r in sent if r["event_id"] == "e2")
+clv.alerting, lateness.sent = lambda: {("Stale lines", G.market_name(play))}, lambda *a: None
+os.environ["STALE_WEBHOOK"] = "discord.com/api/webhooks/123/TOKEN456"
+G.alert([play])
+del os.environ["STALE_WEBHOOK"]
+assert logged[-1].startswith("alert failed") and "webhooks/***" in logged[-1] and "TOKEN456" not in logged[-1], logged[-1]
 for f in ("nba_live_fav.py", "nba_live_props.py"):                # the live NBA loggers mask it the same way
     t = open(os.path.join(os.path.dirname(HERE), "Model", "tennis-longshots", f), encoding="utf-8").read()
     assert t.count('log(re.sub(r"apiKey=[^&\\s\'\\"]*", "apiKey=***", f"{type(e).__name__}: {e}') == 1, f
