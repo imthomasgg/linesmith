@@ -83,7 +83,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
 - Daily results (Thomas, 2026-12-15; to the alerts channel since 2026-12-21): one Discord message at 9 AM Eastern with
   yesterday's plays, record, units and CLV (daily()).
 view() feeds /api/stale."""
-import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1664,9 +1664,46 @@ def daily_payload(rows, day):
     return {"content": head, "embeds": [day_e, all_e]}
 
 
+BACKUPS = "/var/backups/linesmith"  # the nightly copy of the tracking data (deploy/backup.sh, 4:15 AM Eastern)
+BACKUP_MAX_AGE = 24 * 3600  # checked from 9 AM to noon: last night's is under 8 h old, the one before over 28 h
+
+
+def backup_problem(now, folder=None, server=None):
+    """What is wrong with last night's backup, in a sentence, or None when it is fine: there, from last night, not half
+    the size of the one before, and it unpacks in full with the play log in it. Nobody looked at it before the practice
+    restore of 2026-12-22 (Thomas), so a night that failed would have gone unseen. Not checked off the server."""
+    import tarfile
+    folder = folder or BACKUPS
+    try:
+        have = sorted(n for n in os.listdir(folder) if n.startswith("tracking-") and n.endswith(".tgz"))
+    except OSError as e:
+        server = HERE.startswith("/srv/linesmith/") if server is None else server
+        return f"The backup folder can't be read ({type(e).__name__})." if server else None
+    if not have:
+        return "There is no backup at all."
+    try:
+        path = os.path.join(folder, have[-1])
+        st = os.stat(path)
+        if now - st.st_mtime > BACKUP_MAX_AGE:
+            return f"No backup was made last night. The newest is from {et(st.st_mtime):%a %b %-d}."
+        if len(have) > 1 and st.st_size < os.path.getsize(os.path.join(folder, have[-2])) / 2:
+            return "Last night's backup is less than half the size of the one before."
+        with gzip.open(path) as z:
+            with tarfile.open(fileobj=z, mode="r|") as t:
+                sizes = {m.name: m.size for m in t}
+            while z.read(1 << 20):  # to the end, where gzip compares its checksum: a cut-off or damaged file fails
+                pass
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+        return f"Last night's backup can't be opened ({type(e).__name__})."
+    if not sizes.get("stale-lines/tracking/stale_flags.csv"):
+        return "Last night's backup doesn't have the play log in it."
+    return None
+
+
 def daily(rows, now=None):
     """Once a day at DAILY_HOUR Eastern: grade, then post yesterday's results to the daily webhook, or to the alerts
-    channel without one (Thomas, 2026-12-21; until then it was never sent, no daily webhook was ever set)."""
+    channel without one (Thomas, 2026-12-21; until then it was never sent, no daily webhook was ever set). A problem
+    with last night's backup is added on top."""
     from datetime import timedelta
     now = now or time.time()
     d = et(now)
@@ -1685,7 +1722,12 @@ def daily(rows, now=None):
     grade_save(rows, now)
     with LOCK:
         snap = dict(rows)
-    if not post(url, daily_payload(snap, d.date() - timedelta(days=1))):
+    msg, bad = daily_payload(snap, d.date() - timedelta(days=1)), backup_problem(now)
+    if bad:
+        log(f"backup: {bad}")
+        msg["embeds"].insert(0, {"color": RED, "title": "Backup problem", "footer": FOOTER,
+                                 "description": f"{bad} Ask Claude to look at the nightly backup."})
+    if not post(url, msg):
         return False  # not marked sent: tried again at the next poll
     os.makedirs(TRACK, exist_ok=True)
     with open(DAILY_STATE, "w", encoding="utf-8") as f:
