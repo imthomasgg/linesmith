@@ -31,7 +31,9 @@ BODY = {"stale-lines/stale_lines.py": 1, "stale-lines/weekly_report.py": 1, "dep
         # recap, and the Discord test's fake posts
         "stale-lines/kalshi_new_series.py": 1, "stale-lines/late_scratch.py": 2, "stale-lines/tests/test_discord.py": 4,
         # the live NBA plays' alerts, in their own Discord channel (Thomas, 2026-12-22): one call to S.post
-        "Model/tennis-longshots/nba_live_alerts.py": 1}
+        "Model/tennis-longshots/nba_live_alerts.py": 1,
+        # and their daily results in the same channel (Thomas, 2026-12-23): one call to S.post
+        "Model/tennis-longshots/nba_live_daily.py": 1}
 SENDS = {"post", "put", "patch", "delete"}
 
 

@@ -311,6 +311,10 @@ if __name__ == "__main__":
             import nba_live_props; nba_live_props.start()
         except Exception as e:
             print(f"nba_live_props not started: {e}")
+        try:  # the live plays' daily results, 9 AM ET in their own Discord channel (Thomas, 2026-12-23)
+            import nba_live_daily; nba_live_daily.start()
+        except Exception as e:
+            print(f"nba_live_daily not started: {e}")
         try:  # NBA 3s main-line paper test (Thomas, 2026-12-12): nightly run at 09:30 ET in its own process
             if NBA_PROPS not in sys.path:
                 sys.path.insert(0, NBA_PROPS)

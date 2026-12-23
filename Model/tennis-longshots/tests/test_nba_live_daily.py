@@ -1,0 +1,93 @@
+"""Offline test for the live plays' daily results (Thomas, 2026-12-23): 9 AM Eastern, once a day, to the live channel
+only; yesterday's alerted plays, the ones still up a minute later, and the totals so far. Temp files, fake Discord."""
+import json, os, sys, tempfile
+from datetime import date
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import nba_live_daily as D
+A, F, N = D.A, D.F, D.N
+
+tmp = tempfile.mkdtemp()
+for k in ("LIVE_WEBHOOK", "STALE_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK"):
+    os.environ.pop(k, None)
+A.WEBHOOK_FILE = os.path.join(tmp, "live_webhook")
+N.TRACK, N.LOG, N.CSV = tmp, os.path.join(tmp, "n.log"), os.path.join(tmp, "n.csv")
+F.TRACK, F.CSV, D.STATE = tmp, os.path.join(tmp, "f.csv"), os.path.join(tmp, "daily.json")
+S = A._stale()
+import clv as C
+S.LOG = os.path.join(tmp, "s.log")
+C.ALERTS = os.path.join(tmp, "alerts.json")
+json.dump({"markets": [{"tracker": N.TRACKER, "market": "In-game points", "added": "2026-12-22"},
+                       {"tracker": N.TRACKER, "market": "In-game threes", "added": "2026-12-22"},
+                       {"tracker": N.TRACKER, "market": "In-game rebounds", "added": "2026-12-23"},
+                       {"tracker": "Stale lines", "market": "NBA Points", "added": "2026-12-21"}]}, open(C.ALERTS, "w"))
+
+
+def prop(tip, stat, result, pl, e5="0.05", up="0", game="26DEC22UTABOS"):
+    return dict({c: "" for c in N.COLS}, logged_at=tip, tip=tip, game=game, stat=stat, result=result, pl=pl, edge_5m=e5,
+                still_offered=up, player="P", side="Over", line="1.5")
+
+
+D22, D21 = "2026-12-23T00:40:00Z", "2026-12-22T00:40:00Z"     # 7:40 PM ET on Dec 22 and Dec 21
+LATE = "2026-12-23T05:30:00Z"                                 # 12:30 AM ET: still the Dec 22 day
+N.save_rows([prop(D21, "PTS", "won", "0.9", game="26DEC21MIADEN"),          # before the alerts began
+             prop(D22, "PTS", "won", "1.2", "0.1", "1"), prop(D22, "PTS", "lost", "-1.0", "-0.02"),
+             prop(LATE, "PTS", "won", "0.8", "0.04", "1", "26DEC22DALGSW"), prop(D22, "PTS", "void", "0.0", "0.5"),
+             prop(D22, "3PM", "lost", "-1.0", "-"), prop(D22, "3PM", "", "", ""),
+             prop(D22, "REB", "won", "1.0"),                               # on the list, but only from the 23rd
+             prop(D22, "AST", "lost", "-1.0"),
+             prop("2026-12-24T00:40:00Z", "PTS", "won", "5.0", game="26DEC23NYKLAL")])   # a later day: not in this message
+F.save_rows([dict({c: "" for c in F.COLS}, logged_at=D22, tip=D22, event="KXNBAGAME-26DEC22UTABOS", team="BOS", result="won",
+                  pl="0.5", edge_5m="0.2", still_offered="0")])
+
+m = D.message(date(2026, 12, 22))
+json.dumps(m)
+day, far = m["embeds"]
+v = {f["name"]: f["value"] for f in day["fields"]}
+# points: +1.2 -1.0 +0.8 (the void is left out of the record and the CLV); threes: -1.0 and one with no result yet
+assert m["content"] == "Live plays, Tue Dec 22: 2-2, +0.00u", m["content"]
+assert day["title"] == "Daily results · Tue Dec 22" and day["color"] == S.AMBER
+assert day["description"].split("\n") == ["6 live plays alerted here",
+                                          "**Points** · 2-1 · `+1.00u` · ROI +33.3% · CLV +4.0%",
+                                          "**Threes** · 0-1 · `-1.00u` · ROI -100.0%"], day["description"]
+assert v["Record"] == "`2-2`" and v["Avg CLV, 5 min later"] == "`+4.00%`" and v["Beat that price"] == "`67%`" and v["Not graded"] == "`2`", v
+assert v["Still up a minute later: 2 of 6"] == "**Those only** · 2-0 · `+2.00u` · ROI +100.0% · CLV +7.0%", v
+rest = v["Logged, not alerted yet"].split("\n")
+assert rest == ["**Moneyline** · 1-0 · `+0.50u` · ROI +50.0% · 1 of 100 plays",
+                "**Assists** · 0-1 · `-1.00u` · ROI -100.0% · 1 of 100 plays",
+                "**Rebounds** · 1-0 · `+1.00u` · ROI +100.0% · 1 of 100 plays"], rest
+assert far["description"].split("\n") == ["**Alerts here** · 2-2 · `+0.00u` · ROI +0.0% · CLV +4.0%",
+                                          "**Of those, still up a minute later** · 2-0 · `+2.00u` · ROI +100.0% · CLV +7.0%",
+                                          "**Every live play logged** · 5-3 · `+1.40u` · ROI +17.5% · CLV +6.7%"], far["description"]
+assert "ROI +17.5%" in far["fields"][0]["name"] and "95% range" in far["fields"][0]["value"] and "●" in far["fields"][0]["value"]
+# the next day rebounds alert too, and a day with nothing says so
+assert D.payload([dict(D.plays()[7], day="2026-12-23")], date(2026, 12, 23), {(N.TRACKER, "In-game rebounds"): "2026-12-23"})[
+    "content"] == "Live plays, Wed Dec 23: 1-0, +1.00u"
+quiet = D.message(date(2026, 12, 25))
+assert quiet["content"] == "Live plays, Fri Dec 25: no alerts" and "No live plays logged" in quiet["embeds"][0]["description"]
+only = D.message(date(2026, 12, 21))
+assert "No live plays alerted" in only["embeds"][0]["description"] and only["embeds"][0]["fields"][0]["name"] == "Logged, not alerted yet"
+assert D.payload([], date(2026, 12, 22), {})["embeds"][1]["description"] == "No live plays yet."
+# a CLV just under 0 reads +0.0%, not -0.0%
+assert D.line("X", D.total([dict(D.plays()[1], clv=-0.02)])).endswith("CLV +0.0%")
+# a night of 300 plays in every market stays inside Discord's limits
+big = [dict(D.plays()[1], market=k, day="2026-12-22") for k in ("In-game points", "In-game threes", "In-game rebounds", "In-game assists", F.MARKET) for _ in range(60)]
+b = D.payload(big, date(2026, 12, 22), {(N.TRACKER, k): "2026-12-22" for k in ("In-game points", "In-game threes")})
+assert sum(S.embed_chars(e) for e in b["embeds"]) < 2500 and all(len(f["value"]) <= 1024 for e in b["embeds"] for f in e.get("fields", []))
+
+# ---- when it goes out
+hook, ok = [], [True]
+S.post = lambda url, m, what="": hook.append((url, m["content"])) or ok[0]
+at = lambda s: S.ts(s)
+nine = at("2026-12-23T14:00:00Z")      # 9 AM Eastern
+os.environ["STALE_WEBHOOK"] = os.environ["DISCORD_WEBHOOK"] = "https://hook.example/other"
+assert D.daily(nine) is False and hook == []                                    # no live channel: never another one
+open(A.WEBHOOK_FILE, "w").write("https://hook.example/live\n")
+assert D.daily(nine - 1) is False and D.daily(at("2026-12-23T17:00:00Z")) is False and hook == []   # 8:59 AM, noon
+ok[0] = False
+assert D.daily(nine) is False and len(hook) == 1 and not os.path.exists(D.STATE)                    # refused: tried again
+ok[0] = True
+assert D.daily(nine + 300) is True and hook[-1] == ("https://hook.example/live", "Live plays, Tue Dec 22: 2-2, +0.00u"), hook
+assert D.daily(nine + 600) is False and len(hook) == 2                          # once a day
+assert D.daily(nine + 86400) is True and hook[-1][1] == "Live plays, Wed Dec 23: 1-0, +5.00u", hook[-1]
+assert open(N.LOG, encoding="utf-8").read().count("daily results sent for") == 2
+print("test_nba_live_daily: ok")
