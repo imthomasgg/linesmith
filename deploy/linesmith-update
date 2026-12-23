@@ -5,17 +5,28 @@
 # Root never runs a file the app's user (linesmith) can edit. linesmith owns the live checkout /srv/linesmith and runs
 # the dashboard, the scanner and Remote Control there; until 2026-12-19 root ran /srv/linesmith/deploy/update.sh
 # itself, so anything running as linesmith could edit that file and become root within 2 minutes (self-audit).
-# Now root keeps its own copy of GitHub main in /var/lib/linesmith/src, fetched straight from GitHub (the repo is
-# public, so no key is needed), and runs update.sh from that copy. update.sh deploys exactly that commit.
+# Now root keeps its own copy of GitHub main in /var/lib/linesmith/src, fetched straight from GitHub, and runs update.sh
+# from that copy. update.sh deploys exactly that commit.
+#
+# The fetch signs in with the server's deploy key (made by linesmith-finish), so it works when the
+# repo is private (Thomas, 2026-12-23). linesmith owns that key file, but can't use it to feed root other code: the
+# address is fixed here and GitHub's host key is pinned below, so a swapped key can only make the fetch fail. If the
+# signed-in fetch fails, the public address is tried, which works only while the repo is public. src_head says which
+# one worked.
 set -uo pipefail
-URL=${LINESMITH_REPO_URL:-https://github.com/imthomasgg/linesmith.git}  # the unit could point it elsewhere; root-owned
+URL=${LINESMITH_REPO_URL:-git@github.com:imthomasgg/linesmith.git}  # the unit could point it elsewhere; root-owned
+PUBLIC_URL=https://github.com/imthomasgg/linesmith.git
+KEY=/home/linesmith/.ssh/id_ed25519
 STATE=/var/lib/linesmith
 SRC=$STATE/src
 umask 022
 cd /                          # never a folder the app's user can write (python3 would import from it)
-export GIT_TERMINAL_PROMPT=0  # if the repo ever went private, fail at once instead of waiting for a password
+export GIT_TERMINAL_PROMPT=0  # the public address on a private repo: fail at once instead of waiting for a password
 mkdir -p "$STATE"
 exec 8>"$STATE/src.lock"; flock -n 8 || exit 0   # held through update.sh too (exec keeps it): nobody resets SRC under it
+# GitHub's host key, from docs.github.com "GitHub's SSH key fingerprints" (SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU)
+echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$STATE/github_known_hosts"
+export GIT_SSH_COMMAND="ssh -F /dev/null -i $KEY -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=ssh-ed25519 -o UserKnownHostsFile=$STATE/github_known_hosts -o GlobalKnownHostsFile=/dev/null"
 
 notify() {  # same one-line Discord message as update.sh; the webhook comes from /etc/linesmith.env, never printed
   [ -n "${DISCORD_WEBHOOK:-}" ] || return 0
@@ -30,7 +41,7 @@ PY
 
 if [ ! -d "$SRC/.git" ]; then  # first run (or the copy was deleted): clone it
   rm -rf "$SRC.tmp"
-  if ! timeout 300 git clone -q "$URL" "$SRC.tmp"; then
+  if ! timeout 300 git clone -q "$URL" "$SRC.tmp" && ! { rm -rf "$SRC.tmp"; timeout 300 git clone -q "$PUBLIC_URL" "$SRC.tmp"; }; then
     rm -rf "$SRC.tmp"
     N=$(( $(cat "$STATE/src_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/src_fails"
     if [ "$N" = 30 ]; then
@@ -45,10 +56,14 @@ fi
 
 # A failed fetch keeps the last good copy, and update.sh deploys nothing that run (it counts the failure and says so
 # on Discord after an hour, as it always has).
-if timeout 120 git -C "$SRC" fetch -q origin main && git -C "$SRC" reset -q --hard origin/main; then
-  export LINESMITH_SRC_FETCH=ok
-else
-  export LINESMITH_SRC_FETCH=failed
+fetch_main() {  # $1: the address, saved as origin too (copies made before 2026-12-23 have the public one)
+  git -C "$SRC" remote set-url origin "$1" && timeout 120 git -C "$SRC" fetch -q origin main \
+    && git -C "$SRC" reset -q --hard origin/main
+}
+export LINESMITH_SRC_FETCH=ok
+if fetch_main "$URL"; then HOW="signed in"
+elif fetch_main "$PUBLIC_URL"; then HOW="public address, the signed-in fetch failed"
+else LINESMITH_SRC_FETCH=failed; HOW="both addresses"
 fi
-echo "$(git -C "$SRC" rev-parse HEAD) $(date -Is) fetch $LINESMITH_SRC_FETCH" > "$STATE/src_head"
+echo "$(git -C "$SRC" rev-parse HEAD) $(date -Is) fetch $LINESMITH_SRC_FETCH ($HOW)" > "$STATE/src_head"
 exec "$SRC/deploy/update.sh"

@@ -30,9 +30,9 @@ write_files:
       fi
       echo "GitHub OK."
       [ -d $R/.git ] || { mkdir -p $R; chown $U: $R; runuser -u $U -- git clone -q "$REPO" $R; }
-      # root's own copy of main: setup runs from it, never from the app's checkout (repo is public, no key needed)
+      # root's own copy of main: setup runs from it, never from the app's checkout (same deploy key: the repo can be private)
       S=/var/lib/linesmith/src; mkdir -p /var/lib/linesmith
-      [ -d $S/.git ] || git clone -q https://github.com/imthomasgg/linesmith.git $S
+      [ -d $S/.git ] || GIT_SSH_COMMAND="ssh -F /dev/null -i /home/$U/.ssh/id_ed25519 -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/$U/.ssh/known_hosts" git clone -q "$REPO" $S
       $S/deploy/setup.sh
       echo; echo "STEP B. Paste your keys into the file that opens now, then press Ctrl+O, Enter, Ctrl+X."
       read -rp "Press Enter to open it..." _

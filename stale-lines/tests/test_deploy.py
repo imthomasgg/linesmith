@@ -53,7 +53,7 @@ assert "sudo /srv/linesmith/deploy/setup.sh" not in setup
 cc = read("cloud-config.yaml")
 fin = cc.split("path: /usr/local/sbin/linesmith-finish")[1].split("runcmd:")[0]
 assert "$R/deploy/setup.sh" not in fin and "S=/var/lib/linesmith/src" in fin and "\n      $S/deploy/setup.sh\n" in fin
-assert "git clone -q https://github.com/imthomasgg/linesmith.git $S" in fin
+assert 'git clone -q "$REPO" $S' in fin and "https://github.com/imthomasgg/linesmith.git" not in fin   # the repo can be private
 sed = re.search(r"sed -i '([^']+)' /usr/local/sbin/linesmith-finish", inst).group(1)
 with tempfile.NamedTemporaryFile("w+", suffix=".sh") as old:   # the helper as cloud-config installed it before
     old.write('[ -d $R/.git ] || { mkdir -p $R; }\n$R/deploy/setup.sh\necho; echo "STEP B."\n'); old.flush()
@@ -64,10 +64,43 @@ with tempfile.NamedTemporaryFile("w+", suffix=".sh") as old:   # the helper as c
 # linesmith-update: root's own copy of main, fetched from GitHub itself (not from the live checkout's remote), then
 # update.sh from that copy
 boot = read("linesmith-update")
-assert "URL=${LINESMITH_REPO_URL:-https://github.com/imthomasgg/linesmith.git}" in boot
+assert "\nURL=${LINESMITH_REPO_URL:-git@github.com:imthomasgg/linesmith.git}" in boot
 assert "STATE=/var/lib/linesmith\n" in boot and "SRC=$STATE/src\n" in boot
 assert 'exec "$SRC/deploy/update.sh"' in boot and "/srv/linesmith" not in boot.split("set -uo pipefail")[1]
 assert "\ncd /" in boot and "export GIT_TERMINAL_PROMPT=0" in boot
+
+# the fetch signs in with the server's deploy key, so it works on a private repo (Thomas, 2026-12-23): GitHub's host key
+# is pinned, root's ssh reads no config or host list the app's user could edit, and the signed-in address comes first
+import base64, hashlib
+pin = re.search(r'echo "github\.com ssh-ed25519 (\S+)" > "\$STATE/github_known_hosts"', boot).group(1)
+assert base64.b64encode(hashlib.sha256(base64.b64decode(pin)).digest()) == b"+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU="
+sshc = re.search(r'export GIT_SSH_COMMAND="([^"]+)"', boot).group(1)
+for o in ("-F /dev/null", "-i $KEY", "IdentitiesOnly=yes", "BatchMode=yes", "StrictHostKeyChecking=yes",
+          "UserKnownHostsFile=$STATE/github_known_hosts", "GlobalKnownHostsFile=/dev/null"):
+    assert o in sshc, o
+assert boot.index("export GIT_SSH_COMMAND") < boot.index("git clone")
+
+# run its fetch part for real on two local repos: signed in when that works, else the public address, else "failed"
+part = boot[boot.index("fetch_main() {"):boot.index('exec "$SRC/deploy/update.sh"')]
+with tempfile.TemporaryDirectory() as t:
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", *a],
+                                    check=True, capture_output=True, text=True).stdout.strip()
+    heads = {}
+    git("init", "-q", "-b", "main", t + "/signed"); git("-C", t + "/signed", "commit", "-q", "--allow-empty", "-m", "a")
+    git("clone", "-q", t + "/signed", t + "/public"); git("clone", "-q", t + "/public", t + "/src")
+    for n in ("signed", "public"):
+        git("-C", t + "/" + n, "commit", "-q", "--allow-empty", "-m", n)
+        heads[n] = git("-C", t + "/" + n, "rev-parse", "HEAD")
+    for url, public, want, head in (("signed", "public", "fetch ok (signed in)", "signed"),
+                                    ("gone", "public", "fetch ok (public address, the signed-in fetch failed)", "public"),
+                                    ("gone", "gone", "fetch failed (both addresses)", "public"),   # keeps the last good copy
+                                    ("signed", "gone", "fetch ok (signed in)", "signed")):         # a private repo
+        env = dict(os.environ, SRC=t + "/src", STATE=t, URL=t + "/" + url, PUBLIC_URL=t + "/" + public)
+        r = subprocess.run(["bash", "-c", "set -uo pipefail\n" + part + '\necho "$LINESMITH_SRC_FETCH"'], env=env,
+                           capture_output=True, text=True)
+        line = open(t + "/src_head").read()
+        assert want in line and line.startswith(heads[head]), (url, public, line, r.stderr)
+        assert r.stdout.strip() == ("failed" if "failed (both" in want else "ok"), r.stdout
 
 # update.sh: refuses to run from the live checkout, deploys root's commit, runs setup.sh from root's copy, and decides
 # on root's side whether the units and root's scripts need reinstalling
