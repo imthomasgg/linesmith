@@ -138,11 +138,12 @@ assert S.pick_text(next(r for r in rows.values() if r["market"] == "alternate_sp
     == f"{DUKE} -22.5"
 assert len([r for r in sent if r["event_id"] == "a1"]) == 3  # alerted once each
 board = S.BOARDS["fast"]
-rep = [b for b in board if b["game"] == "Away @ Home" and b["market"] == "alternate_spreads"]
-assert len(rep) == 1 and rep[0]["repeat"], rep  # the same side, already logged on its main line: shown, not logged
+alts = {(b["game"], b["market"], b["pick"]) for b in board if b["market"].startswith("alternate_")}
+g1 = f"{GRAM} @ {DUKE}"  # a2's alternate spread is the same side as its main line, logged first: not on the board
+assert alts == {(g1, "alternate_spreads", DUKE), (g1, "alternate_spreads", GRAM), (g1, "alternate_team_totals", "Over")}, alts
 # the alternate flags stay on the board between 5-minute pulls (not just FAST_STALE)
 S.fast_poll(rows, now=NOW + 2 + S.FAST_STALE + 30)
-assert any(b["market"] == "alternate_spreads" and b["game"] == "Away @ Home" for b in S.BOARDS["fast"])
+assert any(b["market"] == "alternate_spreads" and b["game"] == g1 for b in S.BOARDS["fast"])
 assert S.STATUS["fast_plan"]["alt"] == 2 and S.STATUS["fast_plan"]["alt_hot"] == 1, S.STATUS["fast_plan"]
 
 # the close: Pinnacle's later alternate ladder (and its main line at the same number) refresh it until the start

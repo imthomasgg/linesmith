@@ -59,6 +59,8 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   every 5 min when the measured pace passes ALT_CAP credits a month (over 12 h or more), off below CREDIT_FLOOR. About 0.7-1.1M credits a
   month on top of the rest (61 games a day with NCAAB). An alternate line is the same play as the main line of that
   side (one play per side per game), so a side already logged on its main line isn't logged again on an alternate.
+- Live board (Thomas, 2026-12-23): only the first log of each play, at the book and number it was logged at. The same
+  play at another book or number used to show too, tagged "already logged"; record() now leaves it off the board.
 - Books (Thomas, 2026-12-16): plays are only recommended at the books in TARGETS, in both loops.
   The fast loop first also covered Caesars, BetMGM, Fliff and ESPN BET; plays it logged there are moved out of the
   log into OTHER_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
@@ -790,18 +792,12 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
     sharp = q.get(PROP_SHARP if kind == "prop" else GAME_SHARP, {})
     game = f"{ev['away_team']} @ {ev['home_team']}"
     board = []
-    logged = {play(r): r for r in rows.values() if r["event_id"] == ev["id"]}
+    logged = {play(r) for r in rows.values() if r["event_id"] == ev["id"]}
     for fl in sorted(flags, key=lambda f: -f["ev"]):  # same play at several books in one poll: log the best price
         i = fid(ev["id"], fl["book"], fl["key"])
         r = rows.get(i)
-        first = logged.get(play({"event_id": ev["id"], **fl}))
-        if r is None and first is not None:  # play already logged (other book or number): show it live, don't log it
-            board.append({**{k: v for k, v in fl.items() if k != "key"}, "sport": sport, "kind": kind, "game": game,
-                          "commence": ev["commence_time"], "first_seen": first["first_seen"], "polls": 0,
-                          "repeat": True, "fair_odds": amer(fl["fair"]), "playable_to": playable(fl["fair"], kind), "ev": round(100 * fl["ev"], 2),
-                          "fair": round(100 * fl["fair"], 1), "book_age": round(fl["book_age"] / 60),
-                          "sharp_age": round(fl["sharp_age"] / 60)})
-            continue
+        if r is None and play({"event_id": ev["id"], **fl}) in logged:  # already logged at another book or number:
+            continue  # not logged again, and not on the board, which shows only the first log (Thomas, 2026-12-23)
         if r is None:
             r = rows[i] = {"id": i, "sport": sport, "sport_key": sport_key, "kind": kind, "event_id": ev["id"], "game": game,
                            "commence": ev["commence_time"], "market": fl["market"], "player": fl["player"],
@@ -809,7 +805,7 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
                            "price": int(fl["price"]), "fair": round(fl["fair"], 4), "ev": round(100 * fl["ev"], 2),
                            "confirm": json.dumps(fl["confirm"]), "first_seen": iso(now), "polls": 0,
                            "best_price": int(fl["price"]), "best_ev": round(100 * fl["ev"], 2), "link": fl["link"]}
-            logged[play(r)] = r
+            logged.add(play(r))
             NEW.append(dict(r, fair_odds=amer(fl["fair"]), playable_to=playable(fl["fair"], kind), confirm=fl["confirm"],
                             late={"seen": now, "sharp_age": fl["sharp_age"], "book_age": fl["book_age"], "feed": feed,
                                   "gap": None if prev is None else now - prev,
