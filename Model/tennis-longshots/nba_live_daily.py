@@ -1,0 +1,152 @@
+"""Daily results of the live NBA plays, posted to their own Discord channel (Thomas, 2026-12-23: "I want a daily update
+sent to the live plays as well"). The live counterpart of the stale lines' daily message (stale_lines.daily): once a
+morning at 9 AM Eastern, not after noon, never twice (STATE); if Discord doesn't take it, tried again at the next check.
+Runs as one thread inside the dashboard (start()). Read-only: it reads the two live logs and changes nothing.
+
+- The day: yesterday's games, by the dashboard's day (nba_live_fav.day_of: the day the game started, to 3 AM Eastern).
+- First card, the plays alerted in the channel: those in a market that was on the Discord alert list (clv.load_alerts())
+  by that day. Totals, one line per market (a night has 100+ plays, too many to list), the plays still up at the next
+  check about a minute later, and the markets logged but not alerted yet. 1 unit a play at the logged price.
+- Second card, so far: every alert, the ones still up a minute later, and every live play logged, with a 95% range on
+  the ROI of the last (nba_live_props.roi_band: one game counts once).
+- CLV: Kalshi's fair 5 minutes after the play times our price, minus 1, voids left out, as on the CLV tab.
+`python nba_live_daily.py [--day YYYY-MM-DD]` prints the message without sending it."""
+import json, os, sys, threading, time, traceback
+from datetime import date, timedelta
+
+import nba_live_alerts as A
+import nba_live_fav as F
+import nba_live_props as N
+
+STATE = os.path.join(F.TRACK, "nba_live_daily_state.json")
+CHECK_EVERY = 300
+FOOTER = {"text": "linesmith · live plays · paper"}
+
+
+def plays():
+    """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), day, game, result, pl, clv
+    (%, None without one) and up (still up at the next check)."""
+    out = []
+    for tracker, rows, market, game in ((N.TRACKER, N.load_rows(), lambda r: N.market_name(r["stat"]), lambda r: r["game"]),
+                                        (F.TRACKER, F.load_rows(), lambda r: F.MARKET, lambda r: r["event"].split("-")[-1])):
+        for r in rows:
+            e = N._num(r["edge_5m"])
+            out.append({"tracker": tracker, "market": market(r), "day": F.day_of(r), "game": game(r), "result": r["result"],
+                        "pl": r["pl"], "clv": None if e is None or r["result"] == "void" else 100 * e,
+                        "up": r["still_offered"] == "1"})
+    return out
+
+
+def total(ps):
+    """Record, units, ROI and CLV of some plays. open: no result yet."""
+    s = [p for p in ps if p["result"] in ("won", "lost")]
+    w, pl = sum(p["result"] == "won" for p in s), sum(N._num(p["pl"]) or 0 for p in s)
+    c = [p["clv"] for p in ps if p["clv"] is not None]
+    return {"n": len(ps), "settled": len(s), "record": f"{w}-{len(s) - w}", "units": round(pl, 2),
+            "roi": round(100 * pl / len(s), 1) if s else None, "clv": round(sum(c) / len(c), 2) if c else None,
+            "beat": round(100 * sum(x > 0 for x in c) / len(c)) if c else None,
+            "open": sum(p["result"] == "" for p in ps), "void": sum(p["result"] == "void" for p in ps)}
+
+
+def line(name, t, clv=True):
+    """One market or record as a line: record, units, ROI and (clv) CLV."""
+    if not t["settled"]:
+        return f"**{name}** · " + (f"{t['open']} not settled" if t["open"] else "none settled")
+    return (f"**{name}** · {t['record']} · `{t['units']:+.2f}u` · ROI {t['roi']:+.1f}%"
+            + (f" · CLV {t['clv']:+.1f}%" if clv and t["clv"] is not None else ""))
+
+
+def payload(ps, day, added, need=100):
+    """The Discord message for the games of `day` (a date). added: {(tracker, market): the date its alerts began}."""
+    S = A._stale()
+    iso = day.isoformat()
+    ps = [p for p in ps if p["day"] and p["day"] <= iso]
+    on = lambda p: added.get((p["tracker"], p["market"]), "9999") <= p["day"]
+    alerted, today = [p for p in ps if on(p)], [p for p in ps if p["day"] == iso]
+    sent, rest = [p for p in today if on(p)], [p for p in today if not on(p)]
+    t, name = total(sent), lambda m: m.replace("In-game ", "").capitalize()
+    of = lambda xs, k: [p for p in xs if (p["tracker"], p["market"]) == k]
+    groups = lambda xs: sorted({(p["tracker"], p["market"]) for p in xs}, key=lambda k: (-len(of(xs, k)), k))
+    when = f"{day:%a %b} {day.day}"
+    e = {"color": S.GREY if not t["settled"] else S.GREEN if t["units"] > 0 else S.RED if t["units"] < 0 else S.AMBER,
+         "title": f"Daily results · {when}", "footer": FOOTER, "fields": []}
+    if sent:
+        e["description"] = (f"{t['n']} live play{'' if t['n'] == 1 else 's'} alerted here\n"
+                            + "\n".join(line(name(k[1]), total(of(sent, k))) for k in groups(sent)))
+        e["fields"] = [{"name": "Record", "value": f"`{t['record']}`", "inline": True},
+                       {"name": "Units", "value": f"`{t['units']:+.2f}u`", "inline": True},
+                       {"name": "ROI", "value": "–" if t["roi"] is None else f"`{t['roi']:+.1f}%`", "inline": True}]
+        if t["clv"] is not None:
+            e["fields"] += [{"name": "Avg CLV, 5 min later", "value": f"`{t['clv']:+.2f}%`", "inline": True},
+                            {"name": "Beat that price", "value": f"`{t['beat']}%`", "inline": True}]
+        if t["open"] or t["void"]:
+            e["fields"].append({"name": "Not graded", "value": f"`{t['open'] + t['void']}`", "inline": True})
+        up = [p for p in sent if p["up"]]
+        e["fields"].append({"name": f"Still up a minute later: {len(up)} of {len(sent)}",
+                            "value": line("Those only", total(up)) if up else "None of them", "inline": False})
+    else:
+        e["description"] = "No live plays alerted for yesterday's games." if today else "No live plays logged for yesterday's games."
+    if rest:
+        have = lambda k: sum(p["clv"] is not None for p in of(ps, k))
+        e["fields"].append({"name": "Logged, not alerted yet", "inline": False, "value": "\n".join(
+            line(name(k[1]), total(of(rest, k)), clv=False)
+            + (f" · {have(k)} of {need} plays" if have(k) < need else "") for k in groups(rest))})
+    so_far = [line("Alerts here", total(alerted)), line("Of those, still up a minute later", total([p for p in alerted if p["up"]])),
+              line("Every live play logged", total(ps))] if ps else ["No live plays yet."]
+    a = {"color": S.AMBER, "title": "So far", "footer": FOOTER, "description": "\n".join(so_far)}
+    lo, hi = N.roi_band(ps)
+    if lo is not None:
+        m = total(ps)["roi"]
+        a["fields"] = [{"name": f"Is it a real edge yet? ROI {m:+.1f}% on every live play", "inline": False,
+                        "value": f"```{S.band_bar({'lo': lo, 'hi': hi, 'mean': m})}\n{lo:+.1f}% to {hi:+.1f}% (95% range)```"}]
+    head = f"Live plays, {when}: " + (f"{t['record']}, {t['units']:+.2f}u" if sent else "no alerts")
+    return {"content": head, "embeds": [e, a]}
+
+
+def message(day):
+    A._stale()
+    import clv
+    return payload(plays(), day, {(m["tracker"], m["market"]): m["added"] for m in clv.load_alerts()}, clv.FLAG_N)
+
+
+def daily(now=None):
+    """Post yesterday's results if it is between 9 AM and noon Eastern and today's haven't gone out. True if sent."""
+    S = A._stale()
+    d = S.et(now or time.time())
+    if not S.DAILY_HOUR <= d.hour < S.DAILY_UNTIL:
+        return False
+    try:
+        with open(STATE, encoding="utf-8") as f:
+            if json.load(f).get("sent") == d.date().isoformat():
+                return False
+    except (OSError, ValueError):
+        pass
+    url = A.webhook()
+    if not url or not S.post(url, message(d.date() - timedelta(days=1)), "live daily results failed"):
+        return False
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    with open(STATE, "w", encoding="utf-8") as f:
+        json.dump({"sent": d.date().isoformat()}, f)
+    N.log(f"daily results sent for {d.date() - timedelta(days=1)}")
+    return True
+
+
+def loop():
+    while True:
+        try:
+            daily()
+        except Exception:
+            N.log("daily results error: " + traceback.format_exc().strip().splitlines()[-1])
+        time.sleep(CHECK_EVERY)
+
+
+def start():
+    threading.Thread(target=loop, daemon=True, name="nba_live_daily").start()
+
+
+if __name__ == "__main__":
+    if "--day" in sys.argv:
+        when = date.fromisoformat(sys.argv[sys.argv.index("--day") + 1])
+    else:
+        when = A._stale().et(time.time()).date() - timedelta(days=1)
+    print(json.dumps(message(when), indent=1, ensure_ascii=False))
