@@ -73,7 +73,7 @@ def ev(dk_pts, fd_pts, dk_ast=3.5):
     def bk(key, pts, ast):
         return {"key": key, "last_update": "2026-12-16T22:29:00Z", "markets": [
             {"key": "player_points", "outcomes": [
-                {"name": "Over", "description": "Backup Guard", "point": pts, "price": -110, "link": f"https://{key}.example/slip"},
+                {"name": "Over", "description": "Backup Guard", "point": pts, "price": -110, "link": f"https://sportsbook.{key}.com/slip"},
                 {"name": "Under", "description": "Backup Guard", "point": pts, "price": -110}]},
             {"key": "player_assists", "outcomes": [
                 {"name": "Over", "description": "Backup Guard", "point": ast, "price": -115},
@@ -127,7 +127,7 @@ got = {(r["player"], r["market"], r["book"], r["point"]) for r in new}
 assert ("Backup Guard", "player_points", "draftkings", 10.5) in got, got
 assert all(b == "draftkings" for _, _, b, _ in got) and not any(p == "Big Man" for p, *_ in got), got
 r = next(r for r in new if r["market"] == "player_points")
-assert r["moved"] == 0 and r["pre_point"] == 10.5 and r["link"] == "https://draftkings.example/slip", r
+assert r["moved"] == 0 and r["pre_point"] == 10.5 and r["link"] == "https://sportsbook.draftkings.com/slip", r
 assert sent == [new]
 txt, emb = L.alert_text(r), L.alert_embed(r)
 assert txt.startswith("Star Guard OUT: Backup Guard Over 10.5 Points -110 at DraftKings"), txt
@@ -157,6 +157,30 @@ assert 0.5 < up_pts < up_ast < 0.8, (up_pts, up_ast)
 assert abs(L.shift_fair(L.shift_fair(0.42, 5.5, 4.5, "AST"), 4.5, 5.5, "AST") - 0.42) < 1e-6
 assert abs(L.p_over(4.0, 4.0, 1.0) - (1 - sum(2.718281828 ** -4 * 4 ** j / [1, 1, 2, 6, 24][j] for j in range(5)))
            / (1 - 2.718281828 ** -4 * 4 ** 4 / 24)) < 1e-6  # whole line: P(over | no push)
+
+# a bet-slip link that doesn't lead to a book is left off for the book's page of the game (2026-12-23)
+over = ("player_points", "Backup Guard", "Over", 10.5)
+q = {b: {over: (-110, NOW)} for b in ("draftkings", "fanduel", "novig")}
+q["_links"] = {(b, over): "https://evil.example/slip" for b in q}
+q["_pages"] = {"draftkings": "https://sportsbook.draftkings.com/event/1", "fanduel": "https://evil.example/", "novig": "https://novig.example/"}
+assert [L.lines_of(q)[(b, L.pkey("Backup Guard"), "player_points")][2] for b in ("draftkings", "fanduel", "novig")] == [
+    "https://sportsbook.draftkings.com/event/1", "", ""]
+# a save that fails (a full disk) doesn't cost the alert
+
+
+def full(rows):
+    raise OSError(28, "No space left on device")
+
+
+keep, L.follow, L.save_rows = (L.follow, L.save_rows), (lambda state, rows, now, new: new.append(r)), full
+sent.clear()
+try:
+    L.tick(state, rows, ctx, now=NOW + 125)
+    raise SystemExit("the failed save went unseen")
+except OSError:
+    assert sent == [[r]], sent
+L.follow, L.save_rows = keep
+sent.clear()
 
 # the follow window ends after FOLLOW_MIN minutes: no more fetches
 n_calls = len(odds_calls)

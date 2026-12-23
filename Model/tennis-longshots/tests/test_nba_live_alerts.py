@@ -62,7 +62,7 @@ json.dumps(m)
 assert A.send(F.TRACKER, [play("Al", "PTS")], logged.append) == 0 and A.send(N.TRACKER, [play("Di", "AST")], logged.append) == 0
 assert hook == []
 # one play; a link Discord wouldn't take is left out; no "still up" figure yet
-A.send(N.TRACKER, [play("Al", "PTS", american=-150, fair=0.7, link="https://x.{state}.com/a", up_pct=None)], logged.append)
+A.send(N.TRACKER, [play("Al", "PTS", american=-150, fair=0.7, link="https://sportsbook.fanduel.com/{state}/a", up_pct=None)], logged.append)
 m = hook.pop()[1]
 assert m["content"] == "Live: Al Over 24.5 points -150 at FanDuel · edge +12.2%" and "url" not in m["embeds"][0], m
 assert m["embeds"][0]["fields"][3]["value"].startswith("Skip it") and "bet slip" not in m["embeds"][0]["description"]

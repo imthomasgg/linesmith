@@ -126,7 +126,7 @@ def save(rows, path=None, cols=None, key="found_at"):
 
 # ---------------------------------------------------------------- the watch
 def contract(s):
-    return (s.get("contract_url") or "").rsplit("/", 1)[-1]
+    return str(s.get("contract_url") or "").rsplit("/", 1)[-1]
 
 
 def series_list(since=None):
@@ -153,6 +153,12 @@ def model_for(s):
     return "ladder check" if s.get("frequency") in RECUR else ""
 
 
+def tidy(v, most=300):
+    """A text of Kalshi's as the log and the digest can hold it: cut, no half characters (they fail the save), and no
+    [text](address), which Discord would show as a link."""
+    return str(v or "").encode("utf-8", "ignore").decode()[:most].replace("](", "] (")
+
+
 def classify(s, contracts, now, seeded=False):
     """The log row of a new series."""
     c = contract(s)
@@ -160,11 +166,11 @@ def classify(s, contracts, now, seeded=False):
     cat, fr = s.get("category") or "", s.get("frequency") or ""
     why = [w for w, on in ((f"recurs {fr.replace('_', ' ')}", fr in RECUR), (f"new contract ({c})", newc)) if on]
     lead = cat not in SKIP_CATS and bool(why)
-    return {"found_at": SEEDED_AT if seeded else S.iso(now), "ticker": s["ticker"], "title": s.get("title") or "",
-            "category": cat, "frequency": fr, "tags": ", ".join(s.get("tags") or []),
-            "sources": "; ".join(x.get("name") or "" for x in s.get("settlement_sources") or []), "contract": c,
-            "new_contract": int(newc), "fee_type": s.get("fee_type") or "", "lead": int(lead),
-            "why": "; ".join(why) if lead else "", "model": model_for(s) if lead else "", "seeded": int(seeded)}
+    return {"found_at": SEEDED_AT if seeded else S.iso(now), "ticker": tidy(s["ticker"]), "title": tidy(s.get("title")),
+            "category": tidy(cat), "frequency": tidy(fr), "tags": tidy(", ".join(str(t) for t in s.get("tags") or [])),
+            "sources": tidy("; ".join(str(x.get("name") or "") for x in S.dicts(s.get("settlement_sources"))), 1000), "contract": tidy(c),
+            "new_contract": int(newc), "fee_type": tidy(s.get("fee_type")), "lead": int(lead),
+            "why": tidy("; ".join(why)) if lead else "", "model": model_for(s) if lead else "", "seeded": int(seeded)}
 
 
 def check_markets(r, now):
@@ -225,14 +231,19 @@ def watch(now):
         STATE["error"] = "series list read failed"
         return 0
     seen, contracts, new = set(st["seen"]), set(st["contracts"]), []
+    ss = S.dicts(ss)
     for s in ss:
         tk = s.get("ticker")
-        if not tk or tk in seen:
+        if not tk or not S.plain(tk) or tk in seen:
             continue
-        seeded = first and bool(TEMP_RE.match(tk)) and model_for(s) == "temperature"
-        if not first or seeded:
-            rows[tk] = classify(s, contracts - ({contract(s)} if seeded else set()), now, seeded)
-            new.append(tk)
+        try:
+            seeded = first and bool(TEMP_RE.match(tk)) and model_for(s) == "temperature"
+            if not first or seeded:
+                rows[tk] = classify(s, contracts - ({contract(s)} if seeded else set()), now, seeded)
+                new.append(tk)
+        except Exception as e:  # one entry that won't read is left out, not the whole watch (self-audit 2026-12-23);
+            S.log(f"kalshi new series: {tk} left out, {type(e).__name__}: {e}")  # not in `seen`, so looked at again
+            continue
         seen.add(tk)
     contracts |= {contract(s) for s in ss if contract(s)}
     # markets of the new series (and, once a day for a week, of those that had none yet)
@@ -489,7 +500,11 @@ def run():
         reprice(now)
         st = load_state()
         if not st.get("baseline") or now - st.get("last_watch", 0) >= WATCH_EVERY:
-            watch(now)
+            try:
+                watch(now)
+            except Exception as e:  # tried again next cycle; the paper rule and the digest go on (self-audit 2026-12-23)
+                STATE["error"] = f"{type(e).__name__}: {e}"
+                S.log("kalshi new series watch failed: " + traceback.format_exc().replace("\n", " | "))
         price(now)
         digest(now)
         STATE["last_run"] = S.iso(now)

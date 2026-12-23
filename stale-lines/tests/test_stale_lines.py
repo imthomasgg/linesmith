@@ -79,18 +79,18 @@ S.get = fake_get
 sent = []
 ALERT = S.alert
 S.alert = lambda new: sent.append(new)
-game["bookmakers"][2]["markets"][0]["outcomes"][1]["link"] = "https://dk.example/slip?a=1"  # DK Away ML bet slip
-game["bookmakers"][2]["link"] = "https://dk.example/event/1"
+game["bookmakers"][2]["markets"][0]["outcomes"][1]["link"] = "https://sportsbook.draftkings.com/slip?a=1"  # DK Away ML bet slip
+game["bookmakers"][2]["link"] = "https://sportsbook.draftkings.com/event/1"
 board = S.poll(now=NOW)
 assert sorted(len(x) for x in sent) == [0, 3] or [len(x) for x in sent] == [3], sent  # one alert batch, 3 new plays
 links = {r["market"]: r["link"] for r in sent[0]}
-assert links == {"h2h": "https://dk.example/slip?a=1", "spreads": "https://dk.example/event/1", "player_threes": ""}, links
+assert links == {"h2h": "https://sportsbook.draftkings.com/slip?a=1", "spreads": "https://sportsbook.draftkings.com/event/1", "player_threes": ""}, links
 sent_first = next(r for r in sent[0] if r["market"] == "h2h")
 assert sent_first["playable_to"] == S.playable(float(sent_first["fair"]), "game"), sent_first
 txt, emb = S.alert_text(sent_first), S.alert_embed(sent_first)
 assert "Away ML +150" in txt and "DraftKings" in txt, txt
-assert emb["title"].startswith("Away ML") and emb["title"].endswith("+150") and emb["url"] == "https://dk.example/slip?a=1", emb
-assert "DraftKings" in emb["description"] and "[Open bet slip ↗](https://dk.example/slip?a=1)" in emb["description"], emb
+assert emb["title"].startswith("Away ML") and emb["title"].endswith("+150") and emb["url"] == "https://sportsbook.draftkings.com/slip?a=1", emb
+assert "DraftKings" in emb["description"] and "[Open bet slip ↗](https://sportsbook.draftkings.com/slip?a=1)" in emb["description"], emb
 assert emb["color"] == S.AMBER and {f["name"] for f in emb["fields"]} >= {"EV", "Playable to", "Fair", "Second sharp source"}, emb
 sent.clear()
 assert "basketball_nba/events/e2/odds" not in calls, calls

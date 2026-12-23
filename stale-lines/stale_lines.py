@@ -88,6 +88,7 @@ from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TRACK = os.path.join(HERE, "tracking")
+csv.field_size_limit(10_000_000)  # Python's 131,072 stops a log with one longer cell from loading at the next start
 LOG_CSV = os.path.join(TRACK, "stale_flags.csv")
 OTHER_CSV = os.path.join(TRACK, "stale_flags_other_books.csv")  # plays at books no longer recommended
 DISAGREE_CSV = os.path.join(TRACK, "stale_flags_disagree.csv")  # plays every second sharp source disagreed with
@@ -261,9 +262,12 @@ _MLOCK = threading.Lock()
 
 
 def log(s):
-    os.makedirs(TRACK, exist_ok=True)
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+    try:
+        os.makedirs(TRACK, exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+    except OSError:  # a full disk costs the line, not the alert being sent (self-audit 2026-12-23)
+        pass
 
 
 def iso(t):
@@ -319,12 +323,29 @@ def get(path, **params):
     return None
 
 
+def plain(s, most=200):
+    """True for text the logs and the alerts can hold: a string of at most `most` characters that writes as UTF-8, without
+    a [text](address), which Discord would show as a link. Half an emoji in a name (JSON allows it) made every
+    save_log() fail, and with it every alert, until a restart (self-audit 2026-12-23)."""
+    if not isinstance(s, str) or len(s) > most or "](" in s:
+        return False
+    try:
+        return s.isascii() or bool(s.encode("utf-8"))
+    except UnicodeEncodeError:
+        return False
+
+
+def dicts(x):
+    """The entries of a feed list that are objects; none when it isn't a list."""
+    return [i for i in x if isinstance(i, dict)] if isinstance(x, list) else []
+
+
 UNREAD = {}  # path -> when the log last said a game of it was left out (usable())
 
 
 def usable(got, path):
-    """The answer without the games that can't be read: no id, no team names, or a start time that isn't one. One such
-    game used to end the whole 5-minute poll, every time, for as long as it was in the feed (self-audit 2026-12-22).
+    """The answer without the games that can't be read: no id or team names (plain()), or a start time that isn't one.
+    One such game used to end the whole 5-minute poll, every time, for as long as it was in the feed (self-audit 2026-12-22).
     When not one game of the answer reads, the pull failed (None), so the page and the health check show it: an empty
     list would look like a day without games. Other answers (sports, scores) pass as they are."""
     if not got or not path.endswith(("/odds", "/events")):
@@ -332,8 +353,8 @@ def usable(got, path):
 
     def reads(e):
         try:
-            return all(isinstance(e[k], str) and e[k] for k in ("id", "home_team", "away_team")) \
-                and math.isfinite(ts(e["commence_time"]))
+            return all(plain(e[k]) and e[k] for k in ("id", "home_team", "away_team")) \
+                and plain(e.get("sport_key") or "") and math.isfinite(ts(e["commence_time"]))
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
             return False
 
@@ -345,6 +366,20 @@ def usable(got, path):
     if not good:
         return None
     return good if isinstance(got, list) else good[0]
+
+
+def credits_used(w):
+    """Credits used over the samples [(time, x-requests-used)]. The count can dip a little between two answers (18 on
+    2026-12-22); only a fall to under half is the monthly reset. Any dip used to count as one: that night's added the
+    whole month's 2.67M to the day, so the pace read 85M a month and ALT_CAP held the alternate lines at one pull
+    every 5 minutes for a day (self-audit 2026-12-23)."""
+    n, top = 0, w[0][1]
+    for _, u in w[1:]:
+        if u < top / 2:
+            n, top = n + u, u
+        elif u > top:
+            n, top = n + u - top, u
+    return n
 
 
 def meter(used, now=None):
@@ -367,8 +402,7 @@ def meter(used, now=None):
         w = [x for x in s if x[0] >= now - 86400 - METER_EVERY]
         span = now - w[0][0]
         if span >= 3600:
-            n = sum(b[1] - a[1] if b[1] >= a[1] else b[1] for a, b in zip(w, w[1:]))  # a drop = the quota reset
-            day = n * 86400 / span
+            day = credits_used(w) * 86400 / span
             STATUS.update(credits_day=round(day), credits_month=round(day * 30.4), credits_window_h=round(span / 3600, 1))
         try:
             os.makedirs(os.path.dirname(CREDITS), exist_ok=True)
@@ -409,11 +443,15 @@ def playable(fair, kind):
 def quotes(ev, kind):
     """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point)."""
     out, links, pages = {}, {}, {}
-    for b in ev.get("bookmakers", []):
+    for b in dicts(ev.get("bookmakers")):  # an entry of the wrong shape is skipped (self-audit 2026-12-23): one null
+        if not plain(b.get("key")):         # bookmaker or market used to end the whole poll, like a broken game did
+            continue
         q = out.setdefault(b["key"], {})
         if b.get("link"):
             pages[b["key"]] = b["link"]
-        for m in b.get("markets", []):
+        for m in dicts(b.get("markets")):
+            if not plain(m.get("key")):
+                continue
             # a broken quote (a price of 0 or under 100 either way, a point or price that isn't a number, no name, a
             # time that won't read) is skipped: one such quote from any book used to stop the scan of its whole
             # sport, every pull, with the health check still green (self-audit 2026-12-21). So is a point past
@@ -422,17 +460,21 @@ def quotes(ev, kind):
                 up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
             except (TypeError, ValueError, AttributeError, OverflowError):
                 continue
-            for o in m.get("outcomes", []):
+            for o in dicts(m.get("outcomes")):
                 try:
                     pt = o.get("point")
                     pt = None if pt is None or m["key"] == "h2h" else round(float(pt), 1)
                     price = None if o.get("price") is None else float(o["price"])
                 except (TypeError, ValueError, AttributeError, OverflowError):
                     continue
-                if (price is None or not math.isfinite(price) or abs(price) < 100 or not isinstance(o.get("name"), str)
+                if (price is None or not math.isfinite(price) or abs(price) < 100 or not plain(o.get("name"))
                         or (pt is not None and not abs(pt) <= MAX_POINT)):  # also drops nan and inf
                     continue
-                player = o.get("description", "") if kind == "prop" or m["key"] in TEAM_MARKETS else ""
+                player = ""
+                if kind == "prop" or m["key"] in TEAM_MARKETS:
+                    player = o.get("description")
+                    if not player or not plain(player):  # nobody's line: it can't be bet or graded
+                        continue
                 q[(m["key"], player, o["name"], pt)] = (price, up)
                 if o.get("link"):
                     links[(b["key"], (m["key"], player, o["name"], pt))] = o["link"]
@@ -660,7 +702,7 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None):
                           "book_age": now - up,
                           "sharp_age": now - (q[sharp].get(key) or q[sharp].get(main_key(key)) or (0, now))[1],
                           "market": mkt, "player": player, "pick": name, "point": pt,
-                          "link": q["_links"].get((book, key)) or q["_pages"].get(book) or ""})
+                          "link": good_link(q["_links"].get((book, key))) or good_link(q["_pages"].get(book))})
     return flags, q
 
 
@@ -992,7 +1034,7 @@ def grade(rows, now=None, sport_scores=None):
             sk = r.get("sport_key") or inv.get(r["sport"])
             if sk and sk not in scores:
                 d = get(f"{sk}/scores", daysFrom=3)
-                scores[sk] = {e["id"]: e for e in (d or []) if e.get("completed") and e.get("scores")}
+                scores[sk] = {e["id"]: e for e in dicts(d) if e.get("completed") and e.get("scores") and plain(e.get("id"))}
             e = scores.get(sk, {}).get(r["event_id"])
             if e:
                 sc = {x["name"]: float(x["score"]) for x in e["scores"]}
@@ -1075,10 +1117,32 @@ LINK = re.compile(r'https://[^\s<>{}()\[\]"\\]{1,1500}')
 MAX_EMBEDS, MAX_CHARS = 10, 5500  # Discord's limits: 10 embeds and 6,000 characters across them (500 spare)
 
 
+# The books' own addresses. A link goes out in an alert that says to act fast, so one the feed points anywhere else is
+# left off (self-audit 2026-12-23); the log names the address once, in case a book really moved to it.
+LINK_HOSTS = ("fanduel.com", "draftkings.com", "caesars.com", "fanatics.com", "fanatics.onelink.me")
+ODD_HOSTS = set()  # addresses the log has named
+
+
+def good_link(u):
+    """A bet-slip link if Discord will take it and it goes to a book's own address (LINK_HOSTS), else ""."""
+    u = str(u or "").strip()
+    if not LINK.fullmatch(u) or not plain(u, 2000):
+        return ""
+    try:
+        host = urllib.parse.urlsplit(u).hostname or ""
+    except ValueError:
+        host = ""
+    if re.fullmatch(r"[a-z0-9.-]+", host) and any(host == h or host.endswith("." + h) for h in LINK_HOSTS):
+        return u
+    if host not in ODD_HOSTS and len(ODD_HOSTS) < 50:
+        ODD_HOSTS.add(host)
+        log(f"bet-slip links to {ascii(host)[:120]} left off: not a known sportsbook address (LINK_HOSTS)")
+    return ""
+
+
 def bet_link(r):
-    """The play's bet-slip link if Discord will take it, else ""."""
-    u = str(r.get("link") or "").strip()
-    return u if LINK.fullmatch(u) else ""
+    """The play's bet-slip link, or "" (good_link)."""
+    return good_link(r.get("link"))
 
 
 def embed_chars(e):
@@ -1305,11 +1369,13 @@ def poll(rows=None, now=None):
                 board += record(rows, ev, cfg["sport"], "prop", flags, q, t)
             scanned.append((ev, cfg["sport"], "prop", q))
             snap_props(ev, cfg["sport"], q, t)
-    with LOCK:
-        for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
-            del PROP_SNAP[k]
-        save_log(rows)
-    alert(take_new())  # before the paper bot and the shadow test, which only read `scanned` (self-audit 2026-12-21)
+    try:
+        with LOCK:
+            for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
+                del PROP_SNAP[k]
+            save_log(rows)
+    finally:  # a save that fails (a full disk) doesn't cost the alert (self-audit 2026-12-23)
+        alert(take_new())  # before the paper bot and the shadow test, which only read `scanned` (self-audit 2026-12-21)
     if KALSHI_BOT:
         try:  # Kalshi paper bot (Thomas, 2026-12-15): same fair prices, paper orders only (kalshi_bot.py)
             import kalshi_bot
@@ -1488,8 +1554,10 @@ def fast_poll(rows=None, now=None):
                 GAMES[key[1]] = (t, [(ev, q) for ev, _, _, q in got])
         board += flags_all
         if NEW:  # a new play: log it and alert now, the rest of the pass can wait
-            save_log(rows)
-            alert(take_new())
+            try:
+                save_log(rows)
+            finally:  # as in poll(): the alert goes out even if the save fails
+                alert(take_new())
     if FAST and not saver():
         for sk in PROPS:  # free; normally the 5-minute poll has just read them
             if now - (EVENTS.get(sk) or (-1e18, None))[0] > 2 * EVERY:
@@ -1547,8 +1615,8 @@ def tennis_keys(now):
     if now - TENNIS["t"] > 3600:
         d = get("")  # /v4/sports
         if d is not None:
-            TENNIS.update(t=now, keys=[s["key"] for s in d if s.get("active") and not s.get("has_outrights")
-                                       and s["key"].startswith(("tennis_atp_", "tennis_wta_"))])
+            TENNIS.update(t=now, keys=[s["key"] for s in dicts(d) if s.get("active") and not s.get("has_outrights")
+                                       and plain(s.get("key")) and s["key"].startswith(("tennis_atp_", "tennis_wta_"))])
     return tennis_labels(TENNIS["keys"])
 
 

@@ -14,6 +14,10 @@ for k, n in (("LOG_CSV", "f.csv"), ("LOG", "log"), ("BOARD", "b.json"), ("OTHER_
              ("OFF_CSV", "off.csv"), ("CREDITS", "c.json")):
     if hasattr(S, k):
         setattr(S, k, os.path.join(tmp, n))
+for mod in (S, L):                                              # a full disk costs a log line, nothing else (2026-12-23):
+    keep, mod.LOG = mod.LOG, tmp                                # a folder can't be opened, like a file on a full disk
+    mod.log("x")
+    mod.LOG = keep
 logged = []
 S.log = logged.append
 
@@ -74,7 +78,7 @@ assert S.MAX_POINT == 2000
 # ---------------------------------------------------------------- a game that can't be read is left out, not the poll
 good = ev(4, -110)
 broken = [dict(good, commence_time=x) for x in (None, "", "soon", 5)] + [dict(good, home_team=None), dict(good, id=""),
-          {k: v for k, v in good.items() if k != "commence_time"}, None, "x", []]
+          {k: v for k, v in good.items() if k != "commence_time"}, dict(good, sport_key=["x"]), None, "x", []]
 n = len(logged)
 for p in ("basketball_nba/odds", "basketball_nba/events"):
     assert S.usable(broken + [good], p) == [good]
@@ -85,6 +89,84 @@ assert S.usable(good, "basketball_nba/events/e4/odds") == good and S.usable(brok
 for p, x in (("", [{"key": "basketball_nba"}]), ("basketball_nba/scores", [{"id": "x"}]), ("basketball_nba/odds", []),
              ("basketball_nba/events/e4/odds", {})):
     assert S.usable(x, p) == x                                  # sports, scores and empty answers pass as they are
+
+# ---------------------------------------------------------------- broken entries inside a game (2026-12-23)
+# each of these ended the whole 5-minute poll, for every game, as long as it was in the feed
+HALF = "Evan \ud83d Mobley"                                    # half an emoji: valid JSON, but it can't be saved
+
+
+def shaped(**kw):
+    e = json.loads(json.dumps(ev(1, -110)))
+    fd = e["bookmakers"][1]
+    if "books" in kw:
+        e["bookmakers"] = kw["books"]
+    elif "book" in kw:
+        e["bookmakers"].append(kw["book"])
+    elif "markets" in kw:
+        fd["markets"] = kw["markets"]
+    elif "outcomes" in kw:
+        fd["markets"][0]["outcomes"] = kw["outcomes"]
+    return dict(e, **kw.get("game", {}))
+
+
+def feed(e):
+    return lambda path, **k: {} if "/events/" in path else S.usable([e, ev(2, -110)], path) if path.endswith("/odds") else []
+
+
+for kw in ({"books": None}, {"books": "x"}, {"book": None}, {"book": []}, {"book": {"markets": []}}, {"book": {"key": 5}},
+           {"markets": None}, {"markets": [None, {"outcomes": []}, {"key": ["h2h"], "outcomes": []}]}, {"outcomes": None},
+           {"outcomes": [None, "x", {"name": HALF, "price": 150}, {"name": "A" * 5000, "price": 150}]},
+           {"game": {"home_team": HALF}}, {"game": {"id": HALF}}, {"game": {"sport_key": HALF}}, {"game": {"sport_key": ["x"]}}):
+    S.get, S.FAST_CACHE, S.FAST_LAST, S.GAMES = feed(shaped(**kw)), {}, {}, {}
+    for loop in (S.poll, S.fast_poll):
+        sent.clear(); S.NEW.clear()
+        loop({}, now)
+        assert any(r["event_id"] == "e2" for r in sent), (loop.__name__, kw, sent)
+        assert any(r["event_id"] == "e2" for r in S.load_log().values()), kw          # and saved
+for desc in (HALF, ["x"], {"a": 1}, 7, "P" * 300, None, "", "[Al](https://evil.example)"):     # a prop's player
+    e = {"bookmakers": [{"key": "fanduel", "last_update": iso, "markets": [{"key": "player_points", "outcomes": [
+        {"name": n, "description": d, "price": -110, "point": 24.5} for d in (desc, "Jos\u00e9 P") for n in ("Over", "Under")]}]}]}
+    assert {k[1] for k in S.quotes(e, "prop")["fanduel"]} == {"Jos\u00e9 P"}, desc
+# a link that can't be saved, or is far too long, is left off the play before it reaches the log
+for link in ("https://sportsbook.fanduel.com/\ud83d", "https://sportsbook.fanduel.com/" + "a" * 200_000):
+    e = shaped(game={"id": "e9"})
+    e["bookmakers"][1]["link"] = link
+    S.get, S.FAST_CACHE, S.FAST_LAST, S.GAMES = feed(e), {}, {}, {}
+    sent.clear(); S.NEW.clear()
+    S.poll({}, now)
+    assert [r["link"] for r in S.load_log().values() if r["event_id"] == "e9"] == [""] and len(sent) >= 2, sent
+row = dict(next(iter(S.load_log().values())), link="x" * 200_000)      # one long cell doesn't stop the next start
+S.save_log({row["id"]: row})
+assert len(S.load_log()) == 1
+# a save that fails (a full disk) doesn't cost the alert, and the loop still hears about it
+real_save = S.save_log
+
+
+def full(rows):
+    raise OSError(28, "No space left on device")
+
+
+S.get, S.save_log = feed(ev(1, -110)), full
+for loop in (S.poll, S.fast_poll):
+    S.FAST_CACHE, S.FAST_LAST = {}, {}
+    sent.clear(); S.NEW.clear()
+    try:
+        loop({}, now)
+        raise SystemExit(f"{loop.__name__}: the failed save went unseen")
+    except OSError:
+        assert {r["event_id"] for r in sent} == {"e1", "e2"}, (loop.__name__, sent)
+S.save_log = real_save
+S.usable, real_usable = (lambda got, path: got), S.usable            # the sports list and the scores: broken entries too
+S.TENNIS["t"] = 0
+S.get = lambda path, **k: [None, {"key": None, "active": True}, {"key": "tennis_atp_x", "active": True}]
+assert list(S.tennis_keys(now)) == ["tennis_atp_x"]
+old = dict(row, id="g1", kind="game", sport="NBA", sport_key="basketball_nba", event_id="z1", market="h2h", pick="A", point="",
+           commence=S.iso(now - 86400), result="", close_fair="", player="")
+S.get = lambda path, **k: [None, {"completed": True, "scores": []}, {"completed": True, "scores": [{"name": "A", "score": "9"}]},
+                           {"id": "z1", "completed": True, "scores": [{"name": "A", "score": "100"}, {"name": "B", "score": "90"}]}]
+S.grade({"g1": old}, now)
+assert old["result"] == "win", old
+S.usable = real_usable
 
 # ---------------------------------------------------------------- the 5-minute poll alerts before the bot and the shadow
 src = open(S.__file__, encoding="utf-8").read()
