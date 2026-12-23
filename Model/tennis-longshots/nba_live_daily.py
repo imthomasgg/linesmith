@@ -53,7 +53,7 @@ def line(name, t, clv=True):
     if not t["settled"]:
         return f"**{name}** · " + (f"{t['open']} not settled" if t["open"] else "none settled")
     return (f"**{name}** · {t['record']} · `{t['units']:+.2f}u` · ROI {t['roi']:+.1f}%"
-            + (f" · CLV {t['clv']:+.1f}%" if clv and t["clv"] is not None else ""))
+            + (f" · CLV {round(t['clv'], 1) + 0.0:+.1f}%" if clv and t["clv"] is not None else ""))
 
 
 def payload(ps, day, added, need=100):

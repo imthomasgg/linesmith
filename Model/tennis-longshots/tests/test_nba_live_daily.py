@@ -67,6 +67,8 @@ assert quiet["content"] == "Live plays, Fri Dec 25: no alerts" and "No live play
 only = D.message(date(2026, 12, 21))
 assert "No live plays alerted" in only["embeds"][0]["description"] and only["embeds"][0]["fields"][0]["name"] == "Logged, not alerted yet"
 assert D.payload([], date(2026, 12, 22), {})["embeds"][1]["description"] == "No live plays yet."
+# a CLV just under 0 reads +0.0%, not -0.0%
+assert D.line("X", D.total([dict(D.plays()[1], clv=-0.02)])).endswith("CLV +0.0%")
 # a night of 300 plays in every market stays inside Discord's limits
 big = [dict(D.plays()[1], market=k, day="2026-12-22") for k in ("In-game points", "In-game threes", "In-game rebounds", "In-game assists", F.MARKET) for _ in range(60)]
 b = D.payload(big, date(2026, 12, 22), {(N.TRACKER, k): "2026-12-22" for k in ("In-game points", "In-game threes")})
