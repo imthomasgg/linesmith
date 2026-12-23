@@ -78,15 +78,15 @@ calls.clear()
 S.get = lambda path, **p: calls.append(path) or ([main] if path == "basketball_nba/odds" else [])
 S.poll(rows, now=NOW + 120)
 assert not [c for c in calls if c in [f"{k}/odds" for k in S.SPORTS]], calls
-# ... and pulls them itself once the fast loop has been quiet for FAST_STALE seconds. Both loops share the board
-# file: a FanDuel flag from the main poll shows beside the fast loop's Fanatics one
+# ... and pulls them itself once the fast loop has been quiet for FAST_STALE seconds
 T = NOW + 60 + S.FAST_STALE + 1
 S.poll(rows, now=T)
 assert "basketball_nba/odds" in calls, calls
 with open(S.BOARD, encoding="utf-8") as f:
     shown = {(b["book"], b["pick"]) for b in json.load(f)["board"]}
-assert shown == {("fanatics", "Away"), ("fanduel", "Away")}, shown
-# the FanDuel hit is the same play (Away moneyline), already logged at Fanatics: shown, not logged again
+# the FanDuel hit is the same play (Away moneyline), already logged at Fanatics: not logged again, and the board shows
+# only the first log (Thomas, 2026-12-23), though FanDuel's price is the better one
+assert shown == {("fanatics", "Away")}, shown
 assert len(rows) == 1
 
 # plays logged at the old slow books (BetMGM etc.) are moved to OTHER_CSV, not deleted, and hidden everywhere:
@@ -111,7 +111,7 @@ with open(S.BOARD, "w", encoding="utf-8") as f:
 v = S.view(now=T + 10)
 short = S.view(now=T + 10, recent=False)  # what the Live board asks for: all of it but the list of logged plays
 assert v["recent"] and short == {k: x for k, x in v.items() if k != "recent"}, short
-assert {x["book"] for x in v["board"]} == {"fanatics", "fanduel"}, v["board"]
+assert {x["book"] for x in v["board"]} == {"fanatics"}, v["board"]
 assert {r["book"] for r in v["recent"]} == {"fanatics"} and v["logged"] == 1
 assert [x["book"] for x in v["by_book"]] in ([], ["Fanatics"]), v["by_book"]
 

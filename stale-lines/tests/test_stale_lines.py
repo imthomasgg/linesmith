@@ -108,8 +108,9 @@ game["bookmakers"][0] = bk("pinnacle", [ml(-150, 135), sp(-3.5, -125, 105), tot(
 game["bookmakers"][3] = bk("fanduel", [ml(-140, 155), sp(-2.5, -200, 160)])  # FanDuel now stale on Away too
 board = S.poll(now=NOW + 300)
 rows = S.load_log()
-assert len(rows) == 3, rows.keys()  # Away ML at FanDuel is the same play as DraftKings': shown live, not logged
-assert any(b["book"] == "fanduel" and b.get("repeat") for b in board), board
+assert len(rows) == 3, rows.keys()  # Away ML at FanDuel is the same play as DraftKings': not logged again ...
+got = {(b["book"], b["market"], b["pick"]) for b in board}  # ... and not on the board: only the first log (2026-12-23)
+assert got == {("draftkings", "h2h", "Away"), ("draftkings", "spreads", "Home")}, got
 assert sent == [[]], sent  # second poll: nothing new, no alert (repeats never alert)
 spr = next(r for r in rows.values() if r["market"] == "spreads")
 assert spr["price"] == "110" and spr["polls"] == "2" and float(spr["clv"]) > float(spr["ev"]) > 0, spr
@@ -118,7 +119,7 @@ mlr = next(r for r in rows.values() if r["market"] == "h2h")
 assert mlr["polls"] == "2", mlr
 
 v = S.view(now=NOW + 300)
-assert v["running"] and v["open"] == 3 and len(v["board"]) == 3, v["board"]
+assert v["running"] and v["open"] == 3 and len(v["board"]) == 2, v["board"]
 v = S.view(now=S.ts("2026-12-13T22:00:00Z"))  # after both starts: all three graded on CLV
 assert not v["running"] and v["summary"]["n"] == 3 and v["summary"]["with_close"] == 3, v["summary"]
 assert "by_agree" not in v, v.keys()  # every logged play has a second source that agrees: no breakdown by it
