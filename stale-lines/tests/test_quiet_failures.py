@@ -111,10 +111,23 @@ assert len(set(names)) == 12 and all(n.split("   ")[0] in m["content"] for m in 
 assert S.embed_chars({"title": "ab", "description": "c", "footer": {"text": "de"}, "author": {"name": "f"},
                       "fields": [{"name": "gh", "value": "i"}], "url": "not counted"}) == 9
 sent.clear()
-for bad in ("http://x.com/a", "https://sports.{state}.book.com/x", "javascript:alert(1)", "https://x.com/a b", "", None,
-            "https://x.com/a)b", "https://x.com/" + "a" * 2000):
+FD = "https://sportsbook.fanduel.com/"
+for bad in (FD.replace("https", "http") + "a", "https://sportsbook.{state}.fanduel.com/x", "javascript:alert(1)", FD + "a b", "",
+            None, FD + "a)b", FD + "a" * 2000):
     e = S.alert_embed(play(1, bad))
     assert "url" not in e and "Open bet slip" not in e["description"], bad
+# only the books' own addresses are linked: an alert says to act fast, so a link elsewhere is left off (2026-12-23)
+for good in (FD + "addToBetslip?marketId=1", "https://sportsbook.draftkings.com/event/1?outcomes=0ML1_1",
+             "https://sportsbook.caesars.com/us/nj/bet/betslip?selectionIds=1", "https://fanatics.onelink.me/5kut?af_dp=x"):
+    assert S.bet_link({"link": good}) == good == S.alert_embed(play(1, good))["url"], good
+logged.clear()
+for bad in ("https://fanduel-login.example/slip", "https://sportsbook.fanduel.com.evil.example/a", "https://notfanduel.com/a",
+            "https://sportsbook.fanduel.com@evil.example/a", "https://evil.example/sportsbook.fanduel.com",
+            "https://evil.example%2f.fanduel.com/a", "https://evil.example?.fanduel.com", "https://other.onelink.me/a",
+            "https://evil.example\u2044.fanduel.com/a", "https:///a", "https://fanduel-login.example/again"):
+    e = S.alert_embed(play(1, bad))
+    assert "url" not in e and "Open bet slip" not in e["description"], bad
+assert sum("fanduel-login.example" in x for x in logged) == 1 and all("left off" in x for x in logged), logged  # once each
 
 answers[:] = [400]                                     # Discord refuses the cards: the play still arrives, as text
 logged.clear()

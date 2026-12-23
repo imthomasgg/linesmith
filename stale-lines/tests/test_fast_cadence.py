@@ -198,6 +198,15 @@ S.meter(1_000_000 + 2000 * 25 * 300 // 3600, now=NOW + 25 * 300)
 assert len(S.METER["samples"]) == 26
 S.meter(300, now=NOW + 26 * 300)  # the quota reset: 300 used since, not -1M
 assert 40_000 < S.STATUS["credits_day"] < 60_000, S.STATUS
+# the count can dip a little between two answers (2,674,475 -> 2,674,457 on 2026-12-22): not a reset. It used to add the
+# whole month's use to the day, and the pace it made (85M a month) slowed the alternate lines for a day
+S.METER["samples"] = [(NOW - 86400 + 300 * i, 2_600_000 + 400 * i - (418 if i == 20 else 0)) for i in range(288)]
+S.meter(2_600_000 + 400 * 288, now=NOW)
+assert abs(S.STATUS["credits_day"] - 400 * 288) < 500 and not S.alt_capped(), S.STATUS
+assert S.credits_used([(0, 100), (1, 90), (2, 100), (3, 130)]) == 30                  # the way back up isn't counted twice
+assert S.credits_used([(0, 4_000_000), (1, 4_000_500), (2, 300), (3, 280), (4, 900)]) == 1400   # a real reset
+S.METER["samples"] = None
+S.STATUS.update(credits_day=None, credits_month=None, credits_window_h=None)
 
 # ------------------------------------------------ both loops side by side (threads), live clock
 S.FAST_CACHE.clear(); S.FAST_LAST.clear(); S.FAST_BOARD.clear()

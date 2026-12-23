@@ -88,9 +88,12 @@ _lock = threading.Lock()
 
 
 def log(s):
-    os.makedirs(TRACK, exist_ok=True)
-    with open(LOG, "a", encoding="utf-8") as f:
-        f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+    try:
+        os.makedirs(TRACK, exist_ok=True)
+        with open(LOG, "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
+    except OSError:  # a full disk costs the line, not the alert being sent (self-audit 2026-12-23)
+        pass
 
 
 ALIAS_K = {a.replace(" ", ""): b.replace(" ", "") for a, b in S.PLAYER_ALIAS.items()}
@@ -465,7 +468,9 @@ def lines_of(q):
         for key, (price, up) in d.items():
             mkt, player, name, pt = key
             if name == "Over" and mkt in MARKETS and pt is not None:
-                out[(book, pkey(player), mkt)] = (pt, price, q["_links"].get((book, key)) or q["_pages"].get(book) or "")
+                link = "" if book not in S.TARGETS else (S.good_link(q["_links"].get((book, key)))
+                                                         or S.good_link(q["_pages"].get(book)))
+                out[(book, pkey(player), mkt)] = (pt, price, link)
     return out
 
 
@@ -885,8 +890,10 @@ def tick(state, rows, ctx, now=None):
         for eid in [e for e in HIST if e in EVENTS and S.ts(EVENTS[e]["commence"]) < now - 6 * 3600]:
             del HIST[eid]
     if new:
-        save_rows(rows)
-        sent = alert(new)
+        try:
+            save_rows(rows)
+        finally:  # a save that fails (a full disk) doesn't cost the alert (self-audit 2026-12-23)
+            sent = alert(new)
         log(f"logged {len(new)}, sent {sent or 0} to Discord: " + "; ".join(alert_text(r) for r in new))
     elif closed:
         save_rows(rows)

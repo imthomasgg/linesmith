@@ -158,6 +158,44 @@ W.run()
 assert len(POSTS) == 1                                      # the next day: nothing new, nothing sent
 os.environ["KALSHI_NEW_DIGEST"] = "0"
 assert W.hook() is None
+
+# a broken entry in Kalshi's list (2026-12-23): text the log can't hold is cleaned, no link in disguise reaches the digest,
+# and an entry that won't read at all doesn't stop the paper rule or the digest
+odd = dict(ser("KXODD", "Half \ud83d moon [Claim your credit](https://evil.example)" + "x" * 200_000, "Economics", "daily", "ODD.pdf"),
+           settlement_sources=[None, {"name": None}, {"name": "AAA"}], tags=[None, "t"])
+c = W.classify(odd, set(), NOW[0])
+assert c["title"].startswith("Half  moon [Claim your credit] (https://") and len(c["title"]) <= 301 and c["lead"] == 1
+assert "AAA" in c["sources"] and "](" not in W.digest_text([dict(c, found_at=iso(NOW[0]))], iso(NOW[0] - 60), NOW[0])
+keep = W.load()
+W.save({**keep, "KXODD": c})                                # it saves, and reads back
+assert W.load()["KXODD"]["title"] == c["title"]
+W.save(keep)
+# entries that won't read are left out, and the new series next to them is still found
+bad = [None, "x", dict(odd, ticker=["KXLIST"]), dict(odd, ticker=5), dict(odd, ticker="KXBADCAT", category=["a"]),
+       dict(odd, ticker="KXBADTITLE", title=7), dict(odd, ticker="KXFEE", fee_type="\ud83d"), ser("KXREAL", "Real one", "Economics", "daily", "R.pdf")]
+SERIES_ALL += bad
+NOW[0] += 3600
+W.run()
+got = set(W.load()) - set(keep)
+assert got == {"KXFEE", "KXREAL", "KXBADTITLE"} and W.STATE["error"] is None, (got, W.STATE)
+assert "KXBADCAT" not in W.load_state()["seen"]             # looked at again next time
+del SERIES_ALL[-len(bad):]
+W.save(keep)
+
+
+def boom(now):
+    raise ValueError("watch down")
+
+
+ran, real_watch, W.watch = [], W.watch, boom
+real_price, W.price = W.price, lambda now: ran.append("price")
+real_digest, W.digest = W.digest, lambda now: ran.append("digest")
+NOW[0] += 3600
+W.run()
+assert ran == ["price", "digest"] and W.STATE["error"] == "ValueError: watch down" and W.STATE["last_run"] == iso(NOW[0])
+W.watch, W.price, W.digest = real_watch, real_price, real_digest
+W.run()
+assert W.STATE["error"] is None                             # tried again at the next cycle
 os.environ.pop("KALSHI_NEW_DIGEST")
 
 # ---- the taker rule
