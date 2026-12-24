@@ -102,6 +102,21 @@ for k in ("ODDS_API_KEY", "ODDSPAPI_KEY", "DISCORD_WEBHOOK", "XDG_CONFIG_HOME"):
     assert "-u " + k + " " in test_cmd, k
 assert ' HOME="$T/home" ' in test_cmd and test_cmd.index("HOME=") < test_cmd.index('"$T/w/deploy/test.sh"')
 
+# test.sh stops a commit that lost the no-orders lock (self-audit 2026-12-24); `true` stands in for python, so it runs no test
+import shutil
+with tempfile.TemporaryDirectory() as d:
+    lock = "Model/tennis-longshots/tests/test_no_orders.py"
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    for f in ("deploy/test.sh", "nfl-props-tracker/app.html", lock):
+        os.makedirs(os.path.dirname(os.path.join(d, f)), exist_ok=True)
+        shutil.copy(os.path.join(root, f), os.path.join(d, f))
+    run = lambda: subprocess.run(["bash", os.path.join(d, "deploy/test.sh"), d, "true"], capture_output=True, text=True)
+    assert run().returncode == 0 and "ALL TESTS PASSED" in run().stdout
+    open(os.path.join(d, lock), "w").close()          # emptied
+    assert run().returncode != 0
+    os.remove(os.path.join(d, lock))                  # gone
+    assert run().returncode != 0 and "ALL TESTS PASSED" not in run().stdout
+
 # backup.sh reads the data as linesmith; root only writes the archive into its own folder
 bk = read("backup.sh")
 assert "runuser -u linesmith -- tar -C \"$R\" -czf - " in bk and "\ncd /" in bk

@@ -134,6 +134,9 @@ assert C.alert_check(rows, entries, S.ts("2026-12-22T04:30:00Z"))["add"][0]["add
 # ---- add_alerts: appends the new markets once, keeps the file's rule and earlier entries
 lst = os.path.join(tmp, "copy.json")
 shutil.copy(REPO_LIST, lst)
+d, fresh = json.load(open(lst)), {(a["tracker"], a["market"]) for a in chk["add"]}
+d["markets"] = [m for m in d["markets"] if (m["tracker"], m["market"]) not in fresh]  # one the real list has gained since
+json.dump(d, open(lst, "w"))
 before = C.load_alerts(lst)
 got = C.add_alerts(chk["add"] + [{"tracker": "NBA 3PT model", "market": "3s, 25% model blend", "added": "x"}], lst)
 assert [g["market"] for g in got] == ["NBA Spread", "NBA Points overs", "In-game assists"], got

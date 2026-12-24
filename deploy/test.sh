@@ -12,6 +12,8 @@ trap 'rm -rf "$TMPDIR" || true' EXIT  # a failed cleanup is not a failed test
 echo "compile"
 "$PY" -m compileall -q nfl-props-tracker Model/tennis-longshots nba-props stale-lines deploy >/dev/null
 test -s nfl-props-tracker/app.html
+# the lock on Thomas's no-orders rule (2026-12-20): a commit without it doesn't go live
+test -s Model/tennis-longshots/tests/test_no_orders.py
 for t in Model/tennis-longshots/tests/test_*.py nba-props/tests/test_*.py stale-lines/tests/test_*.py nfl-props-tracker/tests/test_*.py; do
   echo "test $t"
   timeout 300 "$PY" "$t" >/dev/null

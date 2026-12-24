@@ -1116,6 +1116,7 @@ MAX_EMBEDS, MAX_CHARS = 10, 5500  # Discord's limits: 10 embeds and 6,000 charac
 # The books' own addresses. A link goes out in an alert that says to act fast, so one the feed points anywhere else is
 # left off (self-audit 2026-12-23); the log names the address once, in case a book really moved to it.
 LINK_HOSTS = ("fanduel.com", "draftkings.com", "caesars.com", "fanatics.com", "fanatics.onelink.me")
+ONELINK_KEYS = {"deep_link_value", "deep_link_sub1", "af_force_deeplink", "pid"}  # all 109 logged by 2026-12-24
 ODD_HOSTS = set()  # addresses the log has named
 
 
@@ -1128,6 +1129,12 @@ def good_link(u):
         host = urllib.parse.urlsplit(u).hostname or ""
     except ValueError:
         host = ""
+    if host.endswith("onelink.me"):  # a link service that can send you on: only the parameters Fanatics links use (2026-12-24)
+        more = [k for k, _ in urllib.parse.parse_qsl(u.partition("?")[2].partition("#")[0], keep_blank_values=True)
+                if k not in ONELINK_KEYS]
+        if "//" in urllib.parse.unquote(urllib.parse.unquote(u[8:])):
+            more.append("another address inside")
+        host += f" with {more[0]}" if more else ""
     if re.fullmatch(r"[a-z0-9.-]+", host) and any(host == h or host.endswith("." + h) for h in LINK_HOSTS):
         return u
     if host not in ODD_HOSTS and len(ODD_HOSTS) < 50:

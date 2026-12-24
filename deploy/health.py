@@ -2,7 +2,7 @@
 A check that stops getting pings alerts Discord (set up on healthchecks.io).
 HC_NFL, HC_TENNIS, HC_KALSHI, HC_STALE are ping URLs in /etc/linesmith.env; a missing one is skipped.
 HC_NFL is the stale-line scanner's alarm since 2026-12-21 (Thomas: "reuse the NFL check"): the scan it was made for is
-off. HC_STALE says the same on a check of its own, if one is ever set up."""
+off. Since 2026-12-24 it covers the two NBA live logs too. HC_STALE says the same on a check of its own, if one is ever set up."""
 import json, os, time, urllib.request
 from datetime import datetime, timedelta
 
@@ -43,6 +43,27 @@ def scanner(st, now):
     return (all(a is not None and a < 15 for a in age.values()),
             ", ".join(f"{n} never" if a is None else f"{n} {a:.0f} min ago" for n, a in age.items()))
 
+def live(now):
+    """(healthy, note) from the two NBA live logs, whose plays are alerted since 2026-12-22: each finished a poll in the
+    last 30 minutes (they look every 10 minutes when no game is on). They stopped unseen before (self-audit 2026-12-24).
+    A log its own credit guard stopped is named in the note, not a fault: a check stuck on red would hide the scanner's
+    next one. A log that is switched off for good comes out of this list in the same change."""
+    ok, note = True, []
+    for name, label in (("nba_live_props", "live props"), ("nba_live_fav", "live favourites")):
+        try:
+            with open(f"{R}/Model/tennis-longshots/tracking/{name}_state.json") as f:
+                st = json.load(f)
+            if st.get("stopped"):
+                note.append(f"{label} stopped, {st['stopped']}")
+                continue
+            age = (now - (st.get("last_ok", st.get("last_poll")) or 0)) / 60
+            ok = ok and age < 30
+            note.append(f"{label} {age:.0f} min ago")
+        except Exception as e:
+            ok = False
+            note.append(f"{label}: {type(e).__name__}")
+    return ok, ", ".join(note)
+
 # Stale lines: both loops and the odds feed came through in the last 15 minutes
 try:
     stale = scanner(json.load(open(f"{R}/stale-lines/tracking/stale_board.json")).get("status", {}), time.time())
@@ -50,13 +71,14 @@ except Exception as e:
     stale = False, str(e)
 ping("HC_STALE", *stale)
 
-# HC_NFL: the scanner is healthy and the dashboard answers. The NFL scan is off (Thomas, 2026-12-20); if it is ever
+# HC_NFL: the scanner and the NBA live logs are healthy and the dashboard answers. The NFL scan is off (Thomas, 2026-12-20); if it is ever
 # turned back on, its last scan must also have finished in the last hour without an error (scans run every 15 min; a
 # scan stuck behind a hung download keeps the old last_scan and no error).
 try:
     s = get("http://127.0.0.1:8050/api")["state"]
     nfl = s.get("off") or (s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60)
-    ping("HC_NFL", bool(stale[0] and nfl), f"stale-line scanner: {stale[1]}; dashboard answers; NFL scan "
+    nba = live(time.time())
+    ping("HC_NFL", bool(stale[0] and nba[0] and nfl), f"stale-line scanner: {stale[1]}; {nba[1]}; dashboard answers; NFL scan "
          + ("off" if s.get("off") else f"last {s.get('last_scan')}"))
 except Exception as e:
     ping("HC_NFL", False, f"stale-line scanner: {stale[1]}; dashboard: {e}")
