@@ -118,7 +118,7 @@ def game_key(away, home, tip):
 def _num(v):
     try:
         return float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -185,21 +185,22 @@ def candidates(book, kal):
 
 def parse_book(e, now):
     """One Odds API event answer as {(stat, player key, line): {"name", "q": {book: {side: (american, age)}}, "links":
-    {(book, side): bet slip link, else the book's page for the game}}}."""
-    out = {}
-    for b in (e or {}).get("bookmakers") or []:
+    {(book, side): bet slip link, else the book's page for the game}}}. What won't read is left out (self-audit
+    2026-12-24): one broken entry used to end the poll for every game, each minute it stayed in the feed."""
+    out, S = {}, A._stale()
+    for b in S.dicts(e.get("bookmakers") if isinstance(e, dict) else None):
         bk = b.get("key")
         if bk not in BOOKS and bk not in OTHERS:
             continue
-        for m in b.get("markets") or []:
-            if m.get("key") not in STATS:
+        for m in S.dicts(b.get("markets")):
+            if not S.plain(m.get("key")) or m["key"] not in STATS:
                 continue
             stat = STATS[m["key"]][1]
-            lu = m.get("last_update") or b.get("last_update")
-            age = None if not lu else max(0, int(now - ts(lu)))
-            for o in m.get("outcomes") or []:
-                side, name, line, px = o.get("name"), o.get("description"), _num(o.get("point")), _num(o.get("price"))
-                if side not in ("Over", "Under") or not name or line is None or px is None:
+            age = F.quote_age(m, b, now)
+            for o in S.dicts(m.get("outcomes")):
+                side, name, line, px = o.get("name"), o.get("description"), _num(o.get("point")), F.american(o.get("price"))
+                if side not in ("Over", "Under") or not name or not S.plain(name) or line is None or px is None \
+                        or not abs(line) <= S.MAX_POINT:  # also drops nan and inf
                     continue
                 v = out.setdefault((stat, norm(name), line), {"name": name, "q": {}, "links": {}})
                 v["q"].setdefault(bk, {})[side] = (px, age)
@@ -262,12 +263,14 @@ def _quote(m):
 
 
 def kalshi_props():
-    """Every open Kalshi NBA prop market: {game: {(stat, player key, strike): quote}}. Four listings a poll."""
-    out = {}
+    """Every open Kalshi NBA prop market: {game: {(stat, player key, strike): quote}}. Four listings a poll. None when
+    Kalshi answered none of them."""
+    out, up = {}, False
     for series, stat in STATS.values():
         cur = ""
         for _ in range(5):
             d = http(f"{KALSHI}/markets?series_ticker={series}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
+            up = up or d is not None
             for m in (d or {}).get("markets") or []:
                 strike = _num(m.get("floor_strike"))
                 name = (m.get("yes_sub_title") or m.get("title") or "").rsplit(":", 1)[0]
@@ -278,7 +281,7 @@ def kalshi_props():
             cur = (d or {}).get("cursor") or ""
             if not cur:
                 break
-    return out
+    return out if up else None
 
 
 def kalshi_market(ticker):
@@ -360,10 +363,13 @@ def poll(now=None):
         log("no ODDS_API_KEY"); return SLOW
     evs, hdr = http(f"{EVENTS}?{urllib.parse.urlencode({'apiKey': k})}", want_headers=True)
     now = now or time.time()
+    st.setdefault("last_ok", st.get("last_poll") or 0)  # a state file from before last_ok: its last poll came through
     st["polls"] = st.get("polls", 0) + 1; st["last_poll"] = now
     _credits(st, hdr, now)
+    save_state(st)
+    evs = A._stale().usable(evs, "basketball_nba/events")  # without the games that won't read
     if evs is None:
-        save_state(st); return FAST
+        return FAST
     rows = load_rows()
     have = {(r["game"], norm(r["player"]), r["stat"], r["side"]) for r in rows}
     changed, next_tip, live = False, None, []
@@ -377,6 +383,8 @@ def poll(now=None):
                 live.append((e["id"], game_key(away, home, tip), tip))
     waiting = [r for r in rows if r["kalshi_fair_5m"] == "" and now >= ts(r["logged_at"]) + 300]
     kal = kalshi_props() if live or waiting else {}
+    missed, kal = kal is None, kal or {}
+    asked = answered = 0  # paid pulls: one game's 404 is nothing, all of them failing is
     capped = st.get("used_month", 0) >= MONTH_CAP
     any_live = False
     for eid, game, tip in live:
@@ -390,6 +398,8 @@ def poll(now=None):
                                     "bookmakers": ",".join(BOOKS + OTHERS), "includeLinks": "true"})
         d, hdr = http(f"{EVENTS}/{eid}/odds?{q}", want_headers=True)
         _credits(st, hdr, now)
+        save_state(st)  # credits spent are counted even if something below fails: the monthly cap goes by them
+        asked, answered = asked + 1, answered + (d is not None)
         if d is None:
             continue
         book = parse_book(d, now)
@@ -448,6 +458,8 @@ def poll(now=None):
     changed = settle(rows, st, now) or changed
     if changed:
         save_rows(rows)
+    if not missed and (answered or asked < 2):
+        st["last_ok"] = now  # a whole poll came through: the page and deploy/health.py go by it (self-audit 2026-12-24)
     save_state(st)
     if any_live and not capped:
         return FAST
@@ -520,7 +532,7 @@ def view():
     found = [F.next_check(r) for r in rows]
     v["next_check"] = {k: found.count(k) for k in ("up", "worse", "gone", "old")}
     paused = "" if st.get("used_month", 0) < MONTH_CAP else f"paused: {MONTH_CAP:,} credits used this month"
-    v.update({"running": time.time() - (st.get("last_poll") or 0) < 1200 and not st.get("stopped") and not paused,
+    v.update({"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped") and not paused,
               "stopped": st.get("stopped", "") or paused, "credits": st.get("credits"), "polls": st.get("polls", 0),
               "used_month": st.get("used_month", 0), "used_total": st.get("used_total", 0), "month_cap": MONTH_CAP,
               "checkpoint": CHECKPOINT, "bar": BAR,

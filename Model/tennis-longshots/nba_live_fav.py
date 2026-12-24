@@ -94,7 +94,25 @@ def iso(u):
 
 
 def nick(name):
-    return str(name).split()[-1].lower()
+    return (str(name).split() or [""])[-1].lower()
+
+
+def quote_age(m, b, now):
+    """Seconds since a book's price was read: the market's last_update, else the book's. None when there is none or it
+    isn't a time: such a quote is never fresh enough for the rule."""
+    try:
+        return max(0, int(now - ts(m.get("last_update") or b.get("last_update"))))
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+
+
+def american(v):
+    """An American price as a number, or None when it isn't one (text, 0, under 100 either way, nan)."""
+    try:
+        v = float(v)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return v if 100 <= abs(v) < 1e6 else None
 
 
 def dec(am):
@@ -246,9 +264,12 @@ def save_state(s):
 
 # ---------------------------------------------------------------- Kalshi
 def kalshi_markets(event):
+    """{team code: quote} of one game, {} when Kalshi lists none, None when it didn't answer."""
     d = http(f"{KALSHI}/markets?event_ticker={event}&limit=10")
+    if d is None:
+        return None
     out = {}
-    for m in (d or {}).get("markets") or []:
+    for m in d.get("markets") or []:
         def f(k):
             try:
                 v = float(m.get(k))
@@ -279,6 +300,7 @@ def poll(now=None):
                                 "bookmakers": ",".join(BOOKS), "includeLinks": "true"})
     d, hdr = http(f"{ODDS}?{q}", want_headers=True)
     now = now or time.time()
+    st.setdefault("last_ok", st.get("last_poll") or 0)  # a state file from before last_ok: its last poll came through
     st["polls"] = st.get("polls", 0) + 1; st["last_poll"] = now
     hdr = {k.lower(): v for k, v in (hdr or {}).items()}
     if hdr.get("x-requests-remaining") is not None:
@@ -288,11 +310,14 @@ def poll(now=None):
             pass
     if st.get("credits") is not None and st["credits"] < MIN_CREDITS:
         st["stopped"] = f"credit guard: {st['credits']:.0f} left"; log(st["stopped"])
+    save_state(st)  # before anything below can fail (self-audit 2026-12-24)
+    S = A._stale()
+    d = S.usable(d, "basketball_nba/odds")  # without the games that won't read: one used to end every poll, for every game
     if d is None:
-        save_state(st); return FAST
+        return FAST
     rows = load_rows()
     have = {(r["event"], r["team"]) for r in rows}
-    changed, any_live, next_tip = False, False, None
+    changed, any_live, next_tip, missed = False, False, None, False
     for e in d:
         tip = ts(e["commence_time"])
         if now < tip + LIVE_AFTER:
@@ -305,23 +330,23 @@ def poll(now=None):
             continue
         ev = event_ticker(away, home, tip)
         mk = kalshi_markets(ev)
+        missed = missed or mk is None
         if not mk or all(m["status"] not in ("active", "open") for m in mk.values()):
             continue
         any_live = True
         names = {nick(e["home_team"]): home, nick(e["away_team"]): away}
         quotes, links, new = {home: {}, away: {}}, {}, []
-        for b in e.get("bookmakers") or []:
+        for b in S.dicts(e.get("bookmakers")):
             if b.get("key") not in BOOKS:
                 continue
-            for m in b.get("markets") or []:
+            for m in S.dicts(b.get("markets")):
                 if m.get("key") != "h2h":
                     continue
-                lu = m.get("last_update") or b.get("last_update")
-                age = None if not lu else max(0, int(now - ts(lu)))
-                for o in m.get("outcomes") or []:
-                    c = names.get(nick(o.get("name", "")))
-                    if c and o.get("price") is not None:
-                        quotes[c][b["key"]] = (float(o["price"]), age)
+                age = quote_age(m, b, now)
+                for o in S.dicts(m.get("outcomes")):
+                    c, px = names.get(nick(o.get("name", ""))), american(o.get("price"))
+                    if c and px is not None:
+                        quotes[c][b["key"]] = (px, age)
                         links[(b["key"], c)] = o.get("link") or m.get("link") or b.get("link") or ""
         fair = {c: kalshi_fair(mk, c, away if c == home else home) for c in (home, away)}
         with open(POLLS, "a", encoding="utf-8") as f:
@@ -382,6 +407,8 @@ def poll(now=None):
                 changed = True
     if changed:
         save_rows(rows)
+    if not missed:
+        st["last_ok"] = now  # a whole poll came through: the page and deploy/health.py go by it (self-audit 2026-12-24)
     save_state(st)
     if any_live:
         return FAST
@@ -423,7 +450,7 @@ def view():
     e5 = [_f(r["edge_5m"]) for r in rows if _f(r["edge_5m"]) is not None]
     so = [r for r in rows if r["still_offered"] in ("0", "1")]
     by = {b: sum(1 for r in rows if r["book"] == b) for b in BOOKS}
-    return {"running": time.time() - (st.get("last_poll") or 0) < 1200 and not st.get("stopped"),
+    return {"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped"),
             "stopped": st.get("stopped", ""), "credits": st.get("credits"), "polls": st.get("polls", 0),
             "bets": len(rows), "open": len(rows) - len(s), "settled": len(s),
             "w": sum(r["result"] == "won" for r in s), "units": round(pl, 2),

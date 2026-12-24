@@ -1,0 +1,155 @@
+"""Offline test: a broken entry in the odds feed can't stop the two NBA live logs or their Discord alerts, and the credits
+a poll spent are counted even when it fails later on (self-audit 2026-12-24)."""
+import copy, json, os, sys, tempfile
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import nba_live_fav as F
+import nba_live_props as N
+
+tmp = tempfile.mkdtemp()
+for m, n in ((F, "f"), (N, "n")):
+    m.TRACK = tmp
+    m.CSV, m.POLLS, m.STATE, m.LOG = (os.path.join(tmp, n + x) for x in (".csv", "polls", "st.json", ".log"))
+os.environ["ODDS_API_KEY"] = "test"
+S, logged = F.A._stale(), []
+S.log = logged.append
+sent = []
+F.A.alert = lambda tracker, plays, log: sent.append((tracker, len(plays)))
+NOW = F.ts("2026-12-25T01:30:00Z")
+TIP = F.iso(NOW - 1800)
+HALF = "Al \ud83d Pha"                                     # half an emoji: valid JSON, but a file can't hold it
+
+
+def game(i, home, away, tip=TIP):
+    return {"id": i, "commence_time": tip, "home_team": home, "away_team": away}
+
+
+GOOD = game("good", "Boston Celtics", "Utah Jazz")
+FRESH = F.iso(NOW - 10)
+ML = [{"key": "fanduel", "last_update": FRESH, "markets": [{"key": "h2h", "last_update": FRESH, "outcomes": [
+    {"name": "Boston Celtics", "price": 100}, {"name": "Utah Jazz", "price": -120}]}]}]
+PTS = [{"key": "fanduel", "last_update": FRESH, "markets": [{"key": "player_points", "last_update": FRESH, "outcomes": [
+    {"name": n, "description": "Al Pha", "price": p, "point": 24.5} for n, p in (("Over", 120), ("Under", -150))]}]}]
+feed = {}
+
+
+def http(url, want_headers=False):
+    hdr = {"x-requests-remaining": "2000000", "x-requests-last": "4" if "/events/" in url else "0"}
+    if url.startswith(N.EVENTS + "?"):
+        return feed["events"], hdr
+    if url.startswith(N.EVENTS + "/"):
+        return feed["props"], hdr
+    if url.startswith(F.ODDS):
+        return feed["ml"], hdr
+    if "series_ticker=KXNBAPTS" in url:
+        return {"markets": [{"ticker": "KXNBAPTS-26DEC24UTABOS-X-25", "event_ticker": "KXNBAPTS-26DEC24UTABOS", "status": "active",
+                             "yes_sub_title": "Al Pha: 25+", "floor_strike": 24.5, "strike_type": "greater",
+                             "yes_bid_dollars": "0.50", "yes_ask_dollars": "0.52"}]}
+    if "event_ticker=KXNBAGAME-26DEC24UTABOS" in url:
+        return {"markets": [{"ticker": f"KXNBAGAME-26DEC24UTABOS-{c}", "yes_bid_dollars": b, "yes_ask_dollars": a, "status": "active",
+                             "result": ""} for c, b, a in (("BOS", "0.60", "0.62"), ("UTA", "0.38", "0.40"))]}
+    return {"markets": []}
+
+
+F.http = N.http = http
+
+
+def run(mod, **now_in_feed):
+    """One poll on an empty log: what it logged."""
+    feed.update(events=[GOOD], ml=[dict(GOOD, bookmakers=ML)], props=dict(GOOD, bookmakers=PTS))
+    feed.update(now_in_feed)
+    for f in (mod.CSV, mod.STATE):
+        if os.path.exists(f):
+            os.remove(f)
+    sent.clear()
+    mod.poll(now=NOW)
+    return mod.load_rows()
+
+
+assert [r["team"] for r in run(F)] == ["BOS"] and sent == [("NBA live favourites", 1)]
+assert [r["player"] for r in run(N)] == ["Al Pha"] and sent == [("NBA live props", 1)]
+
+# a game that won't read, next to a good one: the good one is logged and alerted
+broken = [None, "x", dict(GOOD, commence_time=None), dict(GOOD, commence_time="soon"), dict(GOOD, home_team=None),
+          dict(GOOD, away_team=HALF), {}]
+for bad in broken:
+    assert len(run(F, ml=[bad, dict(GOOD, bookmakers=ML)])) == 1 and len(sent) == 1, bad
+    assert len(run(N, events=[bad, GOOD])) == 1 and len(sent) == 1, bad
+assert len(run(F, ml=[dict(game("w", " ", "Miami Heat"), bookmakers=ML), dict(GOOD, bookmakers=ML)])) == 1
+assert len(run(N, events=[game("w", " ", "Miami Heat"), GOOD])) == 1
+assert run(F, ml=broken) == [] and run(N, events=broken) == []         # nothing to read: a failed poll
+assert not F.load_state()["last_ok"] and not N.load_state()["last_ok"]
+assert any("left out" in x for x in logged)
+
+
+# a broken bookmaker, market or price inside the game: the rest of it still counts
+def mixed(books):
+    """`books` with every kind of broken entry around the good ones."""
+    out = copy.deepcopy(books)
+    for m in out[0]["markets"]:
+        o = m["outcomes"][0]
+        m["outcomes"] = [None, "x", {}, dict(o, price=0), dict(o, price="abc"), dict(o, price=float("nan")), dict(o, price=10 ** 400),
+                         dict(o, name=None), dict(o, name="")] + m["outcomes"]
+        if "point" in o:
+            m["outcomes"] = [dict(o, point="x"), dict(o, point=float("inf")), dict(o, point=10 ** 400), dict(o, description=HALF),
+                             dict(o, description=["a"]), dict(o, description=None)] + m["outcomes"]
+    out[0]["markets"] = [None, {}, {"key": ["h2h"]}, {"key": out[0]["markets"][0]["key"], "outcomes": None}] + out[0]["markets"]
+    return [None, "x", {}, {"key": "draftkings"}, {"key": "draftkings", "markets": "x"}] + out
+
+
+rows = run(F, ml=[dict(GOOD, bookmakers=mixed(ML))])
+assert [(r["team"], r["american"], r["quote_age_s"]) for r in rows] == [("BOS", "100", "10")] and len(sent) == 1, rows
+rows = run(N, props=dict(GOOD, bookmakers=mixed(PTS)))
+assert [(r["player"], r["american"], r["quote_age_s"]) for r in rows] == [("Al Pha", "120", "10")] and len(sent) == 1, rows
+# a price whose time won't read is never fresh enough to be a play
+for when in (5, "soon", ["x"]):
+    ml, pts = copy.deepcopy(ML), copy.deepcopy(PTS)
+    ml[0]["markets"][0]["last_update"] = pts[0]["markets"][0]["last_update"] = when
+    assert run(F, ml=[dict(GOOD, bookmakers=ml)]) == [] and run(N, props=dict(GOOD, bookmakers=pts)) == [], when
+    assert F.load_state()["last_ok"] == N.load_state()["last_ok"] == NOW
+for odd in (None, [], "x", {"bookmakers": 5}):          # None: one game's page is gone, say, just after it ended
+    assert run(N, props=odd) == [] and N.load_state()["last_ok"] == NOW, odd
+
+# a poll that fails after the paid call: its credits stay counted, and it doesn't pass for a good one
+real = N.candidates
+N.candidates = lambda *a: 1 / 0
+for n in (1, 2, 3):
+    if n == 1:
+        for f in (N.CSV, N.STATE):
+            os.remove(f) if os.path.exists(f) else None
+        feed.update(events=[GOOD], props=dict(GOOD, bookmakers=PTS))
+    try:
+        N.poll(now=NOW)
+        raise SystemExit("the failure went unseen")
+    except ZeroDivisionError:
+        assert N.load_state()["used_month"] == 4 * n and not N.load_state()["last_ok"], N.load_state()
+N.candidates = real
+# nor does one in which every paid pull failed, or Kalshi didn't answer
+two = [GOOD, game("good2", "Boston Celtics", "Utah Jazz")]
+assert run(N, events=two, props=None) == [] and not N.load_state()["last_ok"]
+F.http = N.http = lambda url, want_headers=False: http(url, want_headers) if want_headers else None
+assert run(N) == [] and not N.load_state()["last_ok"]
+assert run(F) == [] and not F.load_state()["last_ok"]
+assert N.kalshi_props() is None and F.kalshi_markets("KXNBAGAME-26DEC24UTABOS") is None
+F.http = N.http = lambda url, want_headers=False: http(url, want_headers) if want_headers else {"markets": []}
+assert run(N) == [] and N.load_state()["last_ok"] == NOW      # answered, and listed nothing: over
+assert run(F) == [] and F.load_state()["last_ok"] == NOW
+F.http = N.http = http
+
+# the page says "running" by the last poll that came through, not the last one tried
+import time
+for mod in (F, N):
+    for st, up in (({"last_poll": time.time(), "last_ok": time.time() - 1300}, False), ({"last_poll": time.time(), "last_ok": time.time()}, True),
+                   ({"last_poll": time.time()}, True)):
+        mod.save_state(dict({k: v for k, v in mod.load_state().items() if k != "last_ok"}, **st))
+        assert mod.view()["running"] is up, (mod.__name__, st)
+# the first poll after the update fails: the state file has no last_ok yet, and the failed try doesn't count as one
+for mod in (F, N):
+    mod.save_state({"last_poll": NOW - 7200, "stopped": ""})
+    keep, mod.load_rows = mod.load_rows, lambda: 1 / 0
+    try:
+        mod.poll(now=NOW)
+        raise SystemExit("the failure went unseen")
+    except ZeroDivisionError:
+        assert mod.load_state()["last_ok"] == NOW - 7200 and mod.load_state()["last_poll"] == NOW
+    mod.load_rows = keep
+print("nba live feed ok")

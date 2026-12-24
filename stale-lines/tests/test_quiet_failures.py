@@ -118,13 +118,19 @@ for bad in (FD.replace("https", "http") + "a", "https://sportsbook.{state}.fandu
     assert "url" not in e and "Open bet slip" not in e["description"], bad
 # only the books' own addresses are linked: an alert says to act fast, so a link elsewhere is left off (2026-12-23)
 for good in (FD + "addToBetslip?marketId=1", "https://sportsbook.draftkings.com/event/1?outcomes=0ML1_1",
-             "https://sportsbook.caesars.com/us/nj/bet/betslip?selectionIds=1", "https://fanatics.onelink.me/5kut?af_dp=x"):
+             "https://sportsbook.caesars.com/us/nj/bet/betslip?selectionIds=1",
+             "https://fanatics.onelink.me/5kut/ab1?deep_link_value=sports-betslip&af_force_deeplink=true&pid=x&deep_link_sub1=%5B123%2C456%5D"):
     assert S.bet_link({"link": good}) == good == S.alert_embed(play(1, good))["url"], good
 logged.clear()
 for bad in ("https://fanduel-login.example/slip", "https://sportsbook.fanduel.com.evil.example/a", "https://notfanduel.com/a",
             "https://sportsbook.fanduel.com@evil.example/a", "https://evil.example/sportsbook.fanduel.com",
             "https://evil.example%2f.fanduel.com/a", "https://evil.example?.fanduel.com", "https://other.onelink.me/a",
-            "https://evil.example\u2044.fanduel.com/a", "https:///a", "https://fanduel-login.example/again"):
+            "https://evil.example\u2044.fanduel.com/a", "https:///a",
+            # a link service: these parameters send you on
+            "https://fanatics.onelink.me/5kut?pid=x&af_r=https%3A%2F%2Fevil.example%2Flogin",
+            "https://fanatics.onelink.me/5kut?af_web_dp=https%253A%252F%252Fevil.example", "https://fanatics.onelink.me/?af_r=//evil.example",
+            "https://fanatics.onelink.me/5kut?pid=x&af_r=https%3A%5C%5Cevil.example", "https://fanatics.onelink.me/5kut?af_dp=evil%3A",
+            "https://fanatics.onelink.me/5kut?deep_link_value=https%3A%2F%2Fevil.example", "https://fanduel-login.example/again"):
     e = S.alert_embed(play(1, bad))
     assert "url" not in e and "Open bet slip" not in e["description"], bad
 assert sum("fanduel-login.example" in x for x in logged) == 1 and all("left off" in x for x in logged), logged  # once each
@@ -203,6 +209,11 @@ assert H["scanner"](dict(good, last_fast=None), now)[0]                 # the fa
 assert "odds feed 30 min ago" in H["scanner"](dict(good, last_feed=ago(30)), now)[1]
 
 
+TT = os.path.join(tmp, "srv", "Model", "tennis-longshots", "tracking")
+os.makedirs(TT)
+LIVE = {n: {"last_poll": time.time(), "last_ok": time.time() - 660, "stopped": ""} for n in ("nba_live_props", "nba_live_fav")}
+
+
 def health(status, dash):
     """What health.py pings, from the scanner's status (None: no board file) and the dashboard's NFL state (None: down)."""
     code = src
@@ -225,6 +236,9 @@ def health(status, dash):
             raise OSError("refused")
         return {"state": dash}
     env["get"] = get
+    for name, st in LIVE.items():
+        with open(os.path.join(TT, name + "_state.json"), "w") as fh:
+            json.dump(st, fh)
     exec("# Stale lines: both loops" + code.split("# Stale lines: both loops")[1], env)
     return out
 
@@ -239,6 +253,20 @@ for k in fresh:
     h = health(dict(fresh, **{k: S.iso(real - 1800)}), off)
     assert h["HC_NFL"][0] is False and h["HC_STALE"][0] is False, (k, h)
 assert health(None, off)["HC_NFL"][0] is False                          # no board file
+# and for the NBA live logs, whose plays are alerted too (self-audit 2026-12-24)
+assert "live props 11 min ago, live favourites 11 min ago" in health(fresh, off)["HC_NFL"][1]
+for n in list(LIVE):
+    was = LIVE[n]
+    for bad in (dict(was, last_ok=real - 1900), dict(was, last_ok=0), {}, []):
+        LIVE[n] = bad                       # polls that don't finish, or never did; no poll yet; a broken file
+        h = health(fresh, off)
+        assert h["HC_NFL"][0] is False and h["HC_STALE"][0] is True, (n, bad, h)
+    LIVE[n] = {"last_poll": real - 60}      # from before last_ok was written
+    assert health(fresh, off)["HC_NFL"][0] is True
+    LIVE[n] = dict(was, last_ok=real - 9e5, stopped="credit guard: 9 left")    # stopped by its own rule: said, no alarm
+    h = health(fresh, off)["HC_NFL"]
+    assert h[0] is True and "stopped, credit guard: 9 left" in h[1], h
+    LIVE[n] = was
 assert health(fresh, None)["HC_NFL"][0] is False                        # dashboard down
 assert health(fresh, {"last_scan": None})["HC_NFL"][0] is False         # the NFL scan switched back on and not scanning
 assert health(fresh, {"last_scan": time.strftime("%I:%M %p")})["HC_NFL"][0] is True
@@ -248,11 +276,9 @@ os.environ.pop("TENNIS_LOGS", None)
 assert [health(fresh, off)[k] for k in ("HC_TENNIS", "HC_KALSHI")] == [(True, "tennis paper logs off")] * 2
 os.environ["TENNIS_LOGS"] = "1"
 assert not any(health(fresh, off)[k][0] for k in ("HC_TENNIS", "HC_KALSHI"))
-tt = os.path.join(tmp, "srv", "Model", "tennis-longshots", "tracking")
-os.makedirs(tt)
-with open(os.path.join(tt, "dashboard_state.json"), "w") as fh:
+with open(os.path.join(TT, "dashboard_state.json"), "w") as fh:
     json.dump({"last": {"tour_scan": real - 600}}, fh)
-open(os.path.join(tt, "kalshi_tracker.log"), "w").close()
+open(os.path.join(TT, "kalshi_tracker.log"), "w").close()
 assert all(health(fresh, off)[k][0] for k in ("HC_TENNIS", "HC_KALSHI"))
 del os.environ["TENNIS_LOGS"]
 
