@@ -12,12 +12,15 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 
 KEY = ("pmus_key", "pmus_stream", "load_key(", "X-PM-" + "Access-Key", "X-PM-" + "Signature", "Ed25519",
        "api.polymarket" + ".us")
-NOWHERE = ("/v1/" + "orders", "/v1/" + "order/", "ws/" + "private", "polymarket" + "_us", "portfolio/" + "orders",
-           "KALSHI-ACCESS" + "-KEY", "KALSHI-ACCESS" + "-SIGNATURE",
+NOWHERE = ("/v1/" + "orders", "/v1/" + "order/", "ws/" + "private", "polymarket" + "_us", "portfolio/",
+           "KALSHI-ACCESS" + "-KEY", "KALSHI-ACCESS" + "-SIGNATURE", "KALSHI-ACCESS" + "-TIMESTAMP",
            # self-audit 2026-12-21: Polymarket's main order API and the usual exchange client libraries and order calls,
            # in code, packages or workflows (and an exchange login, LOGIN below)
            "clob." + "polymarket", "py_clob" + "_client", "py-clob" + "-client", "kalshi" + "_python", "kalshi" + "-python",
            "create" + "_order", "post" + "_order", "place" + "_order", "cancel" + "_order", "http" + "x", "aio" + "http")
+# header names and addresses work in any case, so they are looked for in any case (self-audit 2026-12-25); "Ed25519" as it
+# is written, because the server's setup file names an ssh key of that kind
+ANY_CASE = [w.lower() for w in NOWHERE + KEY if w != "Ed25519"]
 LOGIN = re.compile(r"/log" + r"in(?![a-z])", re.I)
 # Tests name the strings above to forbid them, so these two are left out of the text search (nothing else is):
 # this lock, and the dashboard test that checks the old key box is gone.
@@ -35,13 +38,20 @@ BODY = {"stale-lines/stale_lines.py": 1, "stale-lines/weekly_report.py": 1, "dep
         # and their daily results in the same channel (Thomas, 2026-12-23): one call to S.post
         "Model/tennis-longshots/nba_live_daily.py": 1}
 SENDS = {"post", "put", "patch", "delete"}
+CURL = re.compile(r"(^|[\s/;|&(\"'])(curl|wget)(\.exe)?(\s+[-$\"']|\s+http|\s*$)", re.I)  # run from Python: none may
 
 
 def py_bodies(text):
     """Calls in Python code that send a body: Request(url, data) / urlopen(url, data) in any spelling, any .post /
-    .put / .patch / .delete method, and method="POST" (or PUT, PATCH, DELETE) in any case."""
+    .put / .patch / .delete method, method="POST" (or PUT, PATCH, DELETE) in any case, a body set afterwards
+    (request.data = ...), and curl or wget run as a command."""
     n = 0
     for node in ast.walk(ast.parse(text.lstrip("\ufeff"))):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            to = node.targets if isinstance(node, ast.Assign) else [node.target]
+            n += any(isinstance(t, ast.Attribute) and t.attr == "data" for t in to)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            n += bool(CURL.search(node.value))
         if not isinstance(node, ast.Call):
             continue
         f = node.func
@@ -51,7 +61,7 @@ def py_bodies(text):
         if ((name in ("Request", "urlopen") and (len(node.args) >= 2 or "data" in kws))
                 or (isinstance(f, ast.Attribute) and name.lower() in SENDS)
                 or any(str(m).lower() in SENDS for m in meth)
-                or (name.lower() == "request" and node.args and isinstance(node.args[0], ast.Constant)
+                or (name.lower() in ("request", "putrequest") and node.args and isinstance(node.args[0], ast.Constant)
                     and str(node.args[0].value).lower() in SENDS)):
             n += 1
     return n
@@ -59,8 +69,10 @@ def py_bodies(text):
 
 SHELL_BODY = re.compile(r"\bdata\s*=|\bcurl\b[^\n]*\s(-d|--data\S*|-F|--form|-T|--upload-file|-X\s*(POST|PUT|PATCH|DELETE))\b"
                         r"|Invoke-(RestMethod|WebRequest)[^\n]*-Method\s+(Post|Put|Patch|Delete)", re.I)
-TYPES = (".py", ".html", ".sh", ".js", ".service", ".timer", ".txt", ".yml", ".yaml", ".json", ".ipynb", ".toml",
-         ".cfg", ".ini", ".ps1")
+PAGE_BODY = re.compile(r"\bmethod\s*:\s*['\"`]\s*(post|put|patch|delete)\b|\bsendBeacon\s*\(", re.I)
+PAGES, DATA = (".html", ".js", ".ipynb"), (".txt", ".json", ".toml", ".cfg", ".ini", ".timer")
+# Everything in git is read, whatever its ending (a script needs none), but for write-ups and data, which don't run
+SKIP = (".md", ".csv", ".pkl")
 try:   # what is in git: what deploys (a local cache or data folder can't trip it)
     files = subprocess.run(["git", "-C", REPO, "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
 except (OSError, subprocess.CalledProcessError):
@@ -70,7 +82,7 @@ bodies = {}
 checked = 0
 for rel in sorted(f.replace(os.sep, "/") for f in files if f):
     name = rel.rsplit("/", 1)[-1]
-    if not (name.endswith(TYPES) or name == "linesmith-update") or "/tracking/" in "/" + rel:
+    if name.endswith(SKIP) or "/tracking/" in "/" + rel:
         continue
     try:
         text = open(os.path.join(REPO, rel), encoding="utf-8", errors="replace").read()
@@ -78,25 +90,34 @@ for rel in sorted(f.replace(os.sep, "/") for f in files if f):
         continue
     checked += 1
     if rel not in EXEMPT:
-        for bad in NOWHERE + KEY:
-            assert bad not in text, f"{rel} names {bad!r}: nothing in Linesmith may trade, log in or hold an exchange key"
+        low = text.lower()
+        for bad in ANY_CASE + ["Ed25519"]:
+            assert bad not in (text if bad == "Ed25519" else low), \
+                f"{rel} names {bad!r}: nothing in Linesmith may trade, log in or hold an exchange key"
         assert not LOGIN.search(text), f"{rel} names a /login endpoint: nothing in Linesmith may log in to an exchange"
     if name.endswith(".py"):
         n = py_bodies(text)
-    elif name.endswith((".sh", ".service", ".yml", ".yaml", ".ps1")) or name == "linesmith-update":
-        n = len(SHELL_BODY.findall(text))
-    else:
+    elif name.endswith(PAGES):
+        n = len(PAGE_BODY.findall(text))
+    elif name.endswith(DATA):
         n = 0
+    else:                      # shell scripts, services, workflows, and any file without a known ending
+        n = len(SHELL_BODY.findall(text))
     if n:
         bodies[rel] = n
 assert checked > 40, checked
 assert bodies == BODY, f"requests with a body: {bodies}; only Discord and the health pings may send one"
 # the body finder itself: each of these must count as sending a body
+CU = "cur" + "l"  # in pieces, so this file doesn't count as running it
 for probe in ('urllib.request.Request(u, payload)', 'urllib.request.Request(u, data=x)', 'urlopen(u, b"x")',
               's.post(u, json=x)', 'requests.Session().put(u)', 'Request(u, method="post")', 'pool.request("POST", u)',
-              'x.delete(u)'):
+              'x.delete(u)', 'r.data = body', 'c.putrequest("POST", u)', f'run(["{CU}", "-X", "POST", u])',
+              f'run(["/usr/bin/{CU}", u])', f'os.system("{CU} -d a=b https://x")', f'os.system("cd /x && {CU} $URL")', f'run(f"{CU} {{u}} -d x", shell=True)'):
     assert py_bodies(probe) == 1, probe
-for probe in ("curl -d a=b https://x", "curl -sS -X POST https://x", "curl --data-binary @f https://x",
+assert py_bodies("x = r.data") == py_bodies(f'"""health.py and {CU} do not ask"""') == 0
+for probe in ("fetch(u,{method:'POST',body:b})", 'fetch(u, {method: "delete"})', "navigator.sendBeacon(u, b)"):
+    assert PAGE_BODY.search(probe), probe
+for probe in (f"{CU} -d a=b https://x", f"{CU} -sS -X POST https://x", f"{CU} --data-binary @f https://x",
               "Invoke-RestMethod -Uri $u -Method Post"):
     assert SHELL_BODY.search(probe), probe
 assert not LOGIN.search("/usr/bin/loginctl /run/systemd/logind") and LOGIN.search('KB + "/login"')

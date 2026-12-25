@@ -325,11 +325,11 @@ def get(path, **params):
     return None
 
 
-def plain(s, most=200):
+def plain(s, most=200, link=False):
     """True for text the logs and the alerts can hold: a string of at most `most` characters that writes as UTF-8, without
-    a [text](address), which Discord would show as a link. Half an emoji in a name (JSON allows it) made every
+    a [text](address) or, unless it is meant to be a link, a web address: Discord would show both as links. Half an emoji in a name (JSON allows it) made every
     save_log() fail, and with it every alert, until a restart (self-audit 2026-12-23)."""
-    if not isinstance(s, str) or len(s) > most or "](" in s:
+    if not isinstance(s, str) or len(s) > most or "](" in s or ("://" in s and not link):
         return False
     try:
         return s.isascii() or bool(s.encode("utf-8"))
@@ -1123,7 +1123,7 @@ ODD_HOSTS = set()  # addresses the log has named
 def good_link(u):
     """A bet-slip link if Discord will take it and it goes to a book's own address (LINK_HOSTS), else ""."""
     u = str(u or "").strip()
-    if not LINK.fullmatch(u) or not plain(u, 2000):
+    if not LINK.fullmatch(u) or not plain(u, 2000, link=True):
         return ""
     try:
         host = urllib.parse.urlsplit(u).hostname or ""

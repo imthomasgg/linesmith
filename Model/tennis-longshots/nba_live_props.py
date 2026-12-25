@@ -40,7 +40,7 @@ showed the same line at the same price or better, 60 s old or newer, at the next
 the logged price. It is what someone a minute behind the log could have had. "next_check" counts what the next poll
 found for every bet (nba_live_fav.next_check); a quote too old to tell is left out of the second record. Reporting
 only: the rule, the log and the pass bar above are unchanged and still count every bet."""
-import csv, gzip, json, os, re, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
+import csv, gzip, json, math, os, re, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
 import nba_live_alerts as A
@@ -116,10 +116,12 @@ def game_key(away, home, tip):
 
 
 def _num(v):
+    """A number, or None: also for nan and inf, which would switch off the credit guard and the monthly cap."""
     try:
-        return float(v)
+        v = float(v)
     except (TypeError, ValueError, OverflowError):
         return None
+    return v if math.isfinite(v) else None
 
 
 # ---------------------------------------------------------------- pure rule
@@ -270,29 +272,31 @@ def kalshi_props():
         cur = ""
         for _ in range(5):
             d = http(f"{KALSHI}/markets?series_ticker={series}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
-            up = up or d is not None
-            for m in (d or {}).get("markets") or []:
+            mk = F.listed(d)
+            up = up or mk is not None
+            for m in mk or []:
                 strike = _num(m.get("floor_strike"))
-                name = (m.get("yes_sub_title") or m.get("title") or "").rsplit(":", 1)[0]
-                parts = (m.get("event_ticker") or "").split("-")
+                name = str(m.get("yes_sub_title") or m.get("title") or "").rsplit(":", 1)[0]
+                parts = str(m.get("event_ticker") or "").split("-")
                 if strike is None or not name or len(parts) < 2 or m.get("strike_type", "greater") != "greater":
                     continue
                 out.setdefault(parts[1], {})[(stat, norm(name), strike)] = _quote(m)
-            cur = (d or {}).get("cursor") or ""
+            cur = d.get("cursor") if isinstance(d, dict) else ""
             if not cur:
                 break
     return out if up else None
 
 
 def kalshi_market(ticker):
-    m = (http(f"{KALSHI}/markets/{ticker}") or {}).get("market")
-    return _quote(m) if m else None
+    d = http(f"{KALSHI}/markets/{ticker}")
+    m = d.get("market") if isinstance(d, dict) else None
+    return _quote(m) if m and isinstance(m, dict) else None
 
 
 def kalshi_event(event):
     """{market ticker: quote} for one Kalshi event, finished markets included (used to settle)."""
-    d = http(f"{KALSHI}/markets?event_ticker={event}&limit=1000")
-    return None if d is None else {m["ticker"]: _quote(m) for m in d.get("markets") or []}
+    mk = F.listed(http(f"{KALSHI}/markets?event_ticker={event}&limit=1000"))
+    return None if mk is None else {m["ticker"]: _quote(m) for m in mk}
 
 
 def later_fair(q):
@@ -461,8 +465,8 @@ def poll(now=None):
     if not missed and (answered or asked < 2):
         st["last_ok"] = now  # a whole poll came through: the page and deploy/health.py go by it (self-audit 2026-12-24)
     save_state(st)
-    if any_live and not capped:
-        return FAST
+    if (any_live or missed and live) and not capped:  # Kalshi not answering is no sign the games are over: it used to
+        return FAST                                   # cost 10 minutes. No credits: without Kalshi nothing is pulled
     if next_tip is not None:
         return max(FAST, min(SLOW, next_tip + LIVE_AFTER - now))
     return SLOW

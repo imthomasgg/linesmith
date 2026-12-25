@@ -67,6 +67,22 @@ def fake_espn(path, league="basketball/nba"):
 S.espn = fake_espn
 L.fetch_pdf_text = lambda url: None  # no official report published yet
 
+# an ESPN answer that won't read in full is no answer (self-audit 2026-12-25): the check goes on, with the NBA's own
+# report, and a player who was Out all along is no news when the feed reads again
+st0 = L.load_state()
+assert L.check_news(st0, NOW, []) == [] and L.ST["espn"]["ok"] is True
+known = json.loads(json.dumps(st0["espn"]))
+assert sorted(v[0] for v in known.values()) == ["Day-To-Day", "Out"]
+good_teams = INJ["injuries"]
+for bad in (None, 5, [None] + good_teams, [{"displayName": "Boston Celtics", "injuries": None}], good_teams + ["x"],
+            [{"displayName": "Boston Celtics", "injuries": [None]}],
+            [{"displayName": "Boston Celtics", "injuries": [{"status": ["Out"], "athlete": {"displayName": "Long Term"}}]}],
+            [{"displayName": "Boston Celtics", "injuries": [{"status": "Out", "athlete": "Long Term"}]}]):
+    INJ["injuries"] = bad
+    assert L.check_news(st0, NOW, []) == [] and L.ST["espn"]["ok"] is False and st0["espn"] == known, bad
+    INJ["injuries"] = good_teams
+    assert L.check_news(st0, NOW, []) == [] and L.ST["espn"]["ok"] is True and st0["espn"] == known, bad
+
 
 # ---- Odds API: the stale scanner's 5:28 PM snapshot (before the news) and the live props after it
 def ev(dk_pts, fd_pts, dk_ast=3.5):

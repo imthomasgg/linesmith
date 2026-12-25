@@ -83,7 +83,7 @@ def post(hook, msg):
         urllib.request.urlopen(req, timeout=15).close()
         return True
     except Exception as e:
-        log(f"post failed: {type(e).__name__}: {e}")
+        log(f"post failed: {type(e).__name__}: {S.no_key(e)}")  # a mistyped address is quoted whole, token and all
         return False
 
 

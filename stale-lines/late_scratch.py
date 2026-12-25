@@ -348,18 +348,23 @@ def beneficiaries(games, out_k, season):
 
 # ---------------------------------------------------------------- injury feeds
 def espn_injuries():
-    """{(team nick, player key): (status, name, team name)} from ESPN's injury feed, or None if it failed."""
+    """{(team nick, player key): (status, name, team name)} from ESPN's injury feed, or None if it failed or a part of it
+    won't read. All or nothing: a player missing from one answer would look newly ruled out in the next. A part that
+    won't read used to end the whole check, the NBA's own report included (self-audit 2026-12-25)."""
     d = S.espn("/injuries")
     if d is None:
         return None
     out = {}
-    for grp in d.get("injuries", []):
-        for inj in grp.get("injuries", []):
-            ath = inj.get("athlete") or {}
-            team = (ath.get("team") or {}).get("displayName") or grp.get("displayName") or ""
-            st = inj.get("status") or (inj.get("type") or {}).get("description") or ""
-            if team and ath.get("displayName"):
-                out[(nick(team), pkey(ath["displayName"]))] = (st.strip().title(), ath["displayName"], team)
+    try:
+        for grp in d.get("injuries", []):
+            for inj in grp.get("injuries", []):
+                ath = inj.get("athlete") or {}
+                team = (ath.get("team") or {}).get("displayName") or grp.get("displayName") or ""
+                st = inj.get("status") or (inj.get("type") or {}).get("description") or ""
+                if team and ath.get("displayName"):
+                    out[(nick(team), pkey(ath["displayName"]))] = (st.strip().title(), ath["displayName"], team)
+    except (AttributeError, TypeError, IndexError):
+        return None
     return out
 
 

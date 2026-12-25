@@ -115,7 +115,7 @@ echo "$CHANGED" | grep -qxE 'Model/tennis-longshots/(kalshi_tracker|longshots)\.
 if [ $DASH = 1 ]; then
   # let a running scan finish first (up to 10 minutes), before the code changes under the running dashboard
   for i in $(seq 60); do
-    S=$(curl -s -m 5 http://127.0.0.1:8050/api | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["state"]["scanning"])' 2>/dev/null)
+    S=$(curl -s -m 5 http://127.0.0.1:8050/api/state | python3 -I -c 'import sys,json;print(json.load(sys.stdin)["state"]["scanning"])' 2>/dev/null)
     TN=$(curl -s -m 5 http://127.0.0.1:8050/api/tennis | python3 -I -c 'import sys,json;print(json.load(sys.stdin).get("running"))' 2>/dev/null)
     [ "$S" != "True" ] && { [ "$TN" = "None" ] || [ -z "$TN" ]; } && break
     sleep 10

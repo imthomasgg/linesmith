@@ -155,8 +155,8 @@ def model_for(s):
 
 def tidy(v, most=300):
     """A text of Kalshi's as the log and the digest can hold it: cut, no half characters (they fail the save), and no
-    [text](address), which Discord would show as a link."""
-    return str(v or "").encode("utf-8", "ignore").decode()[:most].replace("](", "] (")
+    [text](address) or web address, which Discord would show as a link."""
+    return str(v or "").encode("utf-8", "ignore").decode().replace("](", "] (").replace("://", ": //")[:most]
 
 
 def classify(s, contracts, now, seeded=False):
