@@ -29,7 +29,8 @@ PASS BAR (locked 2026-12-11):
   5 min later still +5% or more, and 60%+ of bets still offered at the next poll.
 - 40 bets is a weak test (true +17% ROI shows as positive ~90% of the time, a true 0% ~50%), so a pass means
   keep going to 100 bets before any real money; ROI below 0 at the checkpoint means stop.
-- Credit guard: stop polling if the key drops under 100,000 credits."""
+- Credit guard: stop polling if the key drops under 100,000 credits. Since 2026-12-25 (Thomas) it starts again by
+  itself once the key is back at 200,000 or more: until then only the free events list is asked, every 10 minutes."""
 import csv, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
@@ -46,7 +47,8 @@ ODDS = "https://api.the-odds-api.com/v4/sports/basketball_nba/odds"
 BOOKS = ["fanduel", "draftkings", "fanatics"]          # order = tie-break
 EDGE, MAX_AGE, MAX_SPREAD, LIVE_AFTER = 0.10, 60, 0.03, 600
 FAV_LO, FAV_HI = 0.50, 0.98
-FAST, SLOW, MIN_CREDITS = 60, 600, 100000
+FAST, SLOW, MIN_CREDITS, RESUME_CREDITS = 60, 600, 100000, 200000
+EVENTS = "https://api.the-odds-api.com/v4/sports/basketball_nba/events"  # free
 TRACKER, MARKET = "NBA live favourites", "In-game moneyline"   # as on the CLV tab and the Discord alert list
 MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 NICK = {"ATL": "hawks", "BOS": "celtics", "BKN": "nets", "CHA": "hornets", "CHI": "bulls", "CLE": "cavaliers",
@@ -310,10 +312,35 @@ def kalshi_result(ticker):
 
 
 # ---------------------------------------------------------------- one poll
+def credits_left(hdr):
+    """The key's credits left from an answer's headers, None when they don't say: "nan" is under no limit, so with it the
+    credit guard would be off."""
+    for k, v in (hdr or {}).items():
+        if k.lower() == "x-requests-remaining":
+            try:
+                return float(v) if math.isfinite(float(v)) else None
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+def resumed(st, http, log):
+    """A log its credit guard stopped: True, and it is on again, once the key has RESUME_CREDITS (Thomas, 2026-12-25:
+    "Restart on their own"). One low answer used to stop it, and its alerts, for good. A stop of another kind stays."""
+    if not str(st["stopped"]).startswith("credit guard") or not odds_key():
+        return False
+    left = credits_left(http(f"{EVENTS}?{urllib.parse.urlencode({'apiKey': odds_key()})}", want_headers=True)[1])
+    if left is None or left < RESUME_CREDITS:
+        return False
+    st["stopped"], st["credits"] = "", left
+    log(f"credits are back, {left:.0f} left: running again")
+    return True
+
+
 def poll(now=None):
     """One Odds API call + Kalshi quotes for live games. Returns seconds until the next poll."""
     st = load_state()
-    if st.get("stopped"):
+    if st.get("stopped") and not resumed(st, http, log):
         return SLOW
     k = odds_key()
     if not k:
@@ -324,14 +351,9 @@ def poll(now=None):
     now = now or time.time()
     st.setdefault("last_ok", st.get("last_poll") or 0)  # a state file from before last_ok: its last poll came through
     st["polls"] = st.get("polls", 0) + 1; st["last_poll"] = now
-    hdr = {k.lower(): v for k, v in (hdr or {}).items()}
-    if hdr.get("x-requests-remaining") is not None:
-        try:
-            left = float(hdr["x-requests-remaining"])
-            if math.isfinite(left):  # "nan" is under no limit: the credit guard would be off
-                st["credits"] = left
-        except ValueError:
-            pass
+    left = credits_left(hdr)
+    if left is not None:
+        st["credits"] = left
     if st.get("credits") is not None and st["credits"] < MIN_CREDITS:
         st["stopped"] = f"credit guard: {st['credits']:.0f} left"; log(st["stopped"])
     save_state(st)  # before anything below can fail (self-audit 2026-12-24)

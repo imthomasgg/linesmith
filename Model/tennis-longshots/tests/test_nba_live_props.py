@@ -239,5 +239,12 @@ state["remaining"] = "99999"; state["now"] += 60
 N.poll(now=state["now"])
 assert N.load_state()["stopped"].startswith("credit guard")
 n = len(calls)
-assert N.poll(now=state["now"] + 60) == N.SLOW and not any("the-odds-api" in u for u in calls[n:])
+assert N.poll(now=state["now"] + 60) == N.SLOW and [u for u in calls[n:] if "the-odds-api" in u and not u.startswith(N.EVENTS + "?")] == []
+assert N.load_state()["stopped"].startswith("credit guard") and not N.view()["running"]
+# it starts again by itself, but only with 200,000 credits or more (Thomas, 2026-12-25)
+state["remaining"], n = "199999", len(calls)
+assert N.poll(now=state["now"] + 60) == N.SLOW and N.load_state()["stopped"] and not any("/odds?" in u for u in calls[n:])
+state["remaining"], n = "200000", len(calls)
+assert N.poll(now=state["now"] + 60) == N.FAST and N.load_state()["stopped"] == "" and sum("/odds?" in u for u in calls[n:]) == 1
+assert "credits are back, 200000 left" in open(N.LOG, encoding="utf-8").read()
 print("ok")
