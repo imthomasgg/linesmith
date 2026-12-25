@@ -11,11 +11,17 @@ import argparse, gzip, json, math, os, re, sys, threading, time, traceback, webb
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import pandas as pd
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import tracker as T
+pd = T = None
+
+def nfl():
+    """Loads pandas and the NFL model's modules on first use. The scan that needs them is off, and loading them at
+    every start took seconds, in which the NBA live logs stood still, and about 170 MB for good (self-audit 2026-12-25)."""
+    global pd, T
+    if T is None:
+        import pandas, tracker
+        pd, T = pandas, tracker
 
 # Money view of results: flat $50 a play; quarter Kelly on a fixed $5,000 bankroll, capped at $100 a play
 FLAT_STAKE, KELLY_BANK, KELLY_FRAC, KELLY_CAP = 50.0, 5000.0, 0.25, 100.0
@@ -27,6 +33,7 @@ NFL_SCAN = os.environ.get("NFL_SCAN") == "1"
 STATE = {"last_scan": None, "last_error": None, "next_scan": None, "scanning": False, "off": not NFL_SCAN}
 
 def worker(every, hours):
+    nfl()
     from scan_live import Scanner
     sc, built_on, last_grade = None, None, 0
     while True:
@@ -49,6 +56,7 @@ def worker(every, hours):
 
 def grader(every_min=5):
     """Check for finished games every few minutes and grade them from ESPN (nflverse as backup)."""
+    nfl()
     while True:
         try:
             T.grade(quiet=True)
@@ -57,6 +65,7 @@ def grader(every_min=5):
         time.sleep(every_min * 60)
 
 def data():
+    nfl()
     log = T.load()
     if log.empty:
         return {"active": [], "graded": [], "summary": {}, "by_market": [], "by_tier": [], "weekly": None, "state": STATE}
@@ -260,6 +269,8 @@ class H(BaseHTTPRequestHandler):
         elif self.path.startswith("/api/tennis"):
             import tennis
             body, ctype = _json(tennis.data()), "application/json"
+        elif self.path == "/api/state":  # what health.py and update.sh ask, without loading the NFL modules
+            body, ctype = _json({"state": STATE}), "application/json"
         elif self.path.startswith("/api"):
             body, ctype = _json(data()), "application/json"
         else:

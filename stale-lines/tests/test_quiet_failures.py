@@ -234,6 +234,7 @@ def health(status, dash):
     def get(url):
         if dash is None:
             raise OSError("refused")
+        assert url.endswith(":8050/api/state"), url
         return {"state": dash}
     env["get"] = get
     for name, st in LIVE.items():

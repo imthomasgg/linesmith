@@ -164,8 +164,9 @@ assert W.hook() is None
 odd = dict(ser("KXODD", "Half \ud83d moon [Claim your credit](https://evil.example)" + "x" * 200_000, "Economics", "daily", "ODD.pdf"),
            settlement_sources=[None, {"name": None}, {"name": "AAA"}], tags=[None, "t"])
 c = W.classify(odd, set(), NOW[0])
-assert c["title"].startswith("Half  moon [Claim your credit] (https://") and len(c["title"]) <= 301 and c["lead"] == 1
-assert "AAA" in c["sources"] and "](" not in W.digest_text([dict(c, found_at=iso(NOW[0]))], iso(NOW[0] - 60), NOW[0])
+assert c["title"].startswith("Half  moon [Claim your credit] (https: //") and len(c["title"]) <= 301 and c["lead"] == 1
+assert "AAA" in c["sources"] and "https://evil" not in W.digest_text([dict(c, found_at=iso(NOW[0]))], iso(NOW[0] - 60), NOW[0])
+assert "](" not in W.digest_text([dict(c, found_at=iso(NOW[0]))], iso(NOW[0] - 60), NOW[0])
 keep = W.load()
 W.save({**keep, "KXODD": c})                                # it saves, and reads back
 assert W.load()["KXODD"]["title"] == c["title"]

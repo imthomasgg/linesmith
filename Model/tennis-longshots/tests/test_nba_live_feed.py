@@ -1,4 +1,4 @@
-"""Offline test: a broken entry in the odds feed can't stop the two NBA live logs or their Discord alerts, and the credits
+"""Offline test: a broken entry in the odds feed or in Kalshi's listing can't stop the two NBA live logs or their Discord alerts, and the credits
 a poll spent are counted even when it fails later on (self-audit 2026-12-24)."""
 import copy, json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -128,11 +128,67 @@ two = [GOOD, game("good2", "Boston Celtics", "Utah Jazz")]
 assert run(N, events=two, props=None) == [] and not N.load_state()["last_ok"]
 F.http = N.http = lambda url, want_headers=False: http(url, want_headers) if want_headers else None
 assert run(N) == [] and not N.load_state()["last_ok"]
+assert N.poll(now=NOW) == N.FAST        # and the next look is a minute away: a game is on, whatever Kalshi says or doesn't
+assert run(N, events=[game("later", "Boston Celtics", "Utah Jazz", F.iso(NOW + 9e4))]) == [] and N.poll(now=NOW) == N.SLOW
 assert run(F) == [] and not F.load_state()["last_ok"]
 assert N.kalshi_props() is None and F.kalshi_markets("KXNBAGAME-26DEC24UTABOS") is None
 F.http = N.http = lambda url, want_headers=False: http(url, want_headers) if want_headers else {"markets": []}
 assert run(N) == [] and N.load_state()["last_ok"] == NOW      # answered, and listed nothing: over
+assert N.poll(now=NOW) == N.SLOW
 assert run(F) == [] and F.load_state()["last_ok"] == NOW
+F.http = N.http = http
+
+# a broken entry in Kalshi's own listing: the rest of it still counts (self-audit 2026-12-25)
+def kalshi(change):
+    """The feed with Kalshi's market lists put through change()."""
+    def h(url, want_headers=False):
+        got = http(url, want_headers)
+        return got if want_headers else change(copy.deepcopy(got))
+    F.http = N.http = h
+
+
+def around(d):
+    m = (d["markets"] or [{}])[0]
+    d["markets"] = [None, "x", {}, dict(m, ticker=None), dict(m, ticker=["a"]), dict(m, ticker=HALF)] + d["markets"] + [
+        dict(m, ticker="ODD-1", event_ticker=7, yes_sub_title=["a"], floor_strike="x", yes_bid_dollars=[], yes_ask_dollars=10 ** 400,
+             status=[], result={}, strike_type=5), dict(m, ticker="ODD-2", floor_strike=float("nan"), yes_sub_title=5)]
+    return d
+
+
+kalshi(around)
+F.LEFT_OUT[0] = -1e18
+rows = run(F)
+assert [r["team"] for r in rows] == ["BOS"] and len(sent) == 1 and F.load_state()["last_ok"] == NOW, rows
+rows = run(N)
+assert [r["player"] for r in rows] == ["Al Pha"] and len(sent) == 1 and N.load_state()["last_ok"] == NOW, rows
+said = [x for m in (F, N) if os.path.exists(m.LOG) for x in open(m.LOG, encoding="utf-8") if "market(s) left out" in x]
+assert len(said) == 1, said                               # said once an hour, not at every look
+assert set(N.kalshi_event("KXNBAPTS-26DEC24UTABOS")) >= {"ODD-1"}
+for odd in ([], "x", 5, {"markets": "x"}, {"markets": [None, {}]}, {"markets": {"a": 1}}, {"markets": 7},
+            {"markets": True}):  # not one market reads: no answer
+    kalshi(lambda d: odd)
+    assert run(F) == [] and not F.load_state()["last_ok"] and run(N) == [] and not N.load_state()["last_ok"], odd
+    assert N.kalshi_event("X") is None and F.kalshi_result("X") is None and N.kalshi_market("X") is None, odd
+# the picked team's own market won't read, the other's does: the play is logged with its market's name, so it gets graded
+def one_side(d):
+    for m in d["markets"]:
+        m["ticker"] = None if str(m["ticker"]).endswith("-BOS") else m["ticker"]
+    return d
+
+
+kalshi(one_side)
+assert [(r["team"], r["market"]) for r in run(F)] == [("BOS", "KXNBAGAME-26DEC24UTABOS-BOS")]
+for odd in ({"market": 5}, {"market": None}, {"market": ["x"]}):
+    kalshi(lambda d: odd)
+    assert F.kalshi_result("X") is None and N.kalshi_market("X") is None, odd
+
+# a count of credits that isn't a number is no count: "nan" would switch off the credit guard and the monthly cap
+for odd in ("nan", "inf", "-inf", "x", ""):
+    F.http = N.http = lambda url, want_headers=False: (http(url, True)[0], {"x-requests-remaining": odd, "x-requests-last": odd}) \
+        if want_headers else http(url)
+    for mod in (F, N):
+        assert len(run(mod)) == 1 and mod.load_state().get("credits") is None and not mod.load_state().get("stopped"), (mod, odd)
+    assert N.load_state()["used_month"] == 0, odd
 F.http = N.http = http
 
 # the page says "running" by the last poll that came through, not the last one tried

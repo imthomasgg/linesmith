@@ -154,4 +154,14 @@ os.remove(W.WEEKLY_FILE); os.remove(S.DAILY_FILE)
 assert not W.send(S.ts("2026-12-28T14:30:00Z")) and len(posted) == 1  # no webhook anywhere: nothing, not marked sent
 assert W.due(S.ts("2026-12-28T14:30:00Z")) == date(2026, 12, 21)
 
+# an address pasted without https:// fails with an error that quotes it whole: its token stays out of the log, which the
+# nightly backup keeps (self-audit 2026-12-25)
+said, keep = [], (W.log, urllib.request.urlopen)
+W.log = said.append
+os.environ["WEEKLY_WEBHOOK"] = "discord.com/api/webhooks/123/TOKEN456"
+assert not W.send(S.ts("2026-12-28T14:30:00Z")) and len(posted) == 1
+del os.environ["WEEKLY_WEBHOOK"]
+assert len(said) == 1 and "webhooks/***" in said[0] and "TOKEN456" not in said[0], said
+W.log, urllib.request.urlopen = keep
+
 print("weekly report tests passed")

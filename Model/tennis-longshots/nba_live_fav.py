@@ -30,7 +30,7 @@ PASS BAR (locked 2026-12-11):
 - 40 bets is a weak test (true +17% ROI shows as positive ~90% of the time, a true 0% ~50%), so a pass means
   keep going to 100 bets before any real money; ROI below 0 at the checkpoint means stop.
 - Credit guard: stop polling if the key drops under 100,000 credits."""
-import csv, json, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
+import csv, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timezone, timedelta
 
 import nba_live_alerts as A
@@ -263,18 +263,37 @@ def save_state(s):
 
 
 # ---------------------------------------------------------------- Kalshi
+LEFT_OUT = [-1e18]  # when the log last said a Kalshi market was left out
+
+
+def listed(d):
+    """The markets of a Kalshi answer that can be read: objects with a ticker. None when Kalshi didn't answer, or when not
+    one market of the answer reads. One broken entry used to end the poll, and the alerts, for every game, as in the odds
+    feed until the day before (self-audit 2026-12-25)."""
+    if not isinstance(d, dict):
+        return None
+    S, all_ = A._stale(), d.get("markets") or []
+    if not isinstance(all_, list):
+        return None
+    good = [m for m in S.dicts(all_) if m.get("ticker") and S.plain(m["ticker"])]
+    if all_ and len(good) < len(all_) and time.time() - LEFT_OUT[0] >= 3600:  # asked every minute: one line an hour
+        LEFT_OUT[0] = time.time()
+        log(f"Kalshi: {len(all_) - len(good)} market(s) left out, not readable")
+    return good if good or not all_ else None
+
+
 def kalshi_markets(event):
     """{team code: quote} of one game, {} when Kalshi lists none, None when it didn't answer."""
-    d = http(f"{KALSHI}/markets?event_ticker={event}&limit=10")
-    if d is None:
+    mk = listed(http(f"{KALSHI}/markets?event_ticker={event}&limit=10"))
+    if mk is None:
         return None
     out = {}
-    for m in d.get("markets") or []:
+    for m in mk:
         def f(k):
             try:
                 v = float(m.get(k))
                 return v if v > 0 else None
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 return None
         code = m["ticker"].rsplit("-", 1)[-1]
         out[code] = {"ticker": m["ticker"], "bid": f("yes_bid_dollars"), "ask": f("yes_ask_dollars"),
@@ -283,7 +302,10 @@ def kalshi_markets(event):
 
 
 def kalshi_result(ticker):
-    m = (http(f"{KALSHI}/markets/{ticker}") or {}).get("market") or {}
+    d = http(f"{KALSHI}/markets/{ticker}")
+    m = d.get("market") if isinstance(d, dict) else None
+    if not isinstance(m, dict):
+        return None
     return m.get("result") if m.get("result") in ("yes", "no") else None
 
 
@@ -305,7 +327,9 @@ def poll(now=None):
     hdr = {k.lower(): v for k, v in (hdr or {}).items()}
     if hdr.get("x-requests-remaining") is not None:
         try:
-            st["credits"] = float(hdr["x-requests-remaining"])
+            left = float(hdr["x-requests-remaining"])
+            if math.isfinite(left):  # "nan" is under no limit: the credit guard would be off
+                st["credits"] = left
         except ValueError:
             pass
     if st.get("credits") is not None and st["credits"] < MIN_CREDITS:
@@ -383,7 +407,7 @@ def poll(now=None):
             others = ";".join(f"{b}:{int(quotes[c][b][0]) if b in quotes[c] else ''}@{quotes[c][b][1] if b in quotes[c] else ''}s"
                               for b in BOOKS if b != book)
             rows.append({"logged_at": iso(now), "event": ev, "tip": iso(tip), "min_in": round((now - tip) / 60),
-                         "team": c, "opponent": away if c == home else home, "market": mk[c]["ticker"] if c in mk else "",
+                         "team": c, "opponent": away if c == home else home, "market": mk[c]["ticker"] if c in mk else f"{ev}-{c}",
                          "book": book, "american": int(am), "decimal": round(dd, 4), "kalshi_fair": round(fv, 4),
                          "edge": round(edge, 4), "quote_age_s": quotes[c][book][1], "kalshi_bid": bid, "kalshi_ask": ask,
                          "other_books": others, "next_poll_at": "", "next_american": "", "next_age_s": "",

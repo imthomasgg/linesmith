@@ -178,6 +178,37 @@ print("gzip and onclick OK")
 
 # the NFL props scan and its grader are off unless NFL_SCAN=1 (Thomas, 2026-12-20); /api still answers and says so
 assert D.NFL_SCAN is False and D.STATE["off"] is True
+# ... and the dashboard runs without its modules: pandas and the NFL model took seconds of every start and about 170 MB
+# (self-audit 2026-12-25). Everything the dashboard starts is imported here in a process of its own, as is /api/state,
+# which the health check and update.sh ask; /api loads them when somebody does ask for the plays.
+probe = r"""
+import io, re, sys, email.message
+sys.path[:0] = sys.argv[1:]
+import dashboard as D
+main = open(D.__file__, encoding="utf-8").read().split('if __name__ == "__main__":')[1]
+started = re.findall(r"import (\w+)(?:; \1\.start\(\)|$)", main, re.M)
+assert {"tennis", "nba_live_fav", "nba_live_props", "nba_live_daily", "kalshi_new_series", "weekly_report"} <= set(started), started
+for m in started + ["stale_lines", "clv", "late_scratch"]:
+    __import__(m)
+def get(path):
+    h = D.H.__new__(D.H)
+    h.path, h.command, h.request_version, h.requestline, h.client_address = path, "GET", "HTTP/1.0", "GET " + path, ("t", 0)
+    h.headers, h.wfile = email.message.Message(), io.BytesIO()
+    h.do_GET()
+    return h.wfile.getvalue().split(b"\r\n\r\n", 1)[1]
+heavy = {"pandas", "sklearn", "scipy", "tracker", "scan_live", "props"}
+state = get("/api/state")
+assert not heavy & set(sys.modules), heavy & set(sys.modules)
+assert b'"off": true' in state and b'"scanning": false' in state and len(state) < 300, state
+assert b'"state"' in get("/api") and heavy <= set(sys.modules)
+"""
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(D.__file__)))
+import subprocess
+subprocess.run([sys.executable, "-c", probe, os.path.dirname(os.path.abspath(D.__file__)), os.path.join(ROOT, "stale-lines"),
+                os.path.join(ROOT, "Model", "tennis-longshots"), os.path.join(ROOT, "nba-props")], check=True, timeout=120)
+for f in ("health.py", "update.sh"):
+    asked = re.findall(r"8050(/api[\w/]*)", open(os.path.join(ROOT, "deploy", f), encoding="utf-8").read())
+    assert "/api/state" in asked and "/api" not in asked, (f, asked)
 main = open(D.__file__, encoding="utf-8").read().split('if __name__ == "__main__":')[1]
 gate = main.index("if NFL_SCAN:")
 assert gate < main.index("target=worker") and gate < main.index("target=grader"), "worker and grader start only behind NFL_SCAN"

@@ -75,7 +75,7 @@ ping("HC_STALE", *stale)
 # turned back on, its last scan must also have finished in the last hour without an error (scans run every 15 min; a
 # scan stuck behind a hung download keeps the old last_scan and no error).
 try:
-    s = get("http://127.0.0.1:8050/api")["state"]
+    s = get("http://127.0.0.1:8050/api/state")["state"]
     nfl = s.get("off") or (s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60)
     nba = live(time.time())
     ping("HC_NFL", bool(stale[0] and nba[0] and nfl), f"stale-line scanner: {stale[1]}; {nba[1]}; dashboard answers; NFL scan "

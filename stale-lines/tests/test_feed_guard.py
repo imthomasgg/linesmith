@@ -123,7 +123,8 @@ for kw in ({"books": None}, {"books": "x"}, {"book": None}, {"book": []}, {"book
         loop({}, now)
         assert any(r["event_id"] == "e2" for r in sent), (loop.__name__, kw, sent)
         assert any(r["event_id"] == "e2" for r in S.load_log().values()), kw          # and saved
-for desc in (HALF, ["x"], {"a": 1}, 7, "P" * 300, None, "", "[Al](https://evil.example)"):     # a prop's player
+for desc in (HALF, ["x"], {"a": 1}, 7, "P" * 300, None, "", "[Al](https://evil.example)",
+             "Al Pha https://evil.example"):     # a prop's player
     e = {"bookmakers": [{"key": "fanduel", "last_update": iso, "markets": [{"key": "player_points", "outcomes": [
         {"name": n, "description": d, "price": -110, "point": 24.5} for d in (desc, "Jos\u00e9 P") for n in ("Over", "Under")]}]}]}
     assert {k[1] for k in S.quotes(e, "prop")["fanduel"]} == {"Jos\u00e9 P"}, desc
