@@ -61,7 +61,7 @@ del sys.modules["kalshi_new_series"]
 # Nasdaq-100 hourly), temperature market making and the tennis retirement logger were scrapped on 2026-12-21
 page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf-8").read()
 for need in ("kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series']]}", "kn:'/api/kalshi_new'",
-             "function knew()", "knew:['kn']", "const kbar=", "kbar(V,'trades')", "M=v.model||{}", "VIEWS={threes,live,lprops,board,log,knew,scratch,clv:clvv}"):
+             "function knew()", "knew:['kn']", "const kbar=", "kbar(V,'trades')", "Would it hold at bigger sizes?", "Z=v.by_size||{}", "M=v.model||{}", "VIEWS={threes,live,lprops,board,log,knew,scratch,clv:clvv}"):
     assert need in page, need
 for gone in ("/api/kalshi_maker", "/api/kalshi_temp", "/api/tennis_retire", "function ktemp()", "function kalshi()",
              "function retire()", "Temp making", "Kalshi bot", "Tennis retirements", "Retirement logger", "pksave", "D.km", "D.kt", "D.tr"):
