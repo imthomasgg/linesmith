@@ -35,12 +35,24 @@ PASS BAR (locked 2026-12-18):
 - Credit guards: stop polling if the key drops under 100,000 credits, and pause for the rest of the month once
   this log has used 160,000 credits in it (the plan is about 130,000 a month).
 
+DEAD BETS (Thomas, 2026-12-26: "is there a way to filter other dead bets like that +30000"), two checks from that day on:
+- Live check: Kalshi's market listing comes from a cache up to 15 s old, so a play found with it is priced again on
+  Kalshi's order book (not cached) right before it is logged or alerted. It has to clear the whole rule there too and is
+  logged at that price; if not, or if the book can't be read, it is left out (SKIPS keeps them, to grade the check).
+- A price longer than +900 is never a play.
+Tested on the 1,376 plays logged Dec 18 to 26 against Kalshi's trades up to the second of the log: one was already
+decided (Caleb Martin Under 14.5 at +30000). 353 (26%) had under a 10% edge, or a fair outside 20% to 80%, at the last
+trade: they went 173-169, +0.5 units (+0.1%, 95% +-12.8). The other 1,023 made +10.7% +-6.1; the gap between the two
+could still be luck. The last trade stands in for the order book there, and 226 plays with no trade in the 3 minutes
+before count as unchanged. A cap on the edge would be the wrong filter: the 101 plays at 30%+ went 63-32, +40.1 units.
+Plays logged before the change stay in the record and in the pass bar.
+
 SECOND RECORD (Thomas, 2026-12-21): view() also answers "still", the same figures for only the bets whose book still
 showed the same line at the same price or better, 60 s old or newer, at the next poll (still_offered = 1), counted at
 the logged price. It is what someone a minute behind the log could have had. "next_check" counts what the next poll
 found for every bet (nba_live_fav.next_check); a quote too old to tell is left out of the second record. Reporting
 only: the rule, the log and the pass bar above are unchanged and still count every bet."""
-import csv, gzip, json, math, os, re, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
+import csv, gzip, json, math, os, re, statistics, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
 import nba_live_alerts as A
@@ -52,6 +64,9 @@ TRACK = os.path.join(HERE, "tracking")
 CSV = os.path.join(TRACK, "nba_live_props.csv")
 POLLS = os.path.join(TRACK, "nba_live_props_polls")     # one gzip file a day, every quote seen (for re-analysis)
 STATE = os.path.join(TRACK, "nba_live_props_state.json")
+SKIPS = os.path.join(TRACK, "nba_live_props_skipped.csv")   # what the live check kept out
+SKIP_COLS = ["at", "game", "player", "stat", "side", "line", "market", "book", "american", "listed_fair", "listed_edge",
+             "live_bid", "live_ask"]
 LOG = os.path.join(TRACK, "nba_live_props.log")
 KALSHI = F.KALSHI
 EVENTS = "https://api.the-odds-api.com/v4/sports/basketball_nba/events"
@@ -64,6 +79,7 @@ BOOKS = ["fanduel", "draftkings", "fanatics"]          # the books a bet can be 
 OTHERS = ["betmgm", "williamhill_us", "espnbet", "hardrockbet", "betrivers", "novig"]   # recorded only
 EDGE, MAX_AGE, MAX_SPREAD, LIVE_AFTER = 0.10, 60, 0.04, 600
 FAIR_LO, FAIR_HI = 0.20, 0.80
+MAX_DEC = 10  # +900: a longer price means the book gives the bet under 10%, so with Kalshi at 20%+ one of them is out of date
 FAST, SLOW, MIN_CREDITS, MONTH_CAP = 60, 600, 100000, 160000
 CHECKPOINT = "2027-01-08"
 BAR = {"settled": 500, "roi": 0.0, "edge_5m": 3.0, "still_offered": 50}
@@ -165,7 +181,7 @@ def candidates(book, kal):
                 if not q or q[0] is None or q[1] is None or q[1] > MAX_AGE:
                     continue
                 d = dec(q[0]); e = fv * d - 1
-                if e < EDGE - 1e-12:
+                if e < EDGE - 1e-12 or d > MAX_DEC:
                     continue
                 fairs = []
                 for ob, oq in v["q"].items():
@@ -210,6 +226,23 @@ def parse_book(e, now):
     return out
 
 
+def live_check(cands, book):
+    """(kept, dropped) of candidates(): kept are the ones that still clear the whole rule on Kalshi's order book as it
+    stands now, with its prices, biggest edge first; dropped are the rest, with that price under "live" (None when the
+    book can't be read: not logged now, looked at again at the next poll). It only takes plays away."""
+    ident = lambda c: (c["stat"], c["pk"], c["line"], c["side"], c["book"])
+    live = {}
+    for c in cands:
+        k = ident(c)[:3]
+        if k not in live:
+            q = live_quote(c["ticker"])
+            live[k] = q and dict(q, ticker=c["ticker"])
+    asked = {ident(c) for c in cands}
+    kept = [c for c in candidates({k: book[k] for k in live}, live) if ident(c) in asked]
+    left = {ident(c) for c in kept}
+    return kept, [dict(c, live=live[ident(c)[:3]]) for c in cands if ident(c) not in left]
+
+
 # ---------------------------------------------------------------- state / csv
 def load_rows():
     if not os.path.exists(CSV):
@@ -224,6 +257,40 @@ def save_rows(rows):
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, COLS); w.writeheader(); w.writerows(rows)
     os.replace(tmp, CSV)
+
+
+def save_skips(now, game, dropped):
+    """Keep what the live check dropped, first time per game, player, stat and side, so the check itself can be graded
+    later, winners included. A failure here never stops the log."""
+    try:
+        seen = {(r["game"], norm(r["player"]), r["stat"], r["side"]) for r in load_skips()}
+        new = []
+        for c in dropped:
+            key = (game, c["pk"], c["stat"], c["side"])
+            if key in seen or not c["live"]:
+                continue
+            seen.add(key)
+            new.append({"at": iso(now), "game": game, "player": c["player"], "stat": c["stat"], "side": c["side"],
+                        "line": c["line"], "market": c["ticker"], "book": c["book"], "american": int(c["american"]),
+                        "listed_fair": round(c["fair"], 4), "listed_edge": round(c["edge"], 4),
+                        "live_bid": c["live"]["bid"], "live_ask": c["live"]["ask"]})
+        if new:
+            os.makedirs(TRACK, exist_ok=True)
+            first = not os.path.exists(SKIPS)
+            with open(SKIPS, "a", encoding="utf-8", newline="") as f:
+                w = csv.DictWriter(f, SKIP_COLS)
+                if first:
+                    w.writeheader()
+                w.writerows(new)
+    except Exception as e:
+        log(f"skips not saved: {type(e).__name__}: {e}")
+
+
+def load_skips():
+    if not os.path.exists(SKIPS):
+        return []
+    with open(SKIPS, encoding="utf-8", newline="") as f:
+        return list(csv.DictReader(f))
 
 
 def load_state():
@@ -291,6 +358,23 @@ def kalshi_market(ticker):
     d = http(f"{KALSHI}/markets/{ticker}")
     m = d.get("market") if isinstance(d, dict) else None
     return _quote(m) if m and isinstance(m, dict) else None
+
+
+def live_quote(ticker):
+    """{"bid", "ask"} of a Kalshi market from its order book as it stands now (either is None on an empty side), or None
+    when the book can't be read. The listing kalshi_props() reads comes from a cache up to 15 seconds old: on
+    2026-12-23 it still had Caleb Martin 15+ points at 54c, 12 seconds after that had traded at 99c."""
+    d = http(f"{KALSHI}/markets/{ticker}/orderbook")
+    ob = d.get("orderbook_fp") if isinstance(d, dict) else None
+    if not isinstance(ob, dict):
+        return None
+    try:
+        yes, no = ([float(x[0]) for x in ob.get(k) or [] if float(x[1]) > 0] for k in ("yes_dollars", "no_dollars"))
+    except (TypeError, ValueError, IndexError, KeyError, OverflowError):
+        return None
+    if not all(0 < x < 1 for x in yes + no):  # also nan
+        return None
+    return {"bid": max(yes) if yes else None, "ask": round(1 - max(no), 4) if no else None}
 
 
 def kalshi_event(event):
@@ -424,7 +508,11 @@ def poll(now=None):
             changed = True
         # the rule
         new = []
-        for c in candidates(book, kg):
+        found = [c for c in candidates(book, kg) if (game, c["pk"], c["stat"], c["side"]) not in have]
+        found, dropped = live_check(found, book) if found else ([], [])
+        if dropped:
+            save_skips(now, game, dropped)
+        for c in found:
             key = (game, c["pk"], c["stat"], c["side"])
             if key in have:
                 continue
@@ -499,7 +587,7 @@ def _cut(rows):
     so = [r for r in rows if r["still_offered"] in ("0", "1")]
     return {"bets": len(rows), "settled": len(s), "w": sum(r["result"] == "won" for r in s), "units": round(pl, 2),
             "roi": round(100 * pl / len(s), 1) if s else None,
-            "avg_edge": round(100 * sum(_num(r["edge"]) or 0 for r in rows) / len(rows), 1) if rows else None,
+            "med_edge": round(100 * statistics.median(_num(r["edge"]) or 0 for r in rows), 1) if rows else None,
             "avg_edge_5m": round(100 * sum(e5) / len(e5), 1) if e5 else None,
             "still_offered_pct": round(100 * sum(r["still_offered"] == "1" for r in so) / len(so)) if so else None}
 
@@ -539,6 +627,7 @@ def view():
     v.update({"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped") and not paused,
               "stopped": st.get("stopped", "") or paused, "credits": st.get("credits"), "polls": st.get("polls", 0),
               "used_month": st.get("used_month", 0), "used_total": st.get("used_total", 0), "month_cap": MONTH_CAP,
+              "skipped": len(load_skips()),
               "checkpoint": CHECKPOINT, "bar": BAR,
               "passing": {"settled": v["settled"] >= BAR["settled"],
                           "roi": v["roi"] is not None and v["roi"] > BAR["roi"],

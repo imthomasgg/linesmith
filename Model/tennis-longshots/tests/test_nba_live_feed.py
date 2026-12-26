@@ -40,6 +40,8 @@ def http(url, want_headers=False):
         return feed["props"], hdr
     if url.startswith(F.ODDS):
         return feed["ml"], hdr
+    if url.endswith("/orderbook"):  # Kalshi right now, the same as in the listing below
+        return {"orderbook_fp": {"yes_dollars": [["0.50", "9"]], "no_dollars": [["0.48", "9"]]}}
     if "series_ticker=KXNBAPTS" in url:
         return {"markets": [{"ticker": "KXNBAPTS-26DEC24UTABOS-X-25", "event_ticker": "KXNBAPTS-26DEC24UTABOS", "status": "active",
                              "yes_sub_title": "Al Pha: 25+", "floor_strike": 24.5, "strike_type": "greater",
@@ -143,7 +145,7 @@ def kalshi(change):
     """The feed with Kalshi's market lists put through change()."""
     def h(url, want_headers=False):
         got = http(url, want_headers)
-        return got if want_headers else change(copy.deepcopy(got))
+        return got if want_headers or url.endswith("/orderbook") else change(copy.deepcopy(got))
     F.http = N.http = h
 
 
@@ -181,6 +183,14 @@ assert [(r["team"], r["market"]) for r in run(F)] == [("BOS", "KXNBAGAME-26DEC24
 for odd in ({"market": 5}, {"market": None}, {"market": ["x"]}):
     kalshi(lambda d: odd)
     assert F.kalshi_result("X") is None and N.kalshi_market("X") is None, odd
+
+# an order book that won't read confirms nothing: no play is logged on a listing alone (Thomas, 2026-12-26)
+for odd in (None, [], "x", {}, {"orderbook_fp": None}, {"orderbook_fp": {"yes_dollars": 5, "no_dollars": []}},
+            {"orderbook_fp": {"yes_dollars": [None, ["0.5"], {}], "no_dollars": []}}, {"orderbook_fp": {"yes_dollars": [[10 ** 400, "1"]]}}):
+    N.http = lambda url, want_headers=False: odd if url.endswith("/orderbook") else http(url, want_headers)
+    assert run(N) == [] and not sent and N.load_state()["last_ok"] == NOW, odd
+N.http = http
+assert len(run(N)) == 1
 
 # a count of credits that isn't a number is no count: "nan" would switch off the credit guard and the monthly cap
 for odd in ("nan", "inf", "-inf", "x", ""):

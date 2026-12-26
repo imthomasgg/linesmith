@@ -5,7 +5,7 @@ import nba_live_props as N
 
 tmp = tempfile.mkdtemp()
 N.TRACK = tmp
-N.CSV, N.POLLS, N.STATE, N.LOG = (os.path.join(tmp, f) for f in ("b.csv", "polls", "st.json", "l.log"))
+N.CSV, N.POLLS, N.STATE, N.LOG, N.SKIPS = (os.path.join(tmp, f) for f in ("b.csv", "polls", "st.json", "l.log", "skip.csv"))
 os.environ["ODDS_API_KEY"] = "test"
 ts, iso = N.ts, N.iso
 sent = []   # what goes to the live plays' Discord alerts (nba_live_alerts.py), with the plays already saved by then
@@ -56,7 +56,7 @@ tip = ts("2026-12-19T00:40:00Z")
 G = "26DEC18UTABOS"
 PT, RB = f"KXNBAPTS-{G}-BOSJTATUM0-25", f"KXNBAREB-{G}-UTAWKESSLER24-10"
 state = {"now": tip + 1200, "remaining": "2800000", "open": True,
-         "kal": {PT: (0.50, 0.52), RB: (0.60, 0.64)}, "res": {},
+         "kal": {PT: (0.50, 0.52), RB: (0.60, 0.64)}, "res": {}, "live": {},
          "fd": {"pts": (120, -150, 10), "reb": (-190, 150, 20)}, "dk": {"pts": (110, -140, 5), "reb": (-200, 175, 15)}}
 calls = []
 
@@ -105,6 +105,11 @@ def fake_http(url, want_headers=False):
     if "/markets?event_ticker=" in url:
         ev = url.split("event_ticker=")[1].split("&")[0]
         return {"markets": [kal_market(t) for t in state["kal"] if t.startswith(ev + "-")]}
+    if url.endswith("/orderbook"):  # Kalshi right now; state["live"] is where it differs from the listing, None = no answer
+        t = url.split("/")[-2]
+        q = state["live"].get(t, state["kal"][t])
+        return q and {"orderbook_fp": {"yes_dollars": [["0.0100", "900.00"], [str(q[0]), "10.00"]],
+                                       "no_dollars": [["0.0100", "900.00"], [f"{1 - q[1]:.4f}", "10.00"]]}}
     if "/markets/" in url:
         return {"market": kal_market(url.rsplit("/", 1)[1])}
     raise AssertionError(url)
@@ -131,6 +136,7 @@ st = N.load_state()
 assert st["used_month"] == 4 and st["month"] == "2026-12" and st["credits"] == 2800000.0, st
 assert sum("/odds?" in u for u in calls) == 1                    # only the live game is paid for
 assert sum("series_ticker=" in u for u in calls) == 4            # four Kalshi listings a poll
+assert [u.split("/")[-2] for u in calls if u.endswith("/orderbook")] == [PT]  # and one live check, for the play found
 # the day's archive has the poll, with every line our books quote
 f = glob.glob(os.path.join(N.POLLS, "2026-12-18.jsonl.gz"))
 a = [json.loads(x) for x in gzip.open(f[0], "rt")]
@@ -223,6 +229,57 @@ r = dict(keep[0], american="-110", decimal="1.9091", next_american="-110", next_
 N.save_rows([r]); loop, N.loop = N.loop, lambda: None; N.start(); N.loop = loop
 assert N.load_rows()[0]["still_offered"] == "1" and N.view()["still"]["bets"] == 1
 N.save_rows(keep)
+
+# ---- the live check (Thomas, 2026-12-26): Kalshi's listing can be 15 s old, so its order book has the last word
+assert v["med_edge"] == 12.2, v["med_edge"]                      # the 350 bets above are all +12.2%
+N.save_rows([]); state["open"], state["res"] = True, {}; N.save_state(dict(N.load_state(), used_month=0))
+state["kal"] = {PT: (0.50, 0.52), RB: (0.60, 0.64)}; state["now"] = tip + 1200
+state["fd"] = {"pts": (120, -150, 10), "reb": (-190, 150, 20)}; state["dk"] = {"pts": (110, -140, 5), "reb": (-240, 195, 10)}
+n = len(sent)
+# Tatum has just been ruled out: 51c in the listing, 2c on the book. Kessler's book can't be read. Neither is logged
+state["live"] = {PT: (0.01, 0.03), RB: None}
+N.poll(now=state["now"])
+assert N.load_rows() == [] and len(sent) == n, N.load_rows()
+k = N.load_skips()
+assert len(k) == 1 and (k[0]["player"], k[0]["listed_fair"], k[0]["live_bid"], k[0]["live_ask"]) == ("Jayson Tatum", "0.51", "0.01", "0.03"), k
+# a play already won is no play either (98c), and a dropped one is written down once
+state["now"] += 60; state["live"] = {PT: (0.97, 0.99), RB: (0.60, 0.70)}  # Kessler: too wide to price
+N.poll(now=state["now"])
+assert N.load_rows() == [] and [x["player"] for x in N.load_skips()] == ["Jayson Tatum", "Walker Kessler"], N.load_skips()
+assert N.view()["skipped"] == 2 and N.view()["med_edge"] is None
+# still a play on the live price: logged at that price, not the listing's. A dropped play can come back
+state["now"] += 60; state["live"] = {PT: (0.52, 0.54), RB: (0.70, 0.72)}
+N.poll(now=state["now"])
+r = N.load_rows()
+assert len(r) == 1 and (r[0]["player"], r[0]["kalshi_fair"], r[0]["kalshi_bid"], r[0]["kalshi_ask"], r[0]["edge"]) == (
+    "Jayson Tatum", "0.53", "0.52", "0.54", str(round(0.53 * 2.2 - 1, 4))), r
+assert len(sent) == n + 1 and sent[-1][1][0]["kalshi_fair"] == 0.53 and len(N.load_skips()) == 2
+# the check only takes away: a price that moved into a play on the other side, or at another book, waits for the listing
+K2 = N.candidates({("PTS", "al pha", 24.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (120, 10), "Under": (120, 10)}}}},
+                  {("PTS", "al pha", 24.5): {"ticker": PT, "bid": 0.50, "ask": 0.52}})
+assert [c["side"] for c in K2] == ["Over"]
+state["live"] = {PT: (0.40, 0.42)}
+kept, gone = N.live_check(K2, {("PTS", "al pha", 24.5): {"name": "Al Pha", "q": {"fanduel": {"Over": (120, 10), "Under": (120, 10)}}}})
+assert kept == [] and len(gone) == 1 and gone[0]["live"]["bid"] == 0.40, (kept, gone)
+# reading the order book: best bid on each side, an empty side, and answers that can't be read
+def answer(d):
+    N.http = lambda url: d
+    try:
+        return N.live_quote("T")
+    finally:
+        N.http = fake_http
+
+
+Q = lambda y, no: answer({"orderbook_fp": {"yes_dollars": y, "no_dollars": no}})
+assert Q([["0.10", "5"], ["0.45", "5"], ["0.60", "0.00"]], [["0.20", "1"], ["0.52", "1"]]) == {"bid": 0.45, "ask": 0.48}
+assert Q([], [["0.52", "1"]]) == {"bid": None, "ask": 0.48} and Q(None, None) == {"bid": None, "ask": None}
+assert Q([["x", "1"]], []) is None and Q([["nan", "1"]], []) is None and Q([["0.5"]], []) is None and Q(5, []) is None
+assert all(answer(d) is None for d in (None, [], {}, {"orderbook_fp": 3}))
+# a price longer than +900 is a line the book has already decided, not a 13,746% edge (Caleb Martin Under, 2026-12-23)
+for am, n_ in ((30000, 0), (901, 0), (900, 1), (400, 1)):
+    c = N.candidates({("PTS", "al pha", 24.5): {"name": "Al Pha", "q": {"fanatics": {"Over": (-100000, 6), "Under": (am, 6)}}}}, K)
+    assert [x["side"] for x in c] == ["Under"] * n_, (am, c)
+state["live"] = {}; N.save_rows(keep)
 
 # monthly cap: this log pauses once it has used 160,000 credits in the month, and starts again next month
 st = N.load_state(); st["used_month"] = N.MONTH_CAP; N.save_state(st)
