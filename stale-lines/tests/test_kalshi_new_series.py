@@ -231,6 +231,8 @@ a, b = takes[f"{tks[3]}|yes"], takes[f"{tks[4]}|no"]
 assert float(a["price"]) == 0.33 and float(a["qty"]) == 3 and float(a["shown"]) == 3 and float(a["fee"]) == 0.05
 assert abs(float(a["cost"]) - (3 * 0.33 + 0.05)) < 1e-9 and float(a["fair"]) == 0.5 and a["band"] == "10 to 11"
 assert float(b["price"]) == 0.55 and float(b["qty"]) == 5 and float(b["fair"]) == 0.8 and float(b["edge"]) == 0.25
+assert a["depth"] == "0.33x3 0.5x40" and b["depth"] == "0.55x50 0.99x9"      # every offer on our side, best first
+assert "depth" not in W.view()["takes"][0] and W.view()["by_size"]["entries"] == 2
 NOW[0] += 600
 state = T.load_events(); state["events"][EV]["fair"]["at"] = NOW[0] - 60; T.save_events(state)
 W.run()
@@ -263,6 +265,44 @@ v = W.view()
 json.dumps(v, allow_nan=False)
 assert v["taker"]["trades"] == 1 and v["taker"]["contracts"] == 5 and v["taker"]["per_contract"] == round((5 - 1.65 - 0.08) / 5, 4)
 assert v["by_side"][0]["side"] == "yes" and v["by_side"][0]["wins"] == 1 and len(v["takes"]) == 1
+
+# the same entries at bigger sizes, from the logged order book (Thomas, 2026-12-26)
+LV = [(0.48, 5.0), (0.53, 20.0), (0.59, 100.0)]
+assert W.depth_text([(0.41, 100), (0.52, 5), (0.47, 20.5), (0.0, 7), (1.0, 7)]) == "0.48x5 0.53x20.5 0.59x100"
+assert W.depth_of({"depth": "0.48x5 0.53x20 0.59x100"}) == LV
+assert W.depth_text([(0.4, 1234567.25)]) == "0.6x1234567.25"
+assert W.depth_of({}) == W.depth_of({"depth": None}) == W.depth_of({"depth": "junk"}) == []
+assert W.walk(LV, 0.64, 100, 0.0001)[0] == 125               # all three prices are under 64c after the fee: buys them out
+n, cost = W.walk(LV, 0.64, 50, 0.0001)                      # and $50 stops part way through the third
+want = (50 - 5 * (0.48 + 0.07 * 0.48 * 0.52) - 20 * (0.53 + 0.07 * 0.53 * 0.47)) / (0.59 + 0.07 * 0.59 * 0.41) + 25
+assert abs(n - want) < 0.011 and 49.98 < cost <= 50.01
+assert W.walk(LV, 0.60, 100, 0.0001) == (25.0, round(5 * 0.48 + 20 * 0.53 + 0.44, 4))    # 59c + fee is over 60c: stops there
+assert W.walk(LV, 0.60, 100, W.TAKE_EDGE) == (5.0, round(5 * 0.48 + 0.09, 4))            # the rule's 10c edge: only the 48c
+n, cost = W.walk(LV, 0.60, 10, 0.0001)
+assert 5 < n < 25 and 9.97 < cost <= 10.01
+assert W.walk([], 0.6, 10, 0.0001) == (0.0, 0.0) and W.walk([(0.6, 9.0)], 0.6, 10, 0.0001) == (0.0, 0.0)
+
+
+def sized(i, res, **k):
+    pay, pnl = {"win": ("5", "2.51"), "loss": ("0", "-2.49"), "": ("", "")}[res]
+    return dict({"placed_at": f"2026-12-2{i}T00:00:00Z", "event": f"KXHIGHCEGLL-D{i}", "station": "EGLL", "price": "0.48",
+                 "qty": "5", "cost": "2.49", "fair": "0.6", "result": res, "payout": pay, "profit": pnl,
+                 "depth": "0.48x5 0.53x20 0.59x100"}, **k)
+
+
+bs = W.by_size([sized(7, "win"), sized(8, "loss"), sized(9, ""), sized(6, "win", depth=None)])
+assert (bs["entries"], bs["settled"], bs["without"], bs["since"]) == (3, 2, 1, "2026-12-27T00:00:00Z")
+assert bs["tested"] == {"spent": 2.49, "contracts": 5.0, "profit": 0.02, "roi": 0.4}
+got = {(r["mode"], r["size"]): r for r in bs["rows"]}
+assert list(got) == [(m, x) for m in ("any", "rule") for x in (10, 25, 50, 100)]
+r = got["any", 100]                                         # only $13.44 of the $100 could be spent, on 25 contracts
+assert (r["entries"], r["settled"], r["spent"], r["full"], r["contracts"]) == (3, 2, 13.44, 0, 25.0)
+assert r["profit"] == round(25 - 26.88, 2) and r["staked"] == 26.88 and r["roi"] == round(100 * (25 - 26.88) / 26.88, 1)
+assert r["model_edge"] == round((25 * 0.6 - 13.44) / 25, 4) and r["lo"] < r["roi"] < r["hi"]
+assert got["any", 10]["full"] == 3 and got["rule", 100]["spent"] == got["rule", 10]["spent"] == 2.49
+none = W.by_size([])
+assert none["entries"] == 0 and none["since"] is None and none["rows"][0]["roi"] is None
+json.dumps([bs, none], allow_nan=False)
 
 # the verdict: a significance bar, on 200+ trades
 def row(i, profit, when="2026-12-25T00:00:00Z"):
