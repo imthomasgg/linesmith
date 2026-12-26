@@ -32,7 +32,8 @@ PASS BAR (locked 2026-12-18):
   5 min later still +3% or more, and 50%+ of bets still offered at the next poll.
 - A pass means the edge looks real and takeable on paper; real money is Thomas's call after that. ROI below 0
   at the checkpoint means stop.
-- Credit guards: stop polling if the key drops under 100,000 credits, and pause for the rest of the month once
+- Credit guards: stop polling if the key drops under 100,000 credits (since 2026-12-25, Thomas: and start again by
+  itself once it is back at 200,000 or more, nba_live_fav.resumed()), and pause for the rest of the month once
   this log has used 160,000 credits in it (the plan is about 130,000 a month).
 
 DEAD BETS (Thomas, 2026-12-26: "is there a way to filter other dead bets like that +30000"), two checks from that day on:
@@ -440,7 +441,8 @@ def _credits(st, hdr, now):
 def poll(now=None):
     """Events list (free) + Kalshi prop quotes + one Odds API call per live game. Returns seconds to the next poll."""
     st = load_state()
-    if st.get("stopped"):        # credit guard hit: no more Odds API calls, open bets still settle (Kalshi, free)
+    if st.get("stopped") and not F.resumed(st, http, log):  # credit guard hit: no paid Odds API calls, open bets still
+                                                            # settle (Kalshi, free)
         rows = load_rows()
         if settle(rows, st, now or time.time()):
             save_rows(rows)

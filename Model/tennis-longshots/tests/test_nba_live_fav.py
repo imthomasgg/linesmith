@@ -59,6 +59,9 @@ def fake_http(url, want_headers=False):
                              "result": state["result"] if c == "DAL" else ""} for c, (b, a) in state["kal"].items()]}
     if "/markets/" + EV + "-DAL" in url:
         return {"market": {"result": state["result"]}}
+    if url.startswith(N.EVENTS + "?"):   # the free events list: asked only while the credit guard has the log stopped
+        assert want_headers
+        return ([], {"X-Requests-Remaining": state["remaining"]})
     raise AssertionError(url)
 
 
@@ -143,5 +146,19 @@ N.loop = loop; N.save_rows(keep)
 state["remaining"] = "99999"; state["now"] += 60
 N.poll(now=state["now"])
 assert N.load_state()["stopped"].startswith("credit guard")
-n = len(calls); assert N.poll(now=state["now"] + 60) == N.SLOW and len(calls) == n   # no more API calls
+n = len(calls); assert N.poll(now=state["now"] + 60) == N.SLOW and [u[:len(N.EVENTS)] for u in calls[n:]] == [N.EVENTS]  # nothing paid
+# it starts again by itself, but only with 200,000 credits or more (Thomas, 2026-12-25)
+for left in ("99999", "150000", "199999", "nan", "inf", "x", "", None):
+    state["remaining"], n = left, len(calls)
+    assert N.poll(now=state["now"] + 60) == N.SLOW and N.load_state()["stopped"].startswith("credit guard"), left
+    assert not any(u.startswith(N.ODDS) for u in calls[n:]), left
+state["remaining"], n = "200000", len(calls)
+N.poll(now=state["now"] + 60)
+assert N.load_state()["stopped"] == "" and N.load_state()["credits"] == 200000 and sum(u.startswith(N.ODDS) for u in calls[n:]) == 1
+assert "credits are back, 200000 left" in open(N.LOG, encoding="utf-8").read()
+# a stop somebody set by hand stays, and asks nothing; so does one with the events list unreachable
+N.save_state(dict(N.load_state(), stopped="paused by Thomas")); n = len(calls)
+assert N.poll(now=state["now"] + 60) == N.SLOW and len(calls) == n and N.load_state()["stopped"] == "paused by Thomas"
+N.save_state(dict(N.load_state(), stopped="credit guard: 9 left")); N.http = lambda url, want_headers=False: (None, {})
+assert N.poll(now=state["now"] + 60) == N.SLOW and N.load_state()["stopped"] == "credit guard: 9 left"
 print("ok")
