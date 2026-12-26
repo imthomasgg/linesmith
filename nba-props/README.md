@@ -1,7 +1,9 @@
 # NBA 3s and assists props
 
 Research code for the locked plan "NBA 3s & Assists Props Model: Locked Methodology and Pre-Registration"
-(Claude Doc, signed off Dec 11 2026). Nothing here runs on the server or bets.
+(Claude Doc, signed off Dec 11 2026). On the server the daily paper test runs
+(`server_paper.py`, 9:30 AM Eastern, with the frozen model), and the late-scratch check reads the NBA's injury report with
+`nbaprops/injury.py`. Nothing here bets.
 
 - `nbaprops/data.py`: hoopR (ESPN) box scores, regular season, 2016-17 on.
 - `nbaprops/features.py`: as-of features (recent minutes, early-season blend, pace, matchup, teammates out).

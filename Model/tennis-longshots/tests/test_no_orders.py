@@ -6,7 +6,7 @@ US key, or names a Kalshi login.
 
 Until 2026-12-21 one module (pmus_stream.py, the tennis retirement logger's live order book) was allowed to hold the
 Polymarket US key for market data only. Thomas scrapped the logger that day, so no file may touch the key now."""
-import ast, os, re, subprocess
+import ast, hashlib, os, re, subprocess
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(os.path.dirname(HERE))
 
@@ -72,9 +72,12 @@ SHELL_BODY = re.compile(r"\bdata\s*=|\bcurl\b[^\n]*\s(-d|--data\S*|-F|--form|-T|
 PAGE_BODY = re.compile(r"\bmethod\s*:\s*['\"`]\s*(post|put|patch|delete)\b|\bsendBeacon\s*\(", re.I)
 PAGES, DATA = (".html", ".js", ".ipynb"), (".txt", ".json", ".toml", ".cfg", ".ini", ".timer")
 # Everything in git is read, whatever its ending (a script needs none), but for write-ups and data, which don't run
-SKIP = (".md", ".csv", ".pkl")
+SKIP = (".md", ".csv")
+# A binary file can't be searched, and loading a saved model (pickle) can run code, so each one has to be exactly the file
+# named here (self-audit 2026-12-26). A refitted model comes with its new SHA-256 in the same change.
+PINNED = {"nba-props/frozen/model_for_2027.pkl": "39ee5ad9c3b4baa401d6c4e0c1fbb198f469c329bf390c0a373a3342678e1f18"}
 try:   # what is in git: what deploys (a local cache or data folder can't trip it)
-    files = subprocess.run(["git", "-C", REPO, "ls-files"], capture_output=True, text=True, check=True).stdout.split("\n")
+    files = os.fsdecode(subprocess.run(["git", "-C", REPO, "ls-files", "-z"], capture_output=True, check=True).stdout).split("\0")
 except (OSError, subprocess.CalledProcessError):
     files = [os.path.relpath(os.path.join(r, n), REPO) for r, ds, ns in os.walk(REPO) for n in ns
              if not {".git", ".venv", "venv", "__pycache__", "tracking", "node_modules"} & set(r.split(os.sep))]
@@ -82,12 +85,15 @@ bodies = {}
 checked = 0
 for rel in sorted(f.replace(os.sep, "/") for f in files if f):
     name = rel.rsplit("/", 1)[-1]
-    if name.endswith(SKIP) or "/tracking/" in "/" + rel:
+    assert "/tracking/" not in "/" + rel, f"{rel}: the tracking folders hold the server's own data, nothing in git goes there"
+    with open(os.path.join(REPO, rel), "rb") as f:   # one that can't be read fails the check: it can't be vouched for
+        raw = f.read()
+    if b"\0" in raw or name.endswith((".pkl", ".pickle", ".joblib")) or rel in PINNED:
+        assert hashlib.sha256(raw).hexdigest() == PINNED.get(rel), f"{rel}: a binary file this lock doesn't know"
         continue
-    try:
-        text = open(os.path.join(REPO, rel), encoding="utf-8", errors="replace").read()
-    except OSError:
+    if name.endswith(SKIP):
         continue
+    text = raw.decode("utf-8", errors="replace")
     checked += 1
     if rel not in EXEMPT:
         low = text.lower()

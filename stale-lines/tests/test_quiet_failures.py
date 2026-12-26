@@ -163,7 +163,7 @@ assert all(sum(map(S.embed_chars, m["embeds"])) <= 6000 for m in sent)
 assert L.alert([scratch(1, "player_threes")]) == 0 and L.alert([]) == 0      # not on the alert list, nothing new
 answers[:] = [500]
 assert L.alert([scratch(1)]) == 0
-L.scoreboard = lambda t: []
+L.scoreboard = lambda t, before=(): []
 L.pull_stale_snaps = lambda: None
 L.check_news = lambda *a: []
 L.save_rows = L.save_state = lambda *a: None

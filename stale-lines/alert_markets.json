@@ -56,6 +56,13 @@
       "added": "2026-12-24",
       "with_close": 115,
       "clv": 9.92
+    },
+    {
+      "tracker": "NBA live favourites",
+      "market": "In-game moneyline",
+      "added": "2026-12-26",
+      "with_close": 100,
+      "clv": 18.54
     }
   ]
 }
