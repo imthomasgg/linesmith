@@ -32,6 +32,14 @@ model and the rule are unchanged.
   is at the book's ask, for min(TAKE_QTY 5, the size shown there) contracts, if the edge still holds there.
 - One entry per market and side, ever; at most EVENT_TAKES (2) entries per event (its bands are one bet).
 - Held to settlement, graded from Kalshi's own result.
+BIGGER SIZES (Thomas, 2026-12-26; a record beside the test, the rule, its size and the pass bar don't use it): each
+  entry also logs every offer on our side of that same order book (`depth`, "price x contracts" from the best ask
+  up). by_size() works out from it what $10, $25, $50 or $100 a trade (SIZES, fees included) would have bought and
+  made, walking up the book and stopping in one of two ways:
+  - "any": at the last offer still under the model's fair value after the fee;
+  - "rule": at the last offer that still has the rule's own 10c edge.
+  It counts only offers that were really there, so a trade often spends less than its size. It can't show other
+  traders reacting to a big order. Entries from before this was added have no depth and are left out.
 PASS BAR (tightened 2026-12-18 on Thomas's say-so, before any entry had settled), a significance test (judge()):
 - The number: P/L per contract at settlement after fees, contract-weighted. A contract bought near 50c swings about
   50c, so a few hundred trades can't tell a 3c edge from luck; its standard error treats all entries of one city and
@@ -75,11 +83,12 @@ INTERIM, CHECKPOINT = ["2027-01-09", "2027-02-06"], "2027-03-13"
 CHECK_HOUR = "T17:00:00Z"  # noon ET
 CHECK_AT = CHECKPOINT + CHECK_HOUR
 DIGEST_HOUR = 9
+SIZES = (10, 25, 50, 100)  # dollars a trade
 COLS = ["found_at", "ticker", "title", "category", "frequency", "tags", "sources", "contract", "new_contract",
         "fee_type", "lead", "why", "model", "markets", "open_markets", "first_open", "ladder", "seeded", "checked_at"]
 TCOLS = ["id", "placed_at", "series", "event", "ticker", "station", "kind", "band", "side", "price", "qty", "shown",
          "fair", "edge", "net_edge", "fee", "cost", "mu", "sigma", "lead_h", "obs", "yes_bid", "yes_ask", "result",
-         "official", "payout", "profit", "graded_at"]
+         "official", "payout", "profit", "graded_at", "depth"]
 STATE = {"last_run": None, "last_watch": None, "error": None, "series": 0, "new": 0, "signals": 0}
 RLOCK = threading.RLock()
 clock = time.time
@@ -316,7 +325,7 @@ def price(now):
                  "qty": qty, "shown": shown, "fair": round(ps, 4), "edge": round(ps - ask, 4),
                  "net_edge": round(ps - ask - fee / qty, 4), "fee": fee, "cost": round(qty * ask + fee, 4),
                  "mu": f.get("mu"), "sigma": f.get("sigma"), "lead_h": f.get("lead_h"), "obs": f.get("obs"),
-                 "yes_bid": q[0], "yes_ask": q[1]}
+                 "yes_bid": q[0], "yes_ask": q[1], "depth": depth_text(other)}
             takes[r["id"]] = r
             mine.append(r)
             n += 1
@@ -348,6 +357,74 @@ def summarise(rs):
             "profit": round(pnl, 2), "per_contract": round(pnl / c, 4) if c else None,
             "wins": sum(1 for r in done if r["result"] == "win"),
             "model_edge": round(sum(num(r["net_edge"]) for r in done) / len(done), 4) if done else None}
+
+
+# ---------------------------------------------------------------- the same entries at bigger sizes
+def depth_text(bids):
+    """The offers on our side, best first, as "price x contracts" ("0.33x3 0.5x40"), from the other side's bids."""
+    lv = [(round(1 - p, 4), q) for p, q in sorted(bids, reverse=True)]
+    return " ".join(f"{a:g}x{round(q, 2):.12g}" for a, q in lv if 0 < a < 1)
+
+
+def depth_of(r):
+    """[(price, contracts)] of an entry's logged offers, best first; [] when it has none."""
+    try:
+        return sorted(tuple(float(x) for x in lv.split("x", 1)) for lv in (r.get("depth") or "").split())
+    except ValueError:
+        return []
+
+
+def walk(levels, fair, size, min_edge):
+    """(contracts, cost with fees) of buying up the offers with `size` dollars, only at prices whose edge under the
+    fair value after the fee is min_edge or more."""
+    n = spent = fees = 0.0
+    for a, q in levels:
+        f = T.TAKER * a * (1 - a)
+        if fair - a - f < min_edge - 1e-4:  # `fair` is logged to 4 places
+            break
+        k = min(q, math.floor((size - spent - fees) / (a + f) * 100 + 1e-6) / 100)
+        if k <= 0:
+            break
+        n, spent, fees = n + k, spent + k * a, fees + k * f
+        if k < q:
+            break
+    return round(n, 2), round(spent + math.ceil(fees * 100 - 1e-6) / 100, 4)
+
+
+def by_size(takes):
+    """What the entries with a logged book would have bought, and made once settled, at each of SIZES. The return's
+    95% band is edge_stats()'s, per dollar spent."""
+    rs = [(r, lv) for r in takes for lv in [depth_of(r)] if lv]
+    out = []
+    for mode, edge in (("any", 1e-4), ("rule", TAKE_EDGE)):
+        for size in SIZES:
+            sim = []
+            for r, lv in rs:
+                n, cost = walk(lv, num(r["fair"]), size, edge)
+                if n > 0:
+                    x = {"event": r["event"], "station": r.get("station"), "n": n, "cost": cost, "size": size,
+                         "edge": n * num(r["fair"]) - cost, "done": r.get("result") in ("win", "loss", "void")}
+                    if x["done"]:
+                        x["profit"] = n * num(r["payout"]) / num(r["qty"]) - cost
+                    sim.append(x)
+            done = [x for x in sim if x["done"]]
+            es, N = edge_stats(done, "cost"), sum(x["n"] for x in sim)
+            pc = lambda v: None if v is None else round(v * 100, 1)
+            out.append({"mode": mode, "size": size, "entries": len(sim), "settled": len(done),
+                        "spent": round(sum(x["cost"] for x in sim) / len(sim), 2) if sim else None,
+                        "full": sum(1 for x in sim if x["cost"] >= 0.95 * size),
+                        "contracts": round(N / len(sim), 1) if sim else None,
+                        "model_edge": round(sum(x["edge"] for x in sim) / N, 4) if N else None,
+                        "profit": round(sum(x["profit"] for x in done), 2), "staked": round(es["contracts"], 2),
+                        "roi": pc(es["per"]), "lo": pc(es["lo"]), "hi": pc(es["hi"])})
+    base = [r for r, _ in rs if r.get("result") in ("win", "loss", "void")]
+    es = edge_stats(base, "cost")
+    return {"entries": len(rs), "settled": len(base), "since": min((r["placed_at"] for r, _ in rs), default=None),
+            "without": len(takes) - len(rs), "rows": out,
+            "tested": {"spent": round(sum(num(r["cost"]) for r, _ in rs) / len(rs), 2) if rs else None,
+                       "contracts": round(sum(num(r["qty"]) for r, _ in rs) / len(rs), 1) if rs else None,
+                       "profit": round(sum(num(r["profit"]) for r in base), 2),
+                       "roi": None if es["per"] is None else round(es["per"] * 100, 1)}}
 
 
 # ---------------------------------------------------------------- the pass bar
@@ -540,7 +617,8 @@ def view(now=None):
             "digest": {"on": bool(hook()), "last": st.get("digest_at")},
             "rules": {"take_edge": TAKE_EDGE, "qty": TAKE_QTY, "event_takes": EVENT_TAKES, "taker_fee": T.TAKER,
                       "watch_min": WATCH_EVERY // 60, "price_min": PRICE_EVERY // 60}, "model": T.book_view(),
-            "verdict": verdict(takes, now), "taker": summarise(takes),
+            "verdict": verdict(takes, now), "taker": summarise(takes), "by_size": by_size(takes),
             "by_side": [dict(side=s, **summarise([r for r in takes if r["side"] == s])) for s in ("yes", "no")],
             "series": sorted(rows, key=lambda r: (r["found_at"], r["ticker"]), reverse=True)[:500],
-            "takes": sorted(takes, key=lambda r: r["placed_at"], reverse=True)[:400]}
+            "takes": [{k: x for k, x in r.items() if k != "depth"}
+                      for r in sorted(takes, key=lambda r: r["placed_at"], reverse=True)[:400]]}
