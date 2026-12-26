@@ -90,7 +90,7 @@ _lock = threading.Lock()
 def log(s):
     try:
         os.makedirs(TRACK, exist_ok=True)
-        with open(LOG, "a", encoding="utf-8") as f:
+        with open(LOG, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
     except OSError:  # a full disk costs the line, not the alert being sent (self-audit 2026-12-23)
         pass
@@ -181,19 +181,57 @@ def save_rows(rows):
 
 
 # ---------------------------------------------------------------- schedule (ESPN scoreboard)
-def scoreboard(now):
-    """Today's and tomorrow's (Eastern) games: [{espn_id, home, away, home_id, away_id, commence, state}]."""
-    out = []
+UNREAD = {}    # ESPN game id -> since when its entry won't read (scoreboard)
+LEFT = []      # those left out for it in the last answer
+BAD_MAX = 1800  # how long such a game may hold up the check for the others
+BROKEN = (KeyError, IndexError, TypeError, ValueError, AttributeError, OverflowError)  # what an odd entry raises
+
+
+def scoreboard(now, before=()):
+    """Today's and tomorrow's (Eastern) games: [{espn_id, home, away, home_id, away_id, commence, state}]. One that won't
+    read is taken from `before`, the last answer. Without a copy there the check fails and asks again at the next tick, so
+    no news is passed over for one bad answer; after BAD_MAX the game is left out, and the page says so: it used to stop
+    the check for every game for as long as it was listed (self-audit 2026-12-26). When not one game reads it always fails."""
+    out, listed, read, bad, wait = [], 0, 0, set(), None
+    LEFT.clear()
     for dd in (0, 1):
         day = (S.et(now) + timedelta(days=dd)).strftime("%Y%m%d")
         sb = S.espn(f"/scoreboard?dates={day}")
-        for e in (sb or {}).get("events", []):
-            c = {x["homeAway"]: x for x in e["competitions"][0]["competitors"]}
-            if "home" not in c or "away" not in c:
+        for e in (sb or {}).get("events") or []:
+            listed += 1
+            try:
+                c = {x["homeAway"]: x for x in e["competitions"][0]["competitors"]}
+                if "home" not in c or "away" not in c:
+                    read += 1
+                    continue
+                g = {"espn_id": e["id"], "home": c["home"]["team"]["displayName"], "away": c["away"]["team"]["displayName"],
+                     "home_id": str(c["home"]["team"]["id"]), "away_id": str(c["away"]["team"]["id"]),
+                     "commence": e.get("date"), "state": e.get("status", {}).get("type", {}).get("state", "")}
+                S.ts(g["commence"])
+                if not (S.plain(g["home"]) and S.plain(g["away"]) and g["home"].strip() and g["away"].strip()):
+                    raise ValueError("team names")
+            except BROKEN as err:
+                eid = str(e.get("id") if isinstance(e, dict) else None)[:20]
+                bad.add(eid)
+                if eid not in UNREAD:
+                    UNREAD[eid] = now
+                    log(f"ESPN game {eid} not readable: {type(err).__name__}: {str(err)[:100]}")
+                copy = next((x for x in before if str(x["espn_id"]) == eid), None)
+                if copy:
+                    out.append(copy)
+                elif now - UNREAD[eid] < BAD_MAX:
+                    wait = err
+                else:
+                    LEFT.append(eid)
                 continue
-            out.append({"espn_id": e["id"], "home": c["home"]["team"]["displayName"], "away": c["away"]["team"]["displayName"],
-                        "home_id": str(c["home"]["team"]["id"]), "away_id": str(c["away"]["team"]["id"]),
-                        "commence": e.get("date"), "state": e.get("status", {}).get("type", {}).get("state", "")})
+            read += 1
+            out.append(g)
+    for eid in set(UNREAD) - bad:
+        del UNREAD[eid]
+    if wait:
+        raise wait
+    if listed and not read:
+        raise ValueError(f"none of ESPN's {listed} games reads")
     return out
 
 
@@ -428,7 +466,12 @@ def check_news(state, now, games):
     except Exception as e:   # a report that won't read must not cost the ESPN news above, which is already marked seen
         ST["nba_report"] = {"ok": False, "at": S.iso(now), "error": f"{type(e).__name__}: {e}"[:200]}
         log("nba report failed: " + traceback.format_exc().replace("\n", " | "))
-    return news
+    # the names go on a Discord card (S.plain). Left out here, not in the feeds: a player missing from one answer would
+    # look newly ruled out in the next
+    good = [n for n in news if S.plain(n["name"]) and S.plain(n["team"])]
+    if len(good) < len(news):
+        log(f"{len(news) - len(good)} scratch(es) left out, a name that can't go on a card")
+    return good
 
 
 def _report_news(state, now, news):
@@ -736,7 +779,7 @@ def grade(rows, now=None):
             continue
         away, home = r["game"].split(" @ ")
         if r["event_id"] not in boxes:
-            boxes[r["event_id"]] = S.box(away, home, r["commence"])
+            boxes[r["event_id"]] = S.safely(f"ESPN's box score of {r['game']}", S.box, away, home, r["commence"])
         b, res, actual = boxes[r["event_id"]], None, None
         if b is not None:
             p = S.find_player(b, r["player"])
@@ -873,7 +916,7 @@ def tick(state, rows, ctx, now=None):
     """One pass: schedule, news, triggers, line checks, closes. Returns the plays logged."""
     now = now or time.time()
     if now - ctx.get("sb_at", 0) > SCORE_EVERY or not ctx.get("games"):
-        g = scoreboard(now)
+        g = scoreboard(now, ctx.get("games") or ())
         if g:
             ctx["games"], ctx["sb_at"] = g, now
     games = ctx.get("games", [])
@@ -885,8 +928,12 @@ def tick(state, rows, ctx, now=None):
         ctx["news_at"] = now
         news = check_news(state, now, games)
         ST["last_check"] = S.iso(now)
-        if news:
-            process_news(state, rows, news, games, now, ctx.setdefault("teams", {}))
+        for n in news:  # one at a time: they are already marked seen, so one that fails must not take the others along
+            try:
+                process_news(state, rows, [n], games, now, ctx.setdefault("teams", {}))
+            except Exception:
+                ctx["lost"] = f"scratch lost: {n['name']} ({n['team']})"  # for the page, until the next pass
+                log(f"{ctx['lost']}: " + traceback.format_exc().replace("\n", " | "))
     if window:
         ensure_baseline(window, now, ctx.setdefault("base", {}))
     follow(state, rows, now, new)
@@ -912,7 +959,11 @@ def prewarm(ctx, now):
     for g in list(ctx.get("games", [])):
         for tid in (g["home_id"], g["away_id"]):
             if tid not in teams or now - warm.get(tid, 0) > 6 * 3600:
-                teams[tid] = team_games(tid, now)
+                try:
+                    teams[tid] = team_games(tid, now)
+                except BROKEN as e:  # asked again at the next round; the other teams still warm (self-audit 2026-12-26)
+                    log(f"team {tid}'s schedule won't read: {type(e).__name__}: {str(e)[:200]}")
+                    continue
                 warm[tid] = now
     ST["prewarm"] = {"teams": len(teams), "at": S.iso(now)}
 
@@ -935,7 +986,7 @@ def loop():
         t0, busy = time.time(), False
         try:
             _, busy = tick(state, rows, ctx)
-            ST["error"] = None
+            ST["error"] = ctx.pop("lost", None) or (f"{len(LEFT)} ESPN game(s) won't read and are not watched" if LEFT else None)
         except Exception as e:
             ST["error"] = f"{type(e).__name__}: {e}"
             log("tick crashed: " + traceback.format_exc().replace("\n", " | "))

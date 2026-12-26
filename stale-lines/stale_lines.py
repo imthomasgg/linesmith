@@ -266,7 +266,7 @@ _MLOCK = threading.Lock()
 def log(s):
     try:
         os.makedirs(TRACK, exist_ok=True)
-        with open(LOG, "a", encoding="utf-8") as f:
+        with open(LOG, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S} {s}\n")
     except OSError:  # a full disk costs the line, not the alert being sent (self-audit 2026-12-23)
         pass
@@ -901,11 +901,33 @@ def nick(team):
     return team.split()[-1].lower()
 
 
+def safely(what, look, *a):
+    """look(*a), an answer from outside that decides a grade, or None (and a line in the log) when it won't read. One
+    such answer used to end the grading of every play after it, each time, and with it the 9 AM message (self-audit
+    2026-12-26). None leaves the play open: asked again at the next grading, "no result" after GIVE_UP."""
+    try:
+        return look(*a)
+    except Exception as e:
+        log(f"{what} won't read: {type(e).__name__}: {str(e)[:200]}")
+        return None
+
+
+def final_score(e):
+    """{team: score} of a finished game in the Odds API's scores answer."""
+    sc = {x["name"]: float(x["score"]) for x in e["scores"]}
+    if not all(math.isfinite(v) for v in sc.values()):
+        raise ValueError(f"not a score: {sc}")
+    return sc
+
+
 def espn_game(away, home, commence, league):
     """The game on ESPN's scoreboard once it is final; None if it isn't final or isn't there."""
     day = datetime.fromtimestamp(ts(commence) - 8 * 3600, timezone.utc).strftime("%Y%m%d")  # US date of the game
-    for e in (espn(f"/scoreboard?dates={day}", league) or {}).get("events", []):
-        t = {c["homeAway"]: nick(c["team"]["displayName"]) for c in e["competitions"][0]["competitors"]}
+    for e in dicts((espn(f"/scoreboard?dates={day}", league) or {}).get("events")):
+        try:
+            t = {c["homeAway"]: nick(c["team"]["displayName"]) for c in e["competitions"][0]["competitors"]}
+        except (KeyError, IndexError, TypeError, AttributeError):
+            continue  # another game that won't read
         if t.get("home") == nick(home) and t.get("away") == nick(away):
             return e if e["status"]["type"].get("completed") else None
     return None
@@ -1022,7 +1044,7 @@ def grade(rows, now=None, sport_scores=None):
     todo = [r for r in rows.values() if (not r.get("result") or void_again(r)) and now - ts(r["commence"]) > GRADE_AFTER]
     if not todo:
         return 0
-    scores, boxes, fields, n = {}, {}, {}, 0
+    scores, finals, boxes, fields, n = {}, {}, {}, {}, 0
     inv = {v: k for k, v in SPORTS.items()}
     for r in todo:
         res = actual = None
@@ -1033,7 +1055,9 @@ def grade(rows, now=None, sport_scores=None):
                 scores[sk] = {e["id"]: e for e in dicts(d) if e.get("completed") and e.get("scores") and plain(e.get("id"))}
             e = scores.get(sk, {}).get(r["event_id"])
             if e:
-                sc = {x["name"]: float(x["score"]) for x in e["scores"]}
+                if r["event_id"] not in finals:
+                    finals[r["event_id"]] = safely(f"the score of {r.get('game')}", final_score, e) or {}
+                sc = finals[r["event_id"]]
                 if sk.startswith("tennis_") and not (len(sc) == 2 and max(sc.values()) in (2, 3)
                                                      and min(sc.values()) < max(sc.values())):
                     sc = {}  # not a set score (or a retirement): no result rather than a guess
@@ -1053,7 +1077,8 @@ def grade(rows, now=None, sport_scores=None):
         else:
             home, away = r["game"].split(" @ ")[1], r["game"].split(" @ ")[0]
             if r["event_id"] not in boxes:
-                boxes[r["event_id"]] = box(away, home, r["commence"], prop_cfg(r["sport"])["espn"])
+                boxes[r["event_id"]] = safely(f"ESPN's box score of {r['game']}", box, away, home, r["commence"],
+                                              prop_cfg(r["sport"])["espn"])
             b = boxes[r["event_id"]]
             stat = prop_cfg(r["sport"])["stat"][r["market"]]
             if b is not None:
@@ -1061,7 +1086,8 @@ def grade(rows, now=None, sport_scores=None):
                 if p is None and r["sport"] == "NFL":  # not in the box score: sat out, or played without a stat
                     who = (r["event_id"], r["player"])
                     if who not in fields:
-                        fields[who] = took_field(r["player"], away, home, r["commence"])
+                        fields[who] = safely(f"ESPN's roster of {r['game']}", took_field, r["player"], away, home,
+                                             r["commence"])
                     p, known = {stat: 0.0} if fields[who] else None, fields[who] is not None
                 if p and stat not in p and prop_cfg(r["sport"]).get("missing_zero"):
                     p = dict(p, **{stat: 0.0})
@@ -1820,7 +1846,7 @@ def daily(rows, now=None):
     url = os.environ.get("STALE_DAILY_WEBHOOK") or webhook_file(DAILY_FILE) or alert_webhook()
     if not url:
         return False
-    grade_save(rows, now)
+    safely("yesterday's grading", grade_save, rows, now)  # the message, and its backup warning, go out regardless
     with LOCK:
         snap = dict(rows)
     msg, bad = daily_payload(snap, d.date() - timedelta(days=1)), backup_problem(now)
