@@ -102,9 +102,32 @@ big = [dict(D.plays()[1], market=k, day="2026-12-22") for k in ("In-game points"
 b = D.payload(big, date(2026, 12, 22), {(N.TRACKER, k): "2026-12-22" for k in ("In-game points", "In-game threes")})
 assert sum(S.embed_chars(e) for e in b["embeds"]) < 2500 and all(len(f["value"]) <= 1024 for e in b["embeds"] for f in e.get("fields", []))
 
+# ---- the graphic: the alerted plays only, the second log's among them, so its record is the message's first line
+import results_card as R
+drawn, draw, shots = [], R.draw, []
+R.draw = lambda d: drawn.append(d) or draw(d)
+m22, png = D.message(date(2026, 12, 22), graphic=True)
+d = drawn[-1]
+assert m22 == D.message(date(2026, 12, 22)) and png.startswith(b"\x89PNG"), m22["content"]      # nothing added to the text
+assert d["stats"][0][1] == "2-2" and round(d["units"], 2) == 0 and d["sub"] == "6 plays across 2 NBA games, 1 unit each, 1 not graded yet", d
+assert [r[:2] for r in d["rows"]] == [("Points", "2-1"), ("Threes", "0-1")] and d["extra"][:2] == ("2 still up 1 min later", "2-0"), d
+second = [dict(x, second=True) for x in D.plays() if x["day"] == "2026-12-22" and x["market"] == "In-game points" and x["result"] == "won"][:1]
+keep = D.plays
+D.plays = lambda: keep() + second
+m22, _ = D.message(date(2026, 12, 22), graphic=True)
+assert m22["content"].startswith("Live plays, Tue Dec 22: 3-2") and drawn[-1]["stats"][0][1] == "3-2", (m22["content"], drawn[-1])
+D.plays = keep
+n = len(drawn)
+assert D.message(date(2026, 12, 25), graphic=True) == (quiet, None) == (D.message(date(2026, 12, 25)), None) and len(drawn) == n  # no games
+assert D.message(date(2026, 12, 21), graphic=True) == (only, None) and len(drawn) == n                   # logged, none alerted
+N.save_rows(old + [prop(D22, "PTS", "", "")] * 2)                                                        # 3 of 8 not graded
+m22, png = D.message(date(2026, 12, 22), graphic=True)
+assert png is None and m22["content"].endswith("\nNo graphic today: 3 of 8 plays aren't graded yet."), m22["content"]
+N.save_rows(old)
+
 # ---- when it goes out
 hook, ok = [], [True]
-S.post = lambda url, m, what="": hook.append((url, m["content"])) or ok[0]
+S.post = lambda url, m, what="", png=None: hook.append((url, m["content"])) or shots.append(png) or ok[0]
 at = lambda s: S.ts(s)
 nine = at("2026-12-23T14:00:00Z")      # 9 AM Eastern
 os.environ["STALE_WEBHOOK"] = os.environ["DISCORD_WEBHOOK"] = "https://hook.example/other"
@@ -118,4 +141,5 @@ assert D.daily(nine + 300) is True and hook[-1] == ("https://hook.example/live",
 assert D.daily(nine + 600) is False and len(hook) == 2                          # once a day
 assert D.daily(nine + 86400) is True and hook[-1][1] == "Live plays, Wed Dec 23: 1-0, +5.00u", hook[-1]
 assert open(N.LOG, encoding="utf-8").read().count("daily results sent for") == 2
+assert all(x.startswith(b"\x89PNG") for x in shots) and len(shots) == 3, [x and x[:8] for x in shots]   # each with its graphic
 print("test_nba_live_daily: ok")

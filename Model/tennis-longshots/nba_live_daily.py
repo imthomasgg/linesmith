@@ -13,8 +13,10 @@ Runs as one thread inside the dashboard (start()). Read-only: it reads the two l
   the ROI of the last (nba_live_props.roi_band: one game counts once).
 - The props' second log (nba_live_props.py, SECOND LOG: a bet at FanDuel or DraftKings that Fanatics had taken in the log)
   counts among the alerts, because it was one, and never among the plays logged.
+- With it goes the graphic of the alerted plays (stale-lines/results_card.py; Thomas, 2026-12-27: "New pair every morning",
+  "Only alerted plays"): the same plays, record and units as the first card.
 - CLV: Kalshi's fair 5 minutes after the play times our price, minus 1, voids left out, as on the CLV tab.
-`python nba_live_daily.py [--day YYYY-MM-DD]` prints the message without sending it."""
+`python nba_live_daily.py [--day YYYY-MM-DD]` prints the message without sending it; `--png FILE` saves its graphic."""
 import json, os, sys, threading, time, traceback
 from datetime import date, timedelta
 
@@ -29,7 +31,8 @@ FOOTER = {"text": "linesmith · live plays · paper"}
 
 def plays():
     """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), side (props only), book, day,
-    game, result, pl, clv (%, None without one), up (still up at the next check) and second (from the second log)."""
+    at (when it was logged), game, result, pl, clv (%, None without one), up (still up at the next check) and second (from
+    the second log)."""
     out = []
     prop = lambda r: N.market_name(r["stat"]), lambda r: r["game"]
     fav = lambda r: F.MARKET, lambda r: r["event"].split("-")[-1]
@@ -39,7 +42,7 @@ def plays():
         for r in rows:
             e = N._num(r["edge_5m"])
             out.append({"tracker": tracker, "market": market(r), "side": r.get("side", ""), "book": r["book"],
-                        "day": F.day_of(r), "game": game(r), "result": r["result"], "pl": r["pl"],
+                        "day": F.day_of(r), "at": r["logged_at"], "game": game(r), "result": r["result"], "pl": r["pl"],
                         "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1",
                         "second": second})
     return out
@@ -64,13 +67,22 @@ def line(name, t, clv=True):
             + (f" · CLV {round(t['clv'], 1) + 0.0:+.1f}%" if clv and t["clv"] is not None else ""))
 
 
+def off(p):
+    """What kept a play from being alerted whatever its market: "Overs", "Fanatics" or None."""
+    return A.alerts_off(p["tracker"], p["side"], p["book"], p["day"])
+
+
+def was_alerted(p, added):
+    """Whether a play was sent to the channel: its market was on the alert list (added, see payload()) and nothing was off."""
+    return added.get((p["tracker"], p["market"]), "9999") <= p["day"] and not off(p)
+
+
 def payload(ps, day, added, need=100):
     """The Discord message for the games of `day` (a date). added: {(tracker, market): the date its alerts began}."""
     S = A._stale()
     iso = day.isoformat()
     ps = [p for p in ps if p["day"] and p["day"] <= iso]
-    off = lambda p: A.alerts_off(p["tracker"], p["side"], p["book"], p["day"])
-    on = lambda p: added.get((p["tracker"], p["market"]), "9999") <= p["day"] and not off(p)
+    on = lambda p: was_alerted(p, added)
     alerted, ps = [p for p in ps if on(p)], [p for p in ps if not p["second"]]
     today = [p for p in ps if p["day"] == iso]
     sent, muted = [p for p in alerted if p["day"] == iso], [p for p in today if off(p)]
@@ -118,10 +130,17 @@ def payload(ps, day, added, need=100):
     return {"content": head, "embeds": [e, a]}
 
 
-def message(day):
+def message(day, graphic=False):
+    """The message for the games of `day`; with graphic, (message, png): its image (None without one), its note in the text."""
     A._stale()
     import clv
-    return payload(plays(), day, {(m["tracker"], m["market"]): m["added"] for m in clv.load_alerts()}, clv.FLAG_N)
+    ps, added = plays(), {(m["tracker"], m["market"]): m["added"] for m in clv.load_alerts()}
+    msg = payload(ps, day, added, clv.FLAG_N)
+    if not graphic:
+        return msg
+    import results_card
+    sent = [p for p in ps if p["day"] == day.isoformat() and was_alerted(p, added)]
+    return msg, results_card.attach(msg, lambda: results_card.live(sent, day), N.log)
 
 
 def daily(now=None):
@@ -137,12 +156,15 @@ def daily(now=None):
     except (OSError, ValueError):
         pass
     url = A.webhook()
-    if not url or not S.post(url, message(d.date() - timedelta(days=1)), "live daily results failed"):
+    if not url:
+        return False
+    msg, png = message(d.date() - timedelta(days=1), graphic=True)
+    if not S.post(url, msg, "live daily results failed", png=png):
         return False
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     with open(STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": d.date().isoformat()}, f)
-    N.log(f"daily results sent for {d.date() - timedelta(days=1)}")
+    N.log(f"daily results sent for {d.date() - timedelta(days=1)}" + ("" if png else ", no graphic"))
     return True
 
 
@@ -164,4 +186,8 @@ if __name__ == "__main__":
         when = date.fromisoformat(sys.argv[sys.argv.index("--day") + 1])
     else:
         when = A._stale().et(time.time()).date() - timedelta(days=1)
-    print(json.dumps(message(when), indent=1, ensure_ascii=False))
+    m, image = message(when, graphic=True)
+    print(json.dumps(m, indent=1, ensure_ascii=False))
+    if "--png" in sys.argv and image:
+        with open(sys.argv[sys.argv.index("--png") + 1], "wb") as f:
+            f.write(image)

@@ -83,7 +83,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   play on the same market (its main line moved off our number: the close comes from the ladder), and NFL moneylines
   are pulled while the Kalshi paper bot is running (bot_live(); paused by its kill file since 2026-12-17).
 - Daily results (Thomas, 2026-12-15; to the alerts channel since 2026-12-21): one Discord message at 9 AM Eastern with
-  yesterday's plays, record, units and CLV (daily()).
+  yesterday's plays, record, units and CLV (daily()), and since 2026-12-28 their graphic (results_card.py).
 view() feeds /api/stale."""
 import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime, timezone
@@ -1858,17 +1858,20 @@ def daily(rows, now=None):
     safely("yesterday's grading", grade_save, rows, now)  # the message, and its backup warning, go out regardless
     with LOCK:
         snap = dict(rows)
-    msg, bad = daily_payload(snap, d.date() - timedelta(days=1)), backup_problem(now)
+    day = d.date() - timedelta(days=1)
+    msg, bad = daily_payload(snap, day), backup_problem(now)
     if bad:
         log(f"backup: {bad}")
         msg["embeds"].insert(0, {"color": RED, "title": "Backup problem", "footer": FOOTER,
                                  "description": f"{bad} Ask Claude to look at the nightly backup."})
-    if not post(url, msg):
+    import results_card  # the graphic of the day (Thomas, 2026-12-27)
+    png = results_card.attach(msg, lambda: results_card.stale(snap, day), log)
+    if not post(url, msg, png=png):
         return False  # not marked sent: tried again at the next poll
     os.makedirs(TRACK, exist_ok=True)
     with open(DAILY_STATE, "w", encoding="utf-8") as f:
         json.dump({"sent": d.date().isoformat()}, f)
-    log(f"daily results sent for {d.date() - timedelta(days=1)}")
+    log(f"daily results sent for {day}" + ("" if png else ", no graphic"))
     return True
 
 
@@ -1877,8 +1880,21 @@ def daily(rows, now=None):
 NO_PINGS = {"parse": []}
 
 
-def post(url, payload, what="discord post failed"):
-    """Send a Discord webhook message: a dict payload (content + embeds) or plain text. Rate limited (429, nothing
+def body(payload, png=None):
+    """A webhook message as (bytes, content type): JSON, or a form with the JSON and the image (above the cards) with png."""
+    data = json.dumps(payload).encode()
+    if png is None:
+        return data, "application/json"
+    edge = os.urandom(16).hex()
+    part = lambda head, what: f"--{edge}\r\nContent-Disposition: form-data; {head}\r\n\r\n".encode() + what + b"\r\n"
+    return (part('name="payload_json"\r\nContent-Type: application/json', data)
+            + part('name="files[0]"; filename="results.png"\r\nContent-Type: image/png', png)
+            + f"--{edge}--\r\n".encode(), f"multipart/form-data; boundary={edge}")
+
+
+def post(url, payload, what="discord post failed", png=None):
+    """Send a Discord webhook message: a dict payload (content + embeds) or plain text, with an image if there is one (png,
+    the daily results graphic; refused with it, 400 or 413: sent again without). Rate limited (429, nothing
     posted): wait as Discord asks (10 s at most) and send again, twice at most. Refused (400: Discord didn't like
     something in the cards, nothing posted): log what it said and send the text line without the cards, so the play
     still arrives. Any other error is not retried. True if Discord took it."""
@@ -1887,9 +1903,9 @@ def post(url, payload, what="discord post failed"):
     payload = {**payload, "allowed_mentions": NO_PINGS}
     for i in range(3):
         try:
-            req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                         headers={"Content-Type": "application/json", "User-Agent": "linesmith-server"})
-            urllib.request.urlopen(req, timeout=15).close()
+            data, kind = body(payload, png)
+            req = urllib.request.Request(url, data=data, headers={"Content-Type": kind, "User-Agent": "linesmith-server"})
+            urllib.request.urlopen(req, timeout=15 if png is None else 60).close()
             return True
         except Exception as e:
             if isinstance(e, urllib.error.HTTPError) and e.code == 429 and i < 2:
@@ -1898,6 +1914,10 @@ def post(url, payload, what="discord post failed"):
                 except Exception:
                     wait = 2.0
                 time.sleep(min(max(wait, 0.0), 10.0))
+                continue
+            if isinstance(e, urllib.error.HTTPError) and e.code in (400, 413) and png is not None and i < 2:
+                log(f"{what}: Discord refused it with the graphic (HTTP {e.code}), sending it without")
+                png = None
                 continue
             if isinstance(e, urllib.error.HTTPError) and e.code == 400 and payload.get("embeds") \
                     and payload.get("content") and i < 2:

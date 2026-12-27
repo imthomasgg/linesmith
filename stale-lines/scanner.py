@@ -19,7 +19,7 @@ if HERE not in sys.path:
 
 # Modules this process runs. update.sh restarts the scanner for any stale-lines/*.py outside its NOT_SCANNER list;
 # tests/test_scanner.py checks that nothing here (or imported from here) is on that list.
-RUNS = ["scanner", "stale_lines", "late_scratch", "kalshi_bot", "shadow_pin", "lateness", "clv"]
+RUNS = ["scanner", "stale_lines", "late_scratch", "kalshi_bot", "shadow_pin", "lateness", "clv", "results_card"]
 CHECK = 30  # seconds between looks at the threads
 
 

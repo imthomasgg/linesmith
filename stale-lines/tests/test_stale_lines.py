@@ -245,7 +245,7 @@ S.DAILY_STATE, S.DAILY_FILE = os.path.join(tmp, "daily.json"), os.path.join(tmp,
 S.BACKUPS = os.path.join(tmp, "backups")  # not the server's own folder: this test runs there too (test_backup_check.py)
 posted = []
 took = [True]  # whether Discord takes the post
-S.post = lambda url, m, what="": posted.append((url, m)) or took[0]
+S.post = lambda url, m, what="", png=None: posted.append((url, m)) or took[0]
 GRADE = S.grade
 S.grade = lambda rows, now=None: 0
 rows = S.load_log()
