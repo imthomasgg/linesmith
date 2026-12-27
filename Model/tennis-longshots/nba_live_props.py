@@ -70,6 +70,12 @@ the logged price. It is what someone a minute behind the log could have had. "ne
 found for every bet (nba_live_fav.next_check); a quote too old to tell is left out of the second record. Reporting
 only: the rule, the log and the pass bar above are unchanged and still count every bet.
 
+SECOND LOG (2026-12-27, after Thomas turned the live alerts at Fanatics off): this log keeps one play per game, player,
+stat and side, so a play logged at Fanatics hid the same bet at FanDuel or DraftKings: for 19 of the first 64 Fanatics
+Unders one of them cleared the rule at that scan (3) or later in the game (16), and it could not alert. Such a play, the
+first one at a book whose alerts are on, passes the same rule and live check, is alerted, and is graded in a file of its
+own (second_csv()). It is never in this log, its record, its pass bar or the Unders test: view() has it under "second".
+
 UNDERS TEST (Thomas, 2026-12-27): nba_live_unders.py, a test with a rule and pass marks of its own on this log's Unders.
 It reads each scan and writes a file of its own; nothing here depends on it."""
 import csv, gzip, json, math, os, re, statistics, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
@@ -272,19 +278,32 @@ def live_check(cands, book):
 
 
 # ---------------------------------------------------------------- state / csv
-def load_rows():
-    if not os.path.exists(CSV):
+def second_csv():
+    """The second log's file (docstring, SECOND LOG), with the same columns."""
+    return os.path.join(TRACK, "nba_live_props_second.csv")
+
+
+def load_rows(path=None):
+    path = path or CSV
+    if not os.path.exists(path):
         return []
-    with open(CSV, encoding="utf-8", newline="") as f:
+    with open(path, encoding="utf-8", newline="") as f:
         return list(csv.DictReader(f))
 
 
-def save_rows(rows):
+def save_rows(rows, path=None):
+    path = path or CSV
     os.makedirs(TRACK, exist_ok=True)
-    tmp = CSV + ".tmp"
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="") as f:
         w = csv.DictWriter(f, COLS); w.writeheader(); w.writerows(rows)
-    os.replace(tmp, CSV)
+    os.replace(tmp, path)
+
+
+def save_both(rows, second):
+    save_rows(rows)
+    if second:
+        save_rows(second, second_csv())
 
 
 def save_skips(now, game, dropped):
@@ -493,6 +512,42 @@ def reread(r, age, now):
     return age is not None and (r["quote_age_s"] == "" or now - age > ts(r["logged_at"]) - float(r["quote_age_s"]) + 3)
 
 
+def bet_row(c, game, tip, now):
+    """A candidate as a new row of the log."""
+    return {"logged_at": iso(now), "game": game, "tip": iso(tip), "min_in": round((now - tip) / 60),
+            "player": c["player"], "stat": c["stat"], "side": c["side"], "line": c["line"],
+            "market": c["ticker"], "book": c["book"], "american": int(c["american"]),
+            "decimal": round(c["decimal"], 4), "kalshi_fair": round(c["fair"], 4),
+            "edge": round(c["edge"], 4), "quote_age_s": c["age"], "kalshi_bid": c["bid"],
+            "kalshi_ask": c["ask"], "others_n": c["others_n"],
+            "others_fair": "" if c["others_fair"] is None else round(c["others_fair"], 4),
+            "next_poll_at": "", "next_american": "", "next_age_s": "", "still_offered": "",
+            "kalshi_fair_5m": "", "edge_5m": "", "result": "", "pl": ""}
+
+
+def to_alert(row, c):
+    """The row with what the Discord alert shows on top."""
+    return dict(row, pick=f"{c['player']} {c['side']} {c['line']:g} {STAT_NAMES[c['stat']]}",
+                matchup=f"{row['game'][7:10]} @ {row['game'][10:13]}", market_name=market_name(c["stat"]), bar=EDGE,
+                link=c["link"])
+
+
+def play_key(r):
+    return r["game"], norm(r["player"]), r["stat"], r["side"]
+
+
+def second_plays(rows, second, book, kg, game):
+    """candidates() for the second log (docstring, SECOND LOG): bets the log holds at a book whose alerts are off, at a
+    book whose alerts are on, that aren't in the second log yet. One per player, stat and side, live-checked like any play."""
+    hidden = {play_key(r) for r in rows if r["game"] == game and r["book"] in A.BOOKS_OFF} - {play_key(r) for r in second}
+    found = [c for c in candidates(book, kg) if (game, c["pk"], c["stat"], c["side"]) in hidden
+             and not A.alerts_off(TRACKER, c["side"], c["book"])] if hidden else []
+    first = {}
+    for c in live_check(found, book)[0] if found else []:
+        first.setdefault((c["pk"], c["stat"], c["side"]), c)
+    return list(first.values())
+
+
 def poll(now=None):
     """The events list (free) + Kalshi prop quotes + one Odds API call per live game whose next scan is due. Returns
     seconds to the next poll. now: the time to use, for the tests."""
@@ -500,9 +555,9 @@ def poll(now=None):
     st = load_state()
     if st.get("stopped") and not F.resumed(st, http, log):  # credit guard hit: no paid Odds API calls, open bets still
                                                             # settle (Kalshi, free)
-        rows = load_rows()
-        if settle(rows, st, clock()):
-            save_rows(rows)
+        rows, second = load_rows(), load_rows(second_csv())
+        if settle(rows + second, st, clock()):
+            save_both(rows, second)
         save_state(st)
         return SLOW
     k = odds_key()
@@ -525,8 +580,8 @@ def poll(now=None):
     evs = MEM.get("events")
     if evs is None:
         return FAST
-    rows = load_rows()
-    have = {(r["game"], norm(r["player"]), r["stat"], r["side"]) for r in rows}
+    rows, second = load_rows(), load_rows(second_csv())
+    have = {play_key(r) for r in rows}
     changed, next_tip, live = False, None, []
     for e in evs:
         tip = ts(e["commence_time"])
@@ -539,7 +594,7 @@ def poll(now=None):
     # plan: {event id: time of its next scan}; got: {event id: did its last paid pull answer}
     plan, got = MEM.setdefault("plan", {}), MEM.setdefault("got", {})
     look = now - MEM.get("looked", 0) >= FAST - 1  # open bets: no need at every scan of every game
-    waiting = [r for r in rows if look and r["kalshi_fair_5m"] == "" and now >= ts(r["logged_at"]) + 300]
+    waiting = [r for r in rows + second if look and r["kalshi_fair_5m"] == "" and now >= ts(r["logged_at"]) + 300]
     due = [x for x in live if plan.get(x[0], 0) <= now + 1]
     if (due or waiting) and now - MEM.get("kalshi_at", 0) >= KALSHI_EVERY:
         MEM["kalshi"], MEM["kalshi_at"] = kalshi_props(), clock()
@@ -574,7 +629,7 @@ def poll(now=None):
         except Exception as e:
             log(f"archive error: {type(e).__name__}: {e}")
         # the next poll after a bet: is the same book still offering the line at the same price or better?
-        for r in rows:
+        for r in rows + second:
             if r["game"] != game or r["next_poll_at"] != "" or now < ts(r["logged_at"]) + CHECK_AFTER:
                 continue
             v = book.get((r["stat"], norm(r["player"]), float(r["line"])))
@@ -599,25 +654,29 @@ def poll(now=None):
             if key in have:
                 continue
             have.add(key)
-            rows.append({"logged_at": iso(now), "game": game, "tip": iso(tip), "min_in": round((now - tip) / 60),
-                         "player": c["player"], "stat": c["stat"], "side": c["side"], "line": c["line"],
-                         "market": c["ticker"], "book": c["book"], "american": int(c["american"]),
-                         "decimal": round(c["decimal"], 4), "kalshi_fair": round(c["fair"], 4),
-                         "edge": round(c["edge"], 4), "quote_age_s": c["age"], "kalshi_bid": c["bid"],
-                         "kalshi_ask": c["ask"], "others_n": c["others_n"],
-                         "others_fair": "" if c["others_fair"] is None else round(c["others_fair"], 4),
-                         "next_poll_at": "", "next_american": "", "next_age_s": "", "still_offered": "",
-                         "kalshi_fair_5m": "", "edge_5m": "", "result": "", "pl": ""})
+            rows.append(bet_row(c, game, tip, now))
             changed = True
-            new.append(dict(rows[-1], pick=f"{c['player']} {c['side']} {c['line']:g} {STAT_NAMES[c['stat']]}",
-                            matchup=f"{game[7:10]} @ {game[10:13]}", market_name=market_name(c["stat"]), bar=EDGE,
-                            link=c["link"]))
+            new.append(to_alert(rows[-1], c))
             log(f"BET {game} {c['player']} {c['side']} {c['line']} {c['stat']} {c['book']} {int(c['american'])} "
                 f"fair {c['fair']:.3f} edge {c['edge']:+.1%}")
         if new:   # saved first, so a play is never sent twice; sent now, before the next game is checked
             save_rows(rows)
             up = A.still_up(rows)
             A.alert(TRACKER, [dict(p, up_pct=up) for p in new], log)
+        # the second log, last: nothing in it can hold up or stop a play of the log itself
+        try:
+            new = []
+            for c in second_plays(rows, second, book, kg, game):
+                second.append(bet_row(c, game, tip, now))
+                new.append(to_alert(second[-1], c))
+                log(f"SECOND {game} {c['player']} {c['side']} {c['line']} {c['stat']} {c['book']} {int(c['american'])} "
+                    f"fair {c['fair']:.3f} edge {c['edge']:+.1%}")
+            if new:
+                save_rows(second, second_csv())
+                up = A.still_up(rows)
+                A.alert(TRACKER, [dict(p, up_pct=up) for p in new], log)
+        except Exception as e:
+            log(f"second log error: {type(e).__name__}: {e}")
     now = clock()
     # Kalshi's fair 5 min after each bet (kept trying for 10 min, then left as no quote)
     flat = {q["ticker"]: q for g in kal.values() for q in g.values()}
@@ -631,10 +690,10 @@ def poll(now=None):
         elif now >= ts(r["logged_at"]) + 600:
             r["kalshi_fair_5m"] = "-"; changed = True
     if look:
-        changed = settle(rows, st, now) or changed
+        changed = settle(rows + second, st, now) or changed
         MEM["looked"] = now
     if changed:
-        save_rows(rows)
+        save_both(rows, second)
     if not missed and (len(got) < 2 or any(got.values())):  # one game's 404 is nothing, all of them failing is
         st["last_ok"] = now  # a whole poll came through: the page and deploy/health.py go by it (self-audit 2026-12-24)
     save_state(st)
@@ -714,6 +773,7 @@ def view():
     rows = load_rows(); st = load_state()
     v = record(rows)
     v["still"] = record([r for r in rows if r["still_offered"] == "1"])   # the second record (docstring)
+    v["second"] = _cut(load_rows(second_csv()))   # the second log: in no other figure here
     found = [F.next_check(r) for r in rows]
     v["next_check"] = {k: found.count(k) for k in ("up", "worse", "gone", "old")}
     v.update({"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped"),
