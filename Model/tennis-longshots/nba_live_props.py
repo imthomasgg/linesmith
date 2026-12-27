@@ -43,9 +43,9 @@ SCAN SPEED (Thomas, 2026-12-27: "Change it to 20 seconds, line it up with FanDue
   FanDuel's live props every 66 to 84 s (half of the time 69 to 77, 7% of the updates skipped), DraftKings' about every 40 s
   and Fanatics' about every 76 s, at another moment for every game. So after a FanDuel update a game is scanned 26 and
   50 s later (DraftKings, Fanatics) and then from 75 s on every 6 to 8 s until the next one is seen. Played against
-  those times, a new FanDuel price is seen about 7 s after the feed has it (30 s with a scan a minute, 12 s with one
-  every 20 s at any moment) and a DraftKings one after about 13 s.
-- About 1,800 credits a game (582 before), 400,000 a month. There is no monthly cap; the credit guards above still hold.
+  the 67 games saved by Dec 26, a new FanDuel price is seen 5 s after its time stamp on average, 95% within 10 s (30 s and 17% with
+  a scan a minute, 11 s and 49% with one every 20 s at any moment).
+- About 1,730 credits a game (581 before), 400,000 a month. There is no monthly cap; the credit guards above still hold.
 - Plays logged from SPEED_SINCE on come from these scans, the earlier ones from one scan a minute: view()'s by_speed
   and the page keep the two apart. More scans find more plays, and the Jan 8 checkpoint counts both kinds.
 - "The next poll" of a bet is still about a minute later: the first scan 50 s or more after it whose quote of that book
