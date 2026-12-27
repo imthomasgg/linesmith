@@ -186,6 +186,45 @@ assert S.get("basketball_nba/odds") is None and S.STATUS["last_feed"] is None
 assert logged == ["HTTP 503 basketball_nba/odds: gave up after 3 tries"], logged
 
 
+# in the fast loop one pull waits for the next: two short tries, and no wait after the last (self-audit 2026-12-27)
+waits, naps = [], []
+S.time.sleep = naps.append
+
+
+def hangs(req, timeout=None):
+    waits.append(timeout)
+    raise TimeoutError("timed out")
+
+
+for answer in (hangs, down):
+    S.urllib.request.urlopen = answer
+    assert S.get("basketball_nba/odds") is None
+assert waits == [30] * 3 and naps == [3, 3, 3, 6], (waits, naps)
+waits.clear(), naps.clear(), logged.clear()
+S._TL.quick = True
+for answer in (hangs, down):
+    S.urllib.request.urlopen = answer
+    assert S.get("basketball_nba/odds") is None
+assert waits == [15, 15] and naps == [3, 3] and logged[-1] == "HTTP 503 basketball_nba/odds: gave up after 2 tries", (waits, naps)
+del S._TL.quick
+seen, keep = [], S.fast_poll
+
+
+def one_pass(rows):
+    seen.append(getattr(S._TL, "quick", False))
+    raise SystemExit
+
+
+S.fast_poll = one_pass
+try:
+    S.fast_loop({})
+except SystemExit:
+    pass
+assert seen == [True]                                    # and the fast loop's thread is the one that asks that way
+S._TL.quick = False
+S.fast_poll, S.time.sleep = keep, lambda s: None
+
+
 class Answer(io.BytesIO):
     headers = {}
 
@@ -209,9 +248,49 @@ assert H["scanner"](dict(good, last_fast=None), now)[0]                 # the fa
 assert "odds feed 30 min ago" in H["scanner"](dict(good, last_feed=ago(30)), now)[1]
 
 
+# Discord forgot an alert channel's webhook: every alert is lost, so the check goes red (self-audit 2026-12-27)
+H["R"] = os.path.dirname(HERE)
+os.environ.update(STALE_WEBHOOK="https://discord.invalid/a", LIVE_WEBHOOK="https://discord.invalid/b")
+asked, codes, real_open = [], {}, S.urllib.request.urlopen
+
+
+def discord(req, timeout=None):
+    assert req.get_method() == "GET" and req.data is None and timeout == 10
+    asked.append(req.full_url[-1])
+    code = codes.get(req.full_url[-1], 200)
+    if code == 0:
+        raise TimeoutError("timed out")
+    if code != 200:
+        raise urllib.error.HTTPError(req.full_url, code, "x", {}, io.BytesIO(b""))
+    return Answer(b"{}")
+
+
+S.urllib.request.urlopen = discord
+assert H["channels"]() == (True, "Discord channels known") and asked == ["a", "b"]
+for code, ok in ((404, False), (401, False), (0, True), (429, True), (500, True), (403, True)):  # slow or busy is no fault
+    for which, name in (("a", "of the alerts "), ("b", "of the live alerts ")):
+        codes.clear(); codes[which] = code
+        got = H["channels"]()
+        assert got[0] is ok and (got[1] == "Discord didn't answer" if ok else name in got[1] and str(code) in got[1]) and "discord.invalid" not in got[1], (code, got)
+S.urllib.request.urlopen = real_open
+del os.environ["LIVE_WEBHOOK"]
+import nba_live_alerts
+nba_live_alerts.WEBHOOK_FILE = os.path.join(tmp, "none")
+S.urllib.request.urlopen = lambda req, timeout=None: Answer(b"{}")
+assert H["channels"]() == (False, "no Discord channel set up for the live alerts")
+for junk in ("discord.invalid/a", "https://", "https://discord.invalid", "x y", "https://discord.invalid/a b"):   # nor could these be posted to
+    os.environ["LIVE_WEBHOOK"] = junk
+    assert H["channels"]() == (False, "no Discord channel set up for the live alerts"), junk
+del os.environ["LIVE_WEBHOOK"]
+S.urllib.request.urlopen = real_open
+
+
 TT = os.path.join(tmp, "srv", "Model", "tennis-longshots", "tracking")
 os.makedirs(TT)
 LIVE = {n: {"last_poll": time.time(), "last_ok": time.time() - 660, "stopped": ""} for n in ("nba_live_props", "nba_live_fav")}
+
+
+DISC = (True, "Discord channels known")
 
 
 def health(status, dash):
@@ -237,6 +316,7 @@ def health(status, dash):
         assert url.endswith(":8050/api/state"), url
         return {"state": dash}
     env["get"] = get
+    env["channels"] = lambda: DISC
     for name, st in LIVE.items():
         with open(os.path.join(TT, name + "_state.json"), "w") as fh:
             json.dump(st, fh)
@@ -268,6 +348,9 @@ for n in list(LIVE):
     h = health(fresh, off)["HC_NFL"]
     assert h[0] is True and "stopped, credit guard: 9 left" in h[1], h
     LIVE[n] = was
+DISC = (False, "Discord no longer knows the webhook of the alerts (HTTP 404)")
+assert health(fresh, off)["HC_NFL"][0] is False and DISC[1] in health(fresh, off)["HC_NFL"][1]
+DISC = (True, "")
 assert health(fresh, None)["HC_NFL"][0] is False                        # dashboard down
 assert health(fresh, {"last_scan": None})["HC_NFL"][0] is False         # the NFL scan switched back on and not scanning
 assert health(fresh, {"last_scan": time.strftime("%I:%M %p")})["HC_NFL"][0] is True

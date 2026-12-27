@@ -2,6 +2,11 @@
 # Runs the checks a new commit must pass before it goes live.
 # Usage: deploy/test.sh [repo_dir] [python]   (defaults: this checkout, .venv python)
 set -euo pipefail
+# the tests see a bare environment: a setting in the server's env file (KALSHI_PAPER_OFF, NFL_SCAN, a webhook) failed a test,
+# and with it every later deploy, or could have reached a real channel (self-audit 2026-12-27)
+for v in $(compgen -e); do
+  case "$v" in PATH|HOME|LANG|LC_*|TZ|USER|LOGNAME|SHELL|TERM|LD_LIBRARY_PATH) ;; *) unset "$v" 2>/dev/null || true ;; esac
+done
 R="${1:-$(cd "$(dirname "$0")/.." && pwd)}"
 PY="${2:-/srv/linesmith/.venv/bin/python}"
 cd "$R"

@@ -112,6 +112,16 @@ with tempfile.TemporaryDirectory() as d:
         shutil.copy(os.path.join(root, f), os.path.join(d, f))
     run = lambda: subprocess.run(["bash", os.path.join(d, "deploy/test.sh"), d, "true"], capture_output=True, text=True)
     assert run().returncode == 0 and "ALL TESTS PASSED" in run().stdout
+    # a setting of the server's env file doesn't reach the tests: it failed one, and with it every later deploy (2026-12-27)
+    spy = os.path.join(d, "spy")
+    with open(spy, "w") as fh:
+        fh.write('#!/bin/sh\nenv >> "$0.out"\n')
+    os.chmod(spy, 0o755)
+    subprocess.run(["bash", os.path.join(d, "deploy/test.sh"), d, spy], check=True, capture_output=True, env=dict(
+        os.environ, HOME="/h", LANG="C.UTF-8", KALSHI_PAPER_OFF="1", NFL_SCAN="1", STALE_DAILY_WEBHOOK="x", ODDS_API_KEY="k", PY="x", R="x"))
+    got = {ln.split("=")[0]: ln for ln in open(spy + ".out").read().splitlines()}
+    assert got["HOME"] == "HOME=/h" and "PATH" in got and "TMPDIR" in got and got["LANG"] == "LANG=C.UTF-8", got
+    assert not {"KALSHI_PAPER_OFF", "NFL_SCAN", "STALE_DAILY_WEBHOOK", "ODDS_API_KEY"} & set(got), got
     open(os.path.join(d, lock), "w").close()          # emptied
     assert run().returncode != 0
     os.remove(os.path.join(d, lock))                  # gone

@@ -166,6 +166,9 @@ HOT_HOURS, HOT_EVERY = 3, 60  # props and the extra sports' game lines: every 60
 # (4 credits a pull, 180 more pulls a game); NHL and NFL props would add about 290k.
 PROP_EVERY = {"basketball_nba": 30}
 FAST_TICK = 2       # the fast loop wakes this often and pulls whatever is due
+QUICK = (2, 15)     # tries and seconds a try in the fast loop: its pulls run one after another, so one the feed never answers
+                    # held every other alert for up to 99 s (3 tries of 30 s, self-audit 2026-12-27); a pull that fails
+                    # is asked for again when it is next due (20 s to 5 min)
 FAST_PASS = 10      # a pass stops starting pulls after this long, to refresh the board and status
 FAST_STALE = 180    # the 5-minute poll takes back what the fast loop hasn't refreshed in this long
 CREDIT_FLOOR = 500_000  # fewer credits left than this: the old cadence (game lines 60 s, props and extra sports 5 min)
@@ -256,7 +259,7 @@ TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the 
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
 ALT_CAP_HOURS = 12   # ... once the pace is measured over at least this long (the credit floor still applies before)
-_TL = threading.local()  # credits used by this thread's current poll
+_TL = threading.local()  # credits used by this thread's current poll; quick: the fast loop's thread (QUICK)
 CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] samples, account-wide
 METER = {"samples": None}
 METER_EVERY, METER_KEEP = 300, 2 * 86400
@@ -294,10 +297,11 @@ def get(path, **params):
     their own clocks fresh even while every pull fails)."""
     params["apiKey"] = os.environ.get("ODDS_API_KEY", "")
     url, busy = f"{API}/{path}?{urllib.parse.urlencode(params)}", None
-    for i in range(3):
+    tries, wait = QUICK if getattr(_TL, "quick", False) else (3, 30)
+    for i in range(tries):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "linesmith", "Accept-Encoding": "gzip"})
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=wait) as r:
                 left, last, used = (r.headers.get(h) for h in ("x-requests-remaining", "x-requests-last",
                                                                 "x-requests-used"))
                 if left is not None:
@@ -316,12 +320,16 @@ def get(path, **params):
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
                 busy = e.code
-                time.sleep(3 * (i + 1)); continue
+                if i < tries - 1:
+                    time.sleep(3 * (i + 1))
+                continue
             log(f"HTTP {e.code} {path}"); return None
         except Exception as e:
-            log(no_key(f"{type(e).__name__}: {e} {path}")); time.sleep(3)
+            log(no_key(f"{type(e).__name__}: {e} {path}"))
+            if i < tries - 1:
+                time.sleep(3)
     if busy:
-        log(f"HTTP {busy} {path}: gave up after 3 tries")
+        log(f"HTTP {busy} {path}: gave up after {tries} tries")
     return None
 
 
@@ -356,7 +364,7 @@ def usable(got, path):
     def reads(e):
         try:
             return all(plain(e[k]) and e[k] for k in ("id", "home_team", "away_team")) \
-                and plain(e.get("sport_key") or "") and math.isfinite(ts(e["commence_time"]))
+                and plain(e.get("sport_key") or "") and 0 < ts(e["commence_time"]) < 4e9  # to 2096: S.et() ends at 9999
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
             return False
 
@@ -1388,7 +1396,7 @@ def poll(rows=None, now=None):
                 continue
             ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(cfg["markets"]),
                      oddsFormat="american", includeLinks="true")
-            if ev is None:
+            if not ev:  # no answer, or an empty one ({}), which used to end the whole poll (self-audit 2026-12-27)
                 errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
             t = now if fixed else time.time()
             if ts(ev["commence_time"]) <= t:
@@ -1705,6 +1713,7 @@ def loop(rows=None):
 
 def fast_loop(rows):
     """The fast loop: a pass every FAST_TICK seconds; each pass pulls only what is due (fast_jobs)."""
+    _TL.quick = True
     while True:
         try:
             fast_poll(rows)
