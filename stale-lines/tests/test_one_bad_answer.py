@@ -86,7 +86,7 @@ def fails(*a, **kw):
 
 
 posted, keep = [], S.grade_save
-S.grade_save, S.post, S.backup_problem = fails, lambda url, payload, what="": posted.append(payload) or True, lambda now: "No backup."
+S.grade_save, S.post, S.backup_problem = fails, lambda url, payload, what="", png=None: posted.append(payload) or True, lambda now: "No backup."
 os.environ["STALE_DAILY_WEBHOOK"] = "https://discord.invalid/hook"
 logged.clear()
 assert S.daily({}, S.ts("2026-12-21T14:05:00Z")) and "No backup." in str(posted[0]), posted

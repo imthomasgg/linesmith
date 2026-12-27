@@ -53,7 +53,7 @@ with open(S.DAILY_FILE, "w") as f:
     f.write("https://hook.example/daily\n")
 os.environ.pop("STALE_DAILY_WEBHOOK", None)
 posted = []
-S.post = lambda url, m, what="": posted.append(m) or True
+S.post = lambda url, m, what="", png=None: posted.append(m) or True
 S.grade_save = lambda rows, now: None
 assert S.daily({}, NOW)
 assert [e["title"] for e in posted[0]["embeds"]] == ["Backup problem", "Daily results · Mon Dec 21", "All time"], posted
