@@ -20,8 +20,10 @@ assert [N.market_name(s) for s in N.SERIES] == ["In-game points", "In-game rebou
 def put(markets):
     with open(C.ALERTS, "w", encoding="utf-8") as f:
         json.dump({"markets": [{"tracker": t, "market": m} for t, m in markets]}, f)
+    # every rewrite gets a time of its own: two in one clock tick had the same one on the server, so the second didn't count
+    put.n = getattr(put, "n", 0) + 1
     st = os.stat(C.ALERTS)
-    os.utime(C.ALERTS, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    os.utime(C.ALERTS, ns=(st.st_atime_ns, st.st_mtime_ns + put.n * 1_000_000_000))
 
 
 C.ALERTS = os.path.join(tmp, "alerts.json")
