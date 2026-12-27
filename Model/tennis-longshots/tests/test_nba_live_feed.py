@@ -62,7 +62,7 @@ def run(mod, **now_in_feed):
     for f in (mod.CSV, mod.STATE):
         if os.path.exists(f):
             os.remove(f)
-    sent.clear()
+    sent.clear(); N.MEM.clear()
     mod.poll(now=NOW)
     return mod.load_rows()
 
@@ -119,6 +119,7 @@ for n in (1, 2, 3):
         for f in (N.CSV, N.STATE):
             os.remove(f) if os.path.exists(f) else None
         feed.update(events=[GOOD], props=dict(GOOD, bookmakers=PTS))
+    N.MEM.clear()
     try:
         N.poll(now=NOW)
         raise SystemExit("the failure went unseen")
@@ -130,7 +131,7 @@ two = [GOOD, game("good2", "Boston Celtics", "Utah Jazz")]
 assert run(N, events=two, props=None) == [] and not N.load_state()["last_ok"]
 F.http = N.http = lambda url, want_headers=False: http(url, want_headers) if want_headers else None
 assert run(N) == [] and not N.load_state()["last_ok"]
-assert N.poll(now=NOW) == N.FAST        # and the next look is a minute away: a game is on, whatever Kalshi says or doesn't
+assert N.poll(now=NOW) == N.FAST        # and the next look is 20 s away: a game is on, whatever Kalshi says or doesn't
 assert run(N, events=[game("later", "Boston Celtics", "Utah Jazz", F.iso(NOW + 9e4))]) == [] and N.poll(now=NOW) == N.SLOW
 assert run(F) == [] and not F.load_state()["last_ok"]
 assert N.kalshi_props() is None and F.kalshi_markets("KXNBAGAME-26DEC24UTABOS") is None
