@@ -36,7 +36,10 @@ BODY = {"stale-lines/stale_lines.py": 1, "stale-lines/weekly_report.py": 1, "dep
         # the live NBA plays' alerts, in their own Discord channel (Thomas, 2026-12-22): one call to S.post
         "Model/tennis-longshots/nba_live_alerts.py": 1,
         # and their daily results in the same channel (Thomas, 2026-12-23): one call to S.post
-        "Model/tennis-longshots/nba_live_daily.py": 1}
+        "Model/tennis-longshots/nba_live_daily.py": 1,
+        # the daily results graphics' test: fake posts to a stand-in Discord (2026-12-27); the graphics go out through the
+        # two daily results messages above, no new sender
+        "stale-lines/tests/test_results_card.py": 5}
 SENDS = {"post", "put", "patch", "delete"}
 CURL = re.compile(r"(^|[\s/;|&(\"'])(curl|wget)(\.exe)?(\s+[-$\"']|\s+http|\s*$)", re.I)  # run from Python: none may
 
@@ -91,7 +94,15 @@ PAGES, DATA = (".html", ".js", ".ipynb"), (".txt", ".json", ".toml", ".cfg", ".i
 SKIP = (".md", ".csv")
 # A binary file can't be searched, and loading a saved model (pickle) can run code, so each one has to be exactly the file
 # named here (self-audit 2026-12-26). A refitted model comes with its new SHA-256 in the same change.
-PINNED = {"nba-props/frozen/model_for_2027.pkl": "39ee5ad9c3b4baa401d6c4e0c1fbb198f469c329bf390c0a373a3342678e1f18"}
+PINNED = {"nba-props/frozen/model_for_2027.pkl": "39ee5ad9c3b4baa401d6c4e0c1fbb198f469c329bf390c0a373a3342678e1f18",
+          # the daily results graphics' letters and logo (2026-12-27): fonts and a picture, only drawn with, by Pillow
+          "stale-lines/card_assets/archivo-condensed-800.ttf": "3b34a3514e69db1b4708b9e318a1e307468d0ed88b4c140048b7249336539a69",
+          "stale-lines/card_assets/archivo-wide-800.ttf": "868e5fca367b866280d7a1cf66bf5d42c2cb3266f9da23faf2aecabc17e4f7c5",
+          "stale-lines/card_assets/inter-tight-500.ttf": "6b01b683bf46205b7d8bca364fa178e60929c492a1631e1c8da5be360164bf90",
+          "stale-lines/card_assets/inter-tight-600.ttf": "a4ebf4b60b8c803065e1657c5ac0536f1e60977f3565c39a69bb6d06e4768da6",
+          "stale-lines/card_assets/jetbrains-mono-500.ttf": "70889474cf98e401014637aecb3ade3193ff71c910a294e035d5b3b4e3c9d370",
+          "stale-lines/card_assets/jetbrains-mono-700.ttf": "c2bbc5251688720b409e6a11de65dc5d0075c21a6c9b573f5f0925ed1fcd047b",
+          "stale-lines/card_assets/lockup.png": "6a456f80ef0d397c55e392ae12353fa198686a72f0537568e473493cd31049bd"}
 try:   # what is in git: what deploys (a local cache or data folder can't trip it)
     files = os.fsdecode(subprocess.run(["git", "-C", REPO, "ls-files", "-z"], capture_output=True, check=True).stdout).split("\0")
 except (OSError, subprocess.CalledProcessError):
