@@ -3,7 +3,7 @@ A check that stops getting pings alerts Discord (set up on healthchecks.io).
 HC_NFL, HC_TENNIS, HC_KALSHI, HC_STALE are ping URLs in /etc/linesmith.env; a missing one is skipped.
 HC_NFL is the stale-line scanner's alarm since 2026-12-21 (Thomas: "reuse the NFL check"): the scan it was made for is
 off. Since 2026-12-24 it covers the two NBA live logs too. HC_STALE says the same on a check of its own, if one is ever set up."""
-import json, os, time, urllib.request
+import json, os, re, sys, time, urllib.request
 from datetime import datetime, timedelta
 
 R = "/srv/linesmith"
@@ -64,6 +64,26 @@ def live(now):
             note.append(f"{label}: {type(e).__name__}")
     return ok, ", ".join(note)
 
+def channels():
+    """(healthy, note): Discord still knows the webhooks of the two alert channels. With one deleted, every alert was lost
+    with all checks green: only the log said so (self-audit 2026-12-27). A plain GET posts nothing. Only 401 and 404 count
+    (deleted, or its token changed), as does a channel with no address: Discord being slow or down is no fault here."""
+    sys.path += [f"{R}/stale-lines", f"{R}/Model/tennis-longshots"]
+    import nba_live_alerts, stale_lines
+    bad, note = [], "Discord channels known"
+    for name, url in (("alerts", stale_lines.alert_webhook()), ("live alerts", nba_live_alerts.webhook())):
+        if not re.fullmatch(r"https://[^\s/]+/\S+", url or ""):
+            bad.append(f"no Discord channel set up for the {name}")
+            continue
+        try:
+            urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "linesmith-server"}), timeout=10).close()
+        except Exception as e:
+            if getattr(e, "code", None) in (401, 404):
+                bad.append(f"Discord no longer knows the webhook of the {name} (HTTP {e.code})")
+            else:
+                note = "Discord didn't answer"
+    return not bad, "; ".join(bad) or note
+
 # Stale lines: both loops and the odds feed came through in the last 15 minutes
 try:
     stale = scanner(json.load(open(f"{R}/stale-lines/tracking/stale_board.json")).get("status", {}), time.time())
@@ -71,15 +91,20 @@ except Exception as e:
     stale = False, str(e)
 ping("HC_STALE", *stale)
 
-# HC_NFL: the scanner and the NBA live logs are healthy and the dashboard answers. The NFL scan is off (Thomas, 2026-12-20); if it is ever
-# turned back on, its last scan must also have finished in the last hour without an error (scans run every 15 min; a
+try:
+    disc = channels()
+except Exception as e:
+    disc = False, f"Discord channels not checked: {type(e).__name__}"
+
+# HC_NFL: the scanner and the NBA live logs are healthy, Discord knows both alert channels and the dashboard answers. The
+# NFL scan is off (Thomas, 2026-12-20); if it is ever turned back on, its last scan must also have finished in the last hour without an error (scans run every 15 min; a
 # scan stuck behind a hung download keeps the old last_scan and no error).
 try:
     s = get("http://127.0.0.1:8050/api/state")["state"]
     nfl = s.get("off") or (s.get("last_scan") and not s.get("last_error") and minutes_ago(s["last_scan"]) < 60)
     nba = live(time.time())
-    ping("HC_NFL", bool(stale[0] and nba[0] and nfl), f"stale-line scanner: {stale[1]}; {nba[1]}; dashboard answers; NFL scan "
-         + ("off" if s.get("off") else f"last {s.get('last_scan')}"))
+    ping("HC_NFL", bool(stale[0] and nba[0] and disc[0] and nfl), f"stale-line scanner: {stale[1]}; {nba[1]}; {disc[1]}; "
+         "dashboard answers; NFL scan " + ("off" if s.get("off") else f"last {s.get('last_scan')}"))
 except Exception as e:
     ping("HC_NFL", False, f"stale-line scanner: {stale[1]}; dashboard: {e}")
 

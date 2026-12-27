@@ -43,8 +43,9 @@ CURL = re.compile(r"(^|[\s/;|&(\"'])(curl|wget)(\.exe)?(\s+[-$\"']|\s+http|\s*$)
 
 def py_bodies(text):
     """Calls in Python code that send a body: Request(url, data) / urlopen(url, data) in any spelling, any .post /
-    .put / .patch / .delete method, method="POST" (or PUT, PATCH, DELETE) in any case, a body set afterwards
-    (request.data = ...), and curl or wget run as a command."""
+    .put / .patch / .delete method, method="POST" (or PUT, PATCH, DELETE) in any case, a method that is only known when it
+    runs (conn.request(method, ...), self-audit 2026-12-27), a body set afterwards (request.data = ...), and curl or wget
+    run as a command."""
     n = 0
     for node in ast.walk(ast.parse(text.lstrip("\ufeff"))):
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
@@ -57,19 +58,34 @@ def py_bodies(text):
         f = node.func
         name = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
         kws = {k.arg for k in node.keywords}
-        meth = [k.value.value for k in node.keywords if k.arg == "method" and isinstance(k.value, ast.Constant)]
+        meth = [k.value for k in node.keywords if k.arg == "method"]
+        if isinstance(f, ast.Attribute) and name.lower() in ("request", "putrequest") and name != "Request":
+            meth += node.args[:1]
         if ((name in ("Request", "urlopen") and (len(node.args) >= 2 or "data" in kws))
                 or (isinstance(f, ast.Attribute) and name.lower() in SENDS)
-                or any(str(m).lower() in SENDS for m in meth)
+                or any(not isinstance(m, ast.Constant) or str(m.value).lower() in SENDS for m in meth)
                 or (name.lower() in ("request", "putrequest") and node.args and isinstance(node.args[0], ast.Constant)
                     and str(node.args[0].value).lower() in SENDS)):
             n += 1
     return n
 
 
-SHELL_BODY = re.compile(r"\bdata\s*=|\bcurl\b[^\n]*\s(-d|--data\S*|-F|--form|-T|--upload-file|-X\s*(POST|PUT|PATCH|DELETE))\b"
-                        r"|Invoke-(RestMethod|WebRequest)[^\n]*-Method\s+(Post|Put|Patch|Delete)", re.I)
-PAGE_BODY = re.compile(r"\bmethod\s*:\s*['\"`]\s*(post|put|patch|delete)\b|\bsendBeacon\s*\(", re.I)
+SHELL_OLD = re.compile(r"\bdata\s*=|\bcurl\b[^\n]*\s(-d|--data\S*|-F|--form|-T|--upload-file|-X\s*(POST|PUT|PATCH|DELETE))\b"
+                       r"|Invoke-(RestMethod|WebRequest)[^\n]*-Method\s+(Post|Put|Patch|Delete)", re.I)
+# the same with the other spellings: -sSd, -sXPOST, --request POST, --json, wget (self-audit 2026-12-27)
+SHELL_BODY = re.compile(r"\bdata\s*=|\bcurl\b[^\n]*?\s(?:(?:-d|--data\S*|-F|--form|-T|--upload-file|--json)\b"
+                        r"|(?-i:-[A-Za-z]*[dFT])|(?:-[a-z]*X|--request)[\s=]*[\"']?(?:POST|PUT|PATCH|DELETE)\b)"
+                        r"|\bwget\b[^\n]*?\s--(?:post|body|method)"
+                        r"|Invoke-(?:RestMethod|WebRequest)[^\n]*?-Method\s+(?:Post|Put|Patch|Delete)", re.I)
+
+
+def shell_bodies(text):
+    """Requests with a body in a script; one command can go on over several lines. Never fewer than the first pattern saw."""
+    return max(len(SHELL_OLD.findall(text)), len(SHELL_BODY.findall(text.replace("\\\n", " "))))
+
+
+PAGE_BODY = re.compile(r"\bmethod\s*[:=]\s*['\"`]?\s*(post|put|patch|delete)\b|\bsendBeacon\s*\("
+                       r"|\.open\s*\(\s*['\"`]\s*(post|put|patch|delete)\b", re.I)
 PAGES, DATA = (".html", ".js", ".ipynb"), (".txt", ".json", ".toml", ".cfg", ".ini", ".timer")
 # Everything in git is read, whatever its ending (a script needs none), but for write-ups and data, which don't run
 SKIP = (".md", ".csv")
@@ -108,7 +124,7 @@ for rel in sorted(f.replace(os.sep, "/") for f in files if f):
     elif name.endswith(DATA):
         n = 0
     else:                      # shell scripts, services, workflows, and any file without a known ending
-        n = len(SHELL_BODY.findall(text))
+        n = shell_bodies(text)
     if n:
         bodies[rel] = n
 assert checked > 40, checked
@@ -117,15 +133,23 @@ assert bodies == BODY, f"requests with a body: {bodies}; only Discord and the he
 CU = "cur" + "l"  # in pieces, so this file doesn't count as running it
 for probe in ('urllib.request.Request(u, payload)', 'urllib.request.Request(u, data=x)', 'urlopen(u, b"x")',
               's.post(u, json=x)', 'requests.Session().put(u)', 'Request(u, method="post")', 'pool.request("POST", u)',
-              'x.delete(u)', 'r.data = body', 'c.putrequest("POST", u)', f'run(["{CU}", "-X", "POST", u])',
+              'x.delete(u)', 'r.data = body', 'c.putrequest("POST", u)', 'c.request(m, u, b, h)', 'c.putrequest(m, u)',
+              's.request(method=m, url=u)', f'run(["{CU}", "-X", "POST", u])',
               f'run(["/usr/bin/{CU}", u])', f'os.system("{CU} -d a=b https://x")', f'os.system("cd /x && {CU} $URL")', f'run(f"{CU} {{u}} -d x", shell=True)'):
     assert py_bodies(probe) == 1, probe
+assert py_bodies('c.request("GET", u); s.request(method="HEAD", url=u); urllib.request.Request(u)') == 0
 assert py_bodies("x = r.data") == py_bodies(f'"""health.py and {CU} do not ask"""') == 0
-for probe in ("fetch(u,{method:'POST',body:b})", 'fetch(u, {method: "delete"})', "navigator.sendBeacon(u, b)"):
+for probe in ("fetch(u,{method:'POST',body:b})", 'fetch(u, {method: "delete"})', "navigator.sendBeacon(u, b)",
+              "x.open('POST', u)", '<form action="https://x" method="post">', "<form method=POST>"):
     assert PAGE_BODY.search(probe), probe
 for probe in (f"{CU} -d a=b https://x", f"{CU} -sS -X POST https://x", f"{CU} --data-binary @f https://x",
-              "Invoke-RestMethod -Uri $u -Method Post"):
-    assert SHELL_BODY.search(probe), probe
+              "Invoke-RestMethod -Uri $u -Method Post", f"{CU} -sSd a=b https://x", f"{CU} -sXPOST https://x",
+              f"{CU} --request POST https://x", f"{CU} --json '{{}}' https://x", f"{CU} -Fa=b https://x",
+              "wg" + "et --post-file=f https://x"):
+    assert shell_bodies(probe) == 1, probe
+assert shell_bodies(f"{CU} -fsSL -o out --max-time 5 https://x; {CU} -X GET https://x") == 0
+assert shell_bodies(f"{CU} -s \\\n  -d a=b https://x") == 1            # on two lines
+assert shell_bodies(f"{CU} -d a=b https://x \\\n ; {CU} -sSd x=y https://y") == 2
 assert not LOGIN.search("/usr/bin/loginctl /run/systemd/logind") and LOGIN.search('KB + "/login"')
 for gone in ("pmus_stream.py", "tennis_retire_log.py"):
     assert not os.path.exists(os.path.join(HERE, gone)), gone

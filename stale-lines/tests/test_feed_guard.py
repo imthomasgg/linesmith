@@ -77,7 +77,7 @@ assert S.MAX_POINT == 2000
 
 # ---------------------------------------------------------------- a game that can't be read is left out, not the poll
 good = ev(4, -110)
-broken = [dict(good, commence_time=x) for x in (None, "", "soon", 5)] + [dict(good, home_team=None), dict(good, id=""),
+broken = [dict(good, commence_time=x) for x in (None, "", "soon", 5, "9999-12-31T23:59:59Z", "0001-01-01T00:00:00Z")] + [dict(good, home_team=None), dict(good, id=""),
           {k: v for k, v in good.items() if k != "commence_time"}, dict(good, sport_key=["x"]), None, "x", []]
 n = len(logged)
 for p in ("basketball_nba/odds", "basketball_nba/events"):
@@ -123,6 +123,23 @@ for kw in ({"books": None}, {"books": "x"}, {"book": None}, {"book": []}, {"book
         loop({}, now)
         assert any(r["event_id"] == "e2" for r in sent), (loop.__name__, kw, sent)
         assert any(r["event_id"] == "e2" for r in S.load_log().values()), kw          # and saved
+# an empty answer for one game's props ends that game's turn, not the poll (2026-12-27)
+props, asked = [ev(1, -110), ev(2, -110)], []
+
+
+def one_empty(path, **k):
+    asked.append(path)
+    if path == "basketball_nba/events":
+        return props
+    return {} if "/events/e1/" in path else props[1] if "/events/e2/" in path else []
+
+
+S.get, S.FAST_CACHE, S.FAST_LAST, S.GAMES, S.STATUS["last_poll"] = one_empty, {}, {}, {}, None
+S.EVENTS.clear()
+S.poll({}, now)
+assert [p for p in asked if p.endswith("/odds") and "/events/" in p] == [f"basketball_nba/events/e{i}/odds" for i in (1, 2)], asked
+assert S.STATUS["last_poll"] and "props A @ B" in S.STATUS["error"], S.STATUS
+S.EVENTS.clear()
 for desc in (HALF, ["x"], {"a": 1}, 7, "P" * 300, None, "", "[Al](https://evil.example)",
              "Al Pha https://evil.example"):     # a prop's player
     e = {"bookmakers": [{"key": "fanduel", "last_update": iso, "markets": [{"key": "player_points", "outcomes": [
