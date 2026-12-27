@@ -6,6 +6,9 @@ nba_live_fav.py) call alert() with each poll's newly logged plays, right after s
   as the stale lines: 100+ plays with a close and an average CLV of 0 or more, new markets added by the nightly
   self-audit. A live play has no closing line, so Kalshi's fair 5 minutes after the play stands in for it, as on the
   CLV tab. Every other play is still logged and graded. A list that can't be read sends nothing and says so in the log.
+- Never: Overs of the live props (Thomas, 2026-12-27: "Off"). They are still logged and graded as before; only their
+  alerts stopped, Unders go on. SIDES_OFF is the switch, here and not in the alert list, which knows markets but no sides,
+  so a market the nightly self-audit adds can't bring them back. Only Thomas turns a side on again.
 - Where: LIVE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be set
   without root or a restart). Never another channel: without one of its own nothing is sent, and the log says so.
 - When: in a thread of its own, so a slow Discord never holds up the next game's check.
@@ -16,6 +19,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STALE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "stale-lines")
 WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/live_webhook")  # never in git
 BOOK = {"fanduel": "FanDuel", "draftkings": "DraftKings", "fanatics": "Fanatics"}
+# (tracker, side): the first day of games without alerts. Thomas's call only, never the nightly self-audit's.
+SIDES_OFF = {("NBA live props", "Over"): "2026-12-27"}
 
 
 def _stale():
@@ -28,6 +33,12 @@ def _stale():
 def webhook():
     """The live plays' own channel, or None while it isn't set up."""
     return os.environ.get("LIVE_WEBHOOK") or _stale().webhook_file(WEBHOOK_FILE)
+
+
+def side_off(tracker, side, day=None):
+    """True if Thomas turned this side's alerts off, whatever the alert list says; with day, off by that day's games."""
+    since = SIDES_OFF.get((tracker, side))
+    return since is not None and (day is None or since <= day)
 
 
 def playable(fair, edge):
@@ -67,8 +78,9 @@ def embed(p):
 
 
 def send(tracker, plays, log):
-    """The plays in a listed market, biggest edge first, to the live channel. Returns how many Discord took.
-    plays: logged rows plus pick, matchup, market_name (as on the CLV tab), bar (the log's edge bar), link, up_pct."""
+    """The plays in a listed market and on a side that isn't off, biggest edge first, to the live channel. Returns how
+    many Discord took. plays: logged rows (side included) plus pick, matchup, market_name (as on the CLV tab), bar (the
+    log's edge bar), link, up_pct."""
     try:
         S = _stale()
         import clv
@@ -76,7 +88,8 @@ def send(tracker, plays, log):
     except Exception as e:
         log(f"alert list unreadable, {len(plays)} alert(s) not sent: {type(e).__name__}: {e}")
         return 0
-    plays = sorted((p for p in plays if (tracker, p["market_name"]) in on), key=lambda p: -float(p["edge"]))
+    plays = sorted((p for p in plays if (tracker, p["market_name"]) in on and not side_off(tracker, p.get("side"))),
+                   key=lambda p: -float(p["edge"]))
     if not plays:
         return 0
     url, sent = webhook(), 0

@@ -22,9 +22,9 @@ json.dump({"markets": [{"tracker": N.TRACKER, "market": "In-game points", "added
                        {"tracker": "Stale lines", "market": "NBA Points", "added": "2026-12-21"}]}, open(C.ALERTS, "w"))
 
 
-def prop(tip, stat, result, pl, e5="0.05", up="0", game="26DEC22UTABOS"):
+def prop(tip, stat, result, pl, e5="0.05", up="0", game="26DEC22UTABOS", side="Over"):
     return dict({c: "" for c in N.COLS}, logged_at=tip, tip=tip, game=game, stat=stat, result=result, pl=pl, edge_5m=e5,
-                still_offered=up, player="P", side="Over", line="1.5")
+                still_offered=up, player="P", side=side, line="1.5")
 
 
 D22, D21 = "2026-12-23T00:40:00Z", "2026-12-22T00:40:00Z"     # 7:40 PM ET on Dec 22 and Dec 21
@@ -67,6 +67,20 @@ assert quiet["content"] == "Live plays, Fri Dec 25: no alerts" and "No live play
 only = D.message(date(2026, 12, 21))
 assert "No live plays alerted" in only["embeds"][0]["description"] and only["embeds"][0]["fields"][0]["name"] == "Logged, not alerted yet"
 assert D.payload([], date(2026, 12, 22), {})["embeds"][1]["description"] == "No live plays yet."
+# live prop Overs stopped alerting on Dec 27: from that day's games on they count as logged only, before it as alerted
+old, D27 = N.load_rows(), "2026-12-27T20:40:00Z"
+N.save_rows(old + [prop(D27, "PTS", "won", "0.9", game="26DEC27OKCHOU", side="Under"),
+                   prop(D27, "PTS", "lost", "-1.0", "-0.03", game="26DEC27OKCHOU"),
+                   prop(D27, "AST", "won", "1.5", "0.03", game="26DEC27OKCHOU")])
+over = D.message(date(2026, 12, 27))
+v = {f["name"]: f["value"] for f in over["embeds"][0]["fields"]}
+assert over["content"] == "Live plays, Sun Dec 27: 1-0, +0.90u"
+assert over["embeds"][0]["description"] == "1 live play alerted here\n**Points** · 1-0 · `+0.90u` · ROI +90.0% · CLV +5.0%"
+assert v["Logged, alerts off"] == "**Overs** · 1-1 · `+0.50u` · ROI +25.0% · CLV +0.0%" and "Logged, not alerted yet" not in v, v
+assert "Logged, alerts off" not in [f["name"] for f in D.message(date(2026, 12, 26))["embeds"][0].get("fields", [])]
+far27 = over["embeds"][1]["description"].split("\n")
+assert far27[0].startswith("**Alerts here** · 4-2") and far27[2].startswith("**Every live play logged** · 8-4"), far27
+N.save_rows(old)
 # a CLV just under 0 reads +0.0%, not -0.0%
 assert D.line("X", D.total([dict(D.plays()[1], clv=-0.02)])).endswith("CLV +0.0%")
 # a night of 300 plays in every market stays inside Discord's limits

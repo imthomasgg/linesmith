@@ -30,9 +30,9 @@ hook, logged = [], []
 S.post = lambda url, m, what="": hook.append((url, m)) or True
 
 
-def play(player, stat, edge=0.122, american=120, fair=0.51, **kw):
+def play(player, stat, edge=0.122, american=120, fair=0.51, side="Under", **kw):
     return dict({"logged_at": "2026-12-19T01:00:00Z", "min_in": 20, "book": "fanduel", "american": american,
-                 "kalshi_fair": fair, "edge": edge, "pick": f"{player} Over 24.5 {N.STAT_NAMES[stat]}",
+                 "kalshi_fair": fair, "edge": edge, "side": side, "pick": f"{player} {side} 24.5 {N.STAT_NAMES[stat]}",
                  "matchup": "UTA @ BOS", "market_name": N.market_name(stat), "bar": N.EDGE, "up_pct": 30,
                  "link": "https://sportsbook.fanduel.com/addToBetslip?marketId=1&selectionId=2"}, **kw)
 
@@ -49,11 +49,11 @@ assert C.live_channel() is True
 assert A.send(N.TRACKER, batch, logged.append) == 2 and logged[-1] == "sent 2 of 2 alert(s) to Discord"
 assert len(hook) == 1 and hook[0][0] == "https://hook.example/live", hook
 m = hook.pop()[1]
-assert m["content"] == ("2 live plays: Cy Over 24.5 threes +120 at FanDuel · edge +20.0% | "
-                        "Al Over 24.5 points +120 at FanDuel · edge +12.2%"), m["content"]
+assert m["content"] == ("2 live plays: Cy Under 24.5 threes +120 at FanDuel · edge +20.0% | "
+                        "Al Under 24.5 points +120 at FanDuel · edge +12.2%"), m["content"]
 e = m["embeds"][1]
 v = {f["name"]: f["value"] for f in e["fields"]}
-assert e["title"] == "Al Over 24.5 points   +120" and e["author"]["name"] == "NBA live · In-game points · 20 min after tip", e
+assert e["title"] == "Al Under 24.5 points   +120" and e["author"]["name"] == "NBA live · In-game points · 20 min after tip", e
 assert v == {"Edge": "`+12.2%`", "Playable to": "`+116`", "Kalshi fair": "`-104` (51.0%)",
              "Act fast": "Only 30% of these are still up a minute later. Skip it if the price is worse than playable to."}, v
 assert e["url"].startswith("https://sportsbook.fanduel.com/") and "Open bet slip" in e["description"] and "UTA @ BOS" in e["description"]
@@ -64,8 +64,25 @@ assert hook == []
 # one play; a link Discord wouldn't take is left out; no "still up" figure yet
 A.send(N.TRACKER, [play("Al", "PTS", american=-150, fair=0.7, link="https://sportsbook.fanduel.com/{state}/a", up_pct=None)], logged.append)
 m = hook.pop()[1]
-assert m["content"] == "Live: Al Over 24.5 points -150 at FanDuel · edge +12.2%" and "url" not in m["embeds"][0], m
+assert m["content"] == "Live: Al Under 24.5 points -150 at FanDuel · edge +12.2%" and "url" not in m["embeds"][0], m
 assert m["embeds"][0]["fields"][3]["value"].startswith("Skip it") and "bet slip" not in m["embeds"][0]["description"]
+# Overs of the live props never alert (Thomas, 2026-12-27: "Off"); Unders do, and so does every other log
+assert A.SIDES_OFF == {(N.TRACKER, "Over"): "2026-12-27"}
+overs = [play("Al", "PTS", side="Over"), play("Cy", "3PM", 0.9, side="Over")]
+assert A.send(N.TRACKER, overs, logged.append) == 0 and hook == []
+assert A.send(N.TRACKER, overs + [play("Ed", "PTS")], logged.append) == 1
+assert hook.pop()[1]["content"] == "Live: Ed Under 24.5 points +120 at FanDuel · edge +12.2%" and hook == []
+# the nightly self-audit adding a market, even every market, doesn't turn them back on: its list knows no sides
+put([(N.TRACKER, "In-game points")])
+new = C.add_alerts([{"tracker": N.TRACKER, "market": N.market_name(s), "added": "2026-12-28", "with_close": 500, "clv": 9.0}
+                    for s in N.SERIES])
+assert len(new) == 3 and {(N.TRACKER, N.market_name(s)) for s in N.SERIES} <= C.alerting()
+every = [play("Al", s, side=side) for s in N.SERIES for side in ("Over", "Under")]
+assert A.send(N.TRACKER, every, logged.append) == 4
+assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") == 4 and hook == [], c
+put([(F.TRACKER, F.MARKET)])
+assert A.send(F.TRACKER, [dict(play("BOS", "PTS"), market_name=F.MARKET, side="Over")], logged.append) == 1 and hook.pop()
+assert C.sides_off() == [{"tracker": N.TRACKER, "side": "Over", "since": "2026-12-27"}]
 # an unreadable list sends nothing, never every market
 with open(C.ALERTS, "w") as f:
     f.write("{nope")
