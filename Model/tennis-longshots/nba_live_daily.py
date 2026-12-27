@@ -11,6 +11,8 @@ Runs as one thread inside the dashboard (start()). Read-only: it reads the two l
   logged but not alerted yet. 1 unit a play at the logged price.
 - Second card, so far: every alert, the ones still up a minute later, and every live play logged, with a 95% range on
   the ROI of the last (nba_live_props.roi_band: one game counts once).
+- The props' second log (nba_live_props.py, SECOND LOG: a bet at FanDuel or DraftKings that Fanatics had taken in the log)
+  counts among the alerts, because it was one, and never among the plays logged.
 - CLV: Kalshi's fair 5 minutes after the play times our price, minus 1, voids left out, as on the CLV tab.
 `python nba_live_daily.py [--day YYYY-MM-DD]` prints the message without sending it."""
 import json, os, sys, threading, time, traceback
@@ -27,15 +29,19 @@ FOOTER = {"text": "linesmith · live plays · paper"}
 
 def plays():
     """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), side (props only), book, day,
-    game, result, pl, clv (%, None without one) and up (still up at the next check)."""
+    game, result, pl, clv (%, None without one), up (still up at the next check) and second (from the second log)."""
     out = []
-    for tracker, rows, market, game in ((N.TRACKER, N.load_rows(), lambda r: N.market_name(r["stat"]), lambda r: r["game"]),
-                                        (F.TRACKER, F.load_rows(), lambda r: F.MARKET, lambda r: r["event"].split("-")[-1])):
+    prop = lambda r: N.market_name(r["stat"]), lambda r: r["game"]
+    fav = lambda r: F.MARKET, lambda r: r["event"].split("-")[-1]
+    logs = [(N.TRACKER, N.load_rows(), prop, False), (F.TRACKER, F.load_rows(), fav, False),
+            (N.TRACKER, N.load_rows(N.second_csv()), prop, True)]
+    for tracker, rows, (market, game), second in logs:
         for r in rows:
             e = N._num(r["edge_5m"])
             out.append({"tracker": tracker, "market": market(r), "side": r.get("side", ""), "book": r["book"],
                         "day": F.day_of(r), "game": game(r), "result": r["result"], "pl": r["pl"],
-                        "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1"})
+                        "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1",
+                        "second": second})
     return out
 
 
@@ -65,8 +71,9 @@ def payload(ps, day, added, need=100):
     ps = [p for p in ps if p["day"] and p["day"] <= iso]
     off = lambda p: A.alerts_off(p["tracker"], p["side"], p["book"], p["day"])
     on = lambda p: added.get((p["tracker"], p["market"]), "9999") <= p["day"] and not off(p)
-    alerted, today = [p for p in ps if on(p)], [p for p in ps if p["day"] == iso]
-    sent, muted = [p for p in today if on(p)], [p for p in today if off(p)]
+    alerted, ps = [p for p in ps if on(p)], [p for p in ps if not p["second"]]
+    today = [p for p in ps if p["day"] == iso]
+    sent, muted = [p for p in alerted if p["day"] == iso], [p for p in today if off(p)]
     rest = [p for p in today if not on(p) and not off(p)]
     t, name = total(sent), lambda m: m.replace("In-game ", "").capitalize()
     of = lambda xs, k: [p for p in xs if (p["tracker"], p["market"]) == k]
