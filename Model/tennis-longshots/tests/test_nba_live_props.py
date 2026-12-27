@@ -117,7 +117,7 @@ def fake_http(url, want_headers=False):
 
 N.http = fake_http
 w = N.poll(now=state["now"])
-assert w == N.FAST, w
+assert w == 16, w                                                # FanDuel's last update was 10 s ago: next scan at 26 s
 rows = N.load_rows()
 # Tatum Over 24.5: fair 0.51; FD +120 = +12.2%, DK +110 = +7.1% -> FanDuel. Tatum Under: 0.49 x 1.667 = -18%.
 # Kessler Under 9.5: fair 1 - 0.62 = 0.38; FD +150 = -5%, DK +175 = +4.5% -> nothing. Over: 0.62 x 1.526 = -5%.
@@ -232,7 +232,7 @@ N.save_rows(keep)
 
 # ---- the live check (Thomas, 2026-12-26): Kalshi's listing can be 15 s old, so its order book has the last word
 assert v["med_edge"] == 12.2, v["med_edge"]                      # the 350 bets above are all +12.2%
-N.save_rows([]); state["open"], state["res"] = True, {}; N.save_state(dict(N.load_state(), used_month=0))
+N.save_rows([]); state["open"], state["res"] = True, {}; N.save_state(dict(N.load_state(), used_month=0)); N.MEM.clear()
 state["kal"] = {PT: (0.50, 0.52), RB: (0.60, 0.64)}; state["now"] = tip + 1200
 state["fd"] = {"pts": (120, -150, 10), "reb": (-190, 150, 20)}; state["dk"] = {"pts": (110, -140, 5), "reb": (-240, 195, 10)}
 n = len(sent)
@@ -281,15 +281,17 @@ for am, n_ in ((30000, 0), (901, 0), (900, 1), (400, 1)):
     assert [x["side"] for x in c] == ["Under"] * n_, (am, c)
 state["live"] = {}; N.save_rows(keep)
 
-# monthly cap: this log pauses once it has used 160,000 credits in the month, and starts again next month
-st = N.load_state(); st["used_month"] = N.MONTH_CAP; N.save_state(st)
+# no monthly cap any more (Thomas, 2026-12-27): 160,000 credits used in the month no longer pause the log
+st = N.load_state(); st["used_month"] = 500000; N.save_state(st)
 state["open"] = True; state["res"] = {}; state["now"] = tip + 1800
 n = sum("/odds?" in u for u in calls)
-assert N.poll(now=state["now"]) == N.SLOW and sum("/odds?" in u for u in calls) == n
-assert N.view()["stopped"].startswith("paused")
-st = N.load_state(); st["month"] = "2026-11"; N.save_state(st)
+N.MEM.clear()
 N.poll(now=state["now"])
-assert sum("/odds?" in u for u in calls) == n + 1 and N.load_state()["used_month"] == 4
+assert sum("/odds?" in u for u in calls) == n + 1 and N.load_state()["used_month"] == 500004
+assert N.view()["stopped"] == "" and N.view()["used_month"] == 500004 and "month_cap" not in N.view()
+st = N.load_state(); st["month"] = "2026-11"; N.save_state(st)   # the count still starts over with the month
+state["now"] += 60; N.poll(now=state["now"])
+assert N.load_state()["used_month"] == 4
 
 # credit guard: under 100,000 left on the key stops every Odds API call
 state["remaining"] = "99999"; state["now"] += 60
@@ -302,6 +304,6 @@ assert N.load_state()["stopped"].startswith("credit guard") and not N.view()["ru
 state["remaining"], n = "199999", len(calls)
 assert N.poll(now=state["now"] + 60) == N.SLOW and N.load_state()["stopped"] and not any("/odds?" in u for u in calls[n:])
 state["remaining"], n = "200000", len(calls)
-assert N.poll(now=state["now"] + 60) == N.FAST and N.load_state()["stopped"] == "" and sum("/odds?" in u for u in calls[n:]) == 1
+assert N.poll(now=state["now"] + 60) <= 27 and N.load_state()["stopped"] == "" and sum("/odds?" in u for u in calls[n:]) == 1
 assert "credits are back, 200000 left" in open(N.LOG, encoding="utf-8").read()
 print("ok")

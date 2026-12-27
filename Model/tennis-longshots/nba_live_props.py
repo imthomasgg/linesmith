@@ -12,8 +12,9 @@ negative, and a historical quote may not have been bettable. This log is the rea
 RULE (locked 2026-12-18, do not tune):
 - Games come from the Odds API events list (free). Live = 10+ min after its commence_time and Kalshi still has
   open prop markets for the game.
-- While a game is live, one Odds API call a minute for that game: player_points, player_rebounds,
-  player_assists, player_threes (main lines), us, nine named books = 4 credits a call. Every 10 min otherwise.
+- While a game is live, one Odds API call a minute for that game (every 20 s since 2026-12-27, SCAN SPEED below):
+  player_points, player_rebounds, player_assists, player_threes (main lines), us, nine named books = 4 credits a call.
+  Every 10 min otherwise.
 - Kalshi fair for "player N+" (series KXNBAPTS / KXNBAREB / KXNBAAST / KXNBA3PT) = mid of the best yes bid and
   ask when both exist and the spread is 4c or less. Over the book line L uses the Kalshi market whose strike
   is exactly L (25+ = Over 24.5); Under uses 1 - mid. No Kalshi market on that exact line = skip.
@@ -33,8 +34,23 @@ PASS BAR (locked 2026-12-18):
 - A pass means the edge looks real and takeable on paper; real money is Thomas's call after that. ROI below 0
   at the checkpoint means stop.
 - Credit guards: stop polling if the key drops under 100,000 credits (since 2026-12-25, Thomas: and start again by
-  itself once it is back at 200,000 or more, nba_live_fav.resumed()), and pause for the rest of the month once
-  this log has used 160,000 credits in it (the plan is about 130,000 a month).
+  itself once it is back at 200,000 or more, nba_live_fav.resumed()). Its own cap of 160,000 credits a month is gone
+  since 2026-12-27 (Thomas, below).
+
+SCAN SPEED (Thomas, 2026-12-27: "Change it to 20 seconds, line it up with FanDuel updates, and remove the 160k cap"):
+- Each live game has its own schedule (next_scan()): about every 20 s on average, never more than 27 s apart, placed so
+  that one scan lands just after each expected FanDuel update. In the 59 games saved Dec 18 to 25 the feed re-read
+  FanDuel's live props every 66 to 84 s (half of the time 69 to 77, 7% of the updates skipped), DraftKings' about every 40 s
+  and Fanatics' about every 76 s, at another moment for every game. So after a FanDuel update a game is scanned 26 and
+  50 s later (DraftKings, Fanatics) and then from 75 s on every 6 to 8 s until the next one is seen. Played against
+  the 67 games saved by Dec 26, a new FanDuel price is seen 5 s after its time stamp on average, 95% within 10 s (30 s and 17% with
+  a scan a minute, 11 s and 49% with one every 20 s at any moment).
+- About 1,730 credits a game (581 before), 400,000 a month. There is no monthly cap; the credit guards above still hold.
+- Plays logged from SPEED_SINCE on come from these scans, the earlier ones from one scan a minute: view()'s by_speed
+  and the page keep the two apart. More scans find more plays, and the Jan 8 checkpoint counts both kinds.
+- "The next poll" of a bet is still about a minute later: the first scan 50 s or more after it whose quote of that book
+  was re-read since, or the first after 2 minutes. Without the re-read a bet logged right after an update would be
+  checked against the same reading.
 
 DEAD BETS (Thomas, 2026-12-26: "is there a way to filter other dead bets like that +30000"), two checks from that day on:
 - Live check: Kalshi's market listing comes from a cache up to 15 s old, so a play found with it is priced again on
@@ -54,6 +70,7 @@ the logged price. It is what someone a minute behind the log could have had. "ne
 found for every bet (nba_live_fav.next_check); a quote too old to tell is left out of the second record. Reporting
 only: the rule, the log and the pass bar above are unchanged and still count every bet."""
 import csv, gzip, json, math, os, re, statistics, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import nba_live_alerts as A
@@ -81,7 +98,12 @@ OTHERS = ["betmgm", "williamhill_us", "espnbet", "hardrockbet", "betrivers", "no
 EDGE, MAX_AGE, MAX_SPREAD, LIVE_AFTER = 0.10, 60, 0.04, 600
 FAIR_LO, FAIR_HI = 0.20, 0.80
 MAX_DEC = 10  # +900: a longer price means the book gives the bet under 10%, so with Kalshi at 20%+ one of them is out of date
-FAST, SLOW, MIN_CREDITS, MONTH_CAP = 60, 600, 100000, 160000
+FAST, SLOW, MIN_CREDITS = 20, 600, 100000
+FD_SCANS, SCAN_GAP = (26, 50, 75, 81, 88, 96), 4   # seconds after a FanDuel update a game is scanned; never closer than the gap
+EVENTS_EVERY, KALSHI_EVERY = 60, 5   # the list of games and Kalshi's listing are read again after this long
+CHECK_AFTER, CHECK_BY = 50, 120      # "the next poll" of a bet, seconds after it (docstring, SCAN SPEED)
+SPEED_SINCE = "2026-12-27T18:00:00Z"  # plays logged before this come from one scan a minute
+TRIES, TIMEOUT = 2, 10               # a pull that hangs holds up every game's next scan: asked again at the next one
 CHECKPOINT = "2027-01-08"
 BAR = {"settled": 500, "roi": 0.0, "edge_5m": 3.0, "still_offered": 50}
 COLS = ["logged_at", "game", "tip", "min_in", "player", "stat", "side", "line", "market", "book", "american",
@@ -97,11 +119,13 @@ def log(s):
 
 
 def http(url, want_headers=False):
-    for i in range(4):
+    for i in range(TRIES):
+        if i:
+            time.sleep(3)
         try:
             req = urllib.request.Request(url, headers={"Accept": "application/json", "Accept-Encoding": "gzip",
                                                        "User-Agent": "linesmith-paper"})
-            with urllib.request.urlopen(req, timeout=30) as r:
+            with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
                 raw = r.read()
                 if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
                     raw = gzip.decompress(raw)
@@ -109,12 +133,12 @@ def http(url, want_headers=False):
                 return (body, dict(r.headers)) if want_headers else body
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
-                time.sleep(5 * (i + 1)); continue
+                continue
             log(f"HTTP {e.code} {url.split('?')[0]}"); break
         except Exception as e:
-            log(re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", f"{type(e).__name__}: {e} {url.split('?')[0]}")); time.sleep(3)  # no key in logs
+            log(re.sub(r"apiKey=[^&\s'\"]*", "apiKey=***", f"{type(e).__name__}: {e} {url.split('?')[0]}"))  # no key in logs
     else:  # busy or unreachable every time: say so, or a feed that is down leaves no trace (self-audit 2026-12-21)
-        log(f"gave up after 4 tries {url.split('?')[0]}")
+        log(f"gave up after {TRIES} tries {url.split('?')[0]}")
     return (None, {}) if want_headers else None
 
 
@@ -333,11 +357,11 @@ def _quote(m):
 
 
 def kalshi_props():
-    """Every open Kalshi NBA prop market: {game: {(stat, player key, strike): quote}}. Four listings a poll. None when
-    Kalshi answered none of them."""
-    out, up = {}, False
-    for series, stat in STATS.values():
-        cur = ""
+    """Every open Kalshi NBA prop market: {game: {(stat, player key, strike): quote}}. Four listings, asked side by side.
+    None when Kalshi answered none of them."""
+    def listing(of):
+        series, stat = of
+        got, up, cur = [], False, ""
         for _ in range(5):
             d = http(f"{KALSHI}/markets?series_ticker={series}&status=open&limit=1000" + (f"&cursor={cur}" if cur else ""))
             mk = F.listed(d)
@@ -348,10 +372,18 @@ def kalshi_props():
                 parts = str(m.get("event_ticker") or "").split("-")
                 if strike is None or not name or len(parts) < 2 or m.get("strike_type", "greater") != "greater":
                     continue
-                out.setdefault(parts[1], {})[(stat, norm(name), strike)] = _quote(m)
+                got.append((parts[1], (stat, norm(name), strike), _quote(m)))
             cur = d.get("cursor") if isinstance(d, dict) else ""
             if not cur:
                 break
+        return up, got
+
+    out, up = {}, False
+    with ThreadPoolExecutor(4) as ex:
+        for answered, got in ex.map(listing, STATS.values()):
+            up = up or answered
+            for game, key, quote in got:
+                out.setdefault(game, {})[key] = quote
     return out if up else None
 
 
@@ -438,26 +470,56 @@ def _credits(st, hdr, now):
         st["stopped"] = f"credit guard: {st['credits']:.0f} left"; log(st["stopped"])
 
 
+MEM = {}   # kept between scans, never saved: a restart scans every live game at once and starts over
+
+
+def fd_update(book, now):
+    """When the feed last read FanDuel's prices in this answer (its newest last_update), or None without one."""
+    ages = [q[1] for v in book.values() for q in v["q"].get("fanduel", {}).values() if q[1] is not None]
+    return now - min(ages) if ages else None
+
+
+def next_scan(fd, now):
+    """When to scan a game again, from its last FanDuel update: the next of FD_SCANS, every FAST seconds when there is
+    none or the next update is long overdue (docstring, SCAN SPEED)."""
+    return next((fd + s for s in FD_SCANS if fd + s >= now + SCAN_GAP), now + FAST) if fd is not None else now + FAST
+
+
+def reread(r, age, now):
+    """True when a quote this old at `now` was read by the feed after the one bet r was logged at."""
+    return age is not None and (r["quote_age_s"] == "" or now - age > ts(r["logged_at"]) - float(r["quote_age_s"]) + 3)
+
+
 def poll(now=None):
-    """Events list (free) + Kalshi prop quotes + one Odds API call per live game. Returns seconds to the next poll."""
+    """The events list (free) + Kalshi prop quotes + one Odds API call per live game whose next scan is due. Returns
+    seconds to the next poll. now: the time to use, for the tests."""
+    clock = time.time if now is None else lambda at=now: at
     st = load_state()
     if st.get("stopped") and not F.resumed(st, http, log):  # credit guard hit: no paid Odds API calls, open bets still
                                                             # settle (Kalshi, free)
         rows = load_rows()
-        if settle(rows, st, now or time.time()):
+        if settle(rows, st, clock()):
             save_rows(rows)
         save_state(st)
         return SLOW
     k = odds_key()
     if not k:
         log("no ODDS_API_KEY"); return SLOW
-    evs, hdr = http(f"{EVENTS}?{urllib.parse.urlencode({'apiKey': k})}", want_headers=True)
-    now = now or time.time()
+    ask = not MEM.get("events") or clock() - MEM["events_asked"] >= EVENTS_EVERY
+    evs, hdr = http(f"{EVENTS}?{urllib.parse.urlencode({'apiKey': k})}", want_headers=True) if ask else (None, {})
+    now = clock()
     st.setdefault("last_ok", st.get("last_poll") or 0)  # a state file from before last_ok: its last poll came through
     st["polls"] = st.get("polls", 0) + 1; st["last_poll"] = now
     _credits(st, hdr, now)
     save_state(st)
-    evs = A._stale().usable(evs, "basketball_nba/events")  # without the games that won't read
+    if ask:
+        evs = A._stale().usable(evs, "basketball_nba/events")  # without the games that won't read
+        MEM["events_asked"] = now
+        if evs is not None:
+            MEM["events"], MEM["events_at"] = evs, now
+        elif now - MEM.get("events_at", 0) > SLOW:  # a miss or two: the games on are still the games on
+            MEM["events"] = None
+    evs = MEM.get("events")
     if evs is None:
         return FAST
     rows = load_rows()
@@ -471,38 +533,51 @@ def poll(now=None):
             home, away = CODE.get(nick(e["home_team"])), CODE.get(nick(e["away_team"]))
             if home and away:
                 live.append((e["id"], game_key(away, home, tip), tip))
-    waiting = [r for r in rows if r["kalshi_fair_5m"] == "" and now >= ts(r["logged_at"]) + 300]
-    kal = kalshi_props() if live or waiting else {}
+    # plan: {event id: time of its next scan}; got: {event id: did its last paid pull answer}
+    plan, got = MEM.setdefault("plan", {}), MEM.setdefault("got", {})
+    look = now - MEM.get("looked", 0) >= FAST - 1  # open bets: no need at every scan of every game
+    waiting = [r for r in rows if look and r["kalshi_fair_5m"] == "" and now >= ts(r["logged_at"]) + 300]
+    due = [x for x in live if plan.get(x[0], 0) <= now + 1]
+    if (due or waiting) and now - MEM.get("kalshi_at", 0) >= KALSHI_EVERY:
+        MEM["kalshi"], MEM["kalshi_at"] = kalshi_props(), clock()
+    kal = MEM.get("kalshi") if live or waiting else {}
     missed, kal = kal is None, kal or {}
-    asked = answered = 0  # paid pulls: one game's 404 is nothing, all of them failing is
-    capped = st.get("used_month", 0) >= MONTH_CAP
-    any_live = False
-    for eid, game, tip in live:
-        kg = kal.get(game)
-        if not kg:
-            continue          # Kalshi has closed every prop market: the game is over (or was never listed)
-        any_live = True
-        if capped or st.get("stopped"):
-            continue
+    on = [x for x in live if kal.get(x[1])]  # Kalshi has closed every prop market of the others: over (or never listed)
+    if not missed:
+        for of in (plan, got):
+            for eid in set(of) - {x[0] for x in on}:
+                del of[eid]
+
+    def pull(x):
         q = urllib.parse.urlencode({"apiKey": k, "regions": "us", "markets": ",".join(STATS), "oddsFormat": "american",
                                     "bookmakers": ",".join(BOOKS + OTHERS), "includeLinks": "true"})
-        d, hdr = http(f"{EVENTS}/{eid}/odds?{q}", want_headers=True)
+        return *http(f"{EVENTS}/{x[0]}/odds?{q}", want_headers=True), clock()
+
+    due = [] if st.get("stopped") else [x for x in on if x in due]
+    with ThreadPoolExecutor(4) as ex:
+        answers = list(ex.map(pull, due))
+    for (eid, _, _), (d, hdr, now) in zip(due, answers):
         _credits(st, hdr, now)
-        save_state(st)  # credits spent are counted even if something below fails: the monthly cap goes by them
-        asked, answered = asked + 1, answered + (d is not None)
+        plan[eid], got[eid] = now + FAST, d is not None
+    if due:
+        save_state(st)  # credits spent are counted even if something below fails
+    for (eid, game, tip), (d, _, now) in zip(due, answers):
         if d is None:
             continue
-        book = parse_book(d, now)
+        kg, book = kal[game], parse_book(d, now)
+        plan[eid] = next_scan(fd_update(book, now), now)
         try:
             archive(now, game, tip, book, kg)
         except Exception as e:
             log(f"archive error: {type(e).__name__}: {e}")
         # the next poll after a bet: is the same book still offering the line at the same price or better?
         for r in rows:
-            if r["game"] != game or r["next_poll_at"] != "" or now < ts(r["logged_at"]) + 45:
+            if r["game"] != game or r["next_poll_at"] != "" or now < ts(r["logged_at"]) + CHECK_AFTER:
                 continue
             v = book.get((r["stat"], norm(r["player"]), float(r["line"])))
             nq = ((v or {}).get("q", {}).get(r["book"]) or {}).get(r["side"])
+            if nq and now < ts(r["logged_at"]) + CHECK_BY and not reread(r, nq[1], now):
+                continue
             r["next_poll_at"] = iso(now)
             r["next_american"] = "" if not nq else int(nq[0])
             r["next_age_s"] = "" if not nq or nq[1] is None else nq[1]
@@ -538,6 +613,7 @@ def poll(now=None):
             save_rows(rows)
             up = A.still_up(rows)
             A.alert(TRACKER, [dict(p, up_pct=up) for p in new], log)
+    now = clock()
     # Kalshi's fair 5 min after each bet (kept trying for 10 min, then left as no quote)
     flat = {q["ticker"]: q for g in kal.values() for q in g.values()}
     for r in waiting:
@@ -549,14 +625,18 @@ def poll(now=None):
             changed = True
         elif now >= ts(r["logged_at"]) + 600:
             r["kalshi_fair_5m"] = "-"; changed = True
-    changed = settle(rows, st, now) or changed
+    if look:
+        changed = settle(rows, st, now) or changed
+        MEM["looked"] = now
     if changed:
         save_rows(rows)
-    if not missed and (answered or asked < 2):
+    if not missed and (len(got) < 2 or any(got.values())):  # one game's 404 is nothing, all of them failing is
         st["last_ok"] = now  # a whole poll came through: the page and deploy/health.py go by it (self-audit 2026-12-24)
     save_state(st)
-    if (any_live or missed and live) and not capped:  # Kalshi not answering is no sign the games are over: it used to
-        return FAST                                   # cost 10 minutes. No credits: without Kalshi nothing is pulled
+    if on and not missed:
+        return max(0, min(plan.get(x[0], now) for x in on) - now)
+    if missed and live:  # Kalshi not answering is no sign the games are over: it used to cost 10 minutes. No credits:
+        return FAST      # without Kalshi nothing is pulled
     if next_tip is not None:
         return max(FAST, min(SLOW, next_tip + LIVE_AFTER - now))
     return SLOW
@@ -564,12 +644,11 @@ def poll(now=None):
 
 def loop():
     while True:
-        t0 = time.time()
         try:
             wait = poll()
         except Exception:
             log("poll error: " + traceback.format_exc().strip().splitlines()[-1]); wait = FAST
-        time.sleep(max(5, wait - (time.time() - t0)))
+        time.sleep(max(1, wait))
 
 
 def start():
@@ -615,6 +694,8 @@ def record(rows):
                 by_book={b: _cut([r for r in rows if r["book"] == b]) for b in BOOKS},
                 by_stat={s: _cut([r for r in rows if r["stat"] == s]) for s in SERIES},
                 by_side={s: _cut([r for r in rows if r["side"] == s]) for s in ("Over", "Under")},
+                by_speed={k: _cut([r for r in rows if (r["logged_at"] >= SPEED_SINCE) == new])
+                          for k, new in (("minute", False), ("20s", True))},
                 today=F.today(rows), curve=F.curve(rows),
                 rows=[dict(r, day=F.day_of(r)) for r in rows[::-1][:300]])
 
@@ -625,10 +706,9 @@ def view():
     v["still"] = record([r for r in rows if r["still_offered"] == "1"])   # the second record (docstring)
     found = [F.next_check(r) for r in rows]
     v["next_check"] = {k: found.count(k) for k in ("up", "worse", "gone", "old")}
-    paused = "" if st.get("used_month", 0) < MONTH_CAP else f"paused: {MONTH_CAP:,} credits used this month"
-    v.update({"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped") and not paused,
-              "stopped": st.get("stopped", "") or paused, "credits": st.get("credits"), "polls": st.get("polls", 0),
-              "used_month": st.get("used_month", 0), "used_total": st.get("used_total", 0), "month_cap": MONTH_CAP,
+    v.update({"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped"),
+              "stopped": st.get("stopped", ""), "credits": st.get("credits"), "polls": st.get("polls", 0),
+              "used_month": st.get("used_month", 0), "used_total": st.get("used_total", 0),
               "skipped": len(load_skips()),
               "checkpoint": CHECKPOINT, "bar": BAR,
               "passing": {"settled": v["settled"] >= BAR["settled"],

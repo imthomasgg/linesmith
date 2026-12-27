@@ -255,7 +255,8 @@ assert logged[-1].startswith("alert failed") and "webhooks/***" in logged[-1] an
 for f in ("nba_live_fav.py", "nba_live_props.py"):                # the live NBA loggers mask it the same way
     t = open(os.path.join(os.path.dirname(HERE), "Model", "tennis-longshots", f), encoding="utf-8").read()
     assert t.count('log(re.sub(r"apiKey=[^&\\s\'\\"]*", "apiKey=***", f"{type(e).__name__}: {e}') == 1, f
-    assert t.count("{url.split('?')[0]}\")); time.sleep(3)  # no key in logs") == 1, f   # and still waits to retry
+    assert f == "nba_live_props.py" or t.count("{url.split('?')[0]}\")); time.sleep(3)  # no key in logs") == 1, f  # and still waits
+    # to retry (the props log: Model/tennis-longshots/tests/test_nba_live_speed.py)
 del os.environ["ODDS_API_KEY"]
 
 # ---------------------------------------------------------------- late scratch: a report that won't parse keeps ESPN news
