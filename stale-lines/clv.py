@@ -278,6 +278,13 @@ def live_channel():
     return bool(nba_live_alerts.webhook())
 
 
+def sides_off():
+    """The sides Thomas turned live alerts off for, whatever the alert list says: [{tracker, side, since}]."""
+    _path(TENNIS)
+    import nba_live_alerts
+    return [{"tracker": t, "side": s, "since": d} for (t, s), d in nba_live_alerts.SIDES_OFF.items()]
+
+
 def view(now=None):
     now = now or time.time()
     rows, errors = scorecard(now)
@@ -299,12 +306,12 @@ def view(now=None):
         r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
                        "on" if k in listed else "ready" if k in ready_now else "off")
     try:
-        lc = live_channel()
+        lc, off = live_channel(), sides_off()
     except Exception as e:
-        lc = None
+        lc, off = None, []
         errors.append(f"Live channel: {type(e).__name__}: {e}")
     import stale_lines as S
-    return {"flag_n": FLAG_N, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc,
+    return {"flag_n": FLAG_N, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off,
             "markets": rows, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
             "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE, "alerts": al}
