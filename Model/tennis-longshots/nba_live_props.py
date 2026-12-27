@@ -68,7 +68,10 @@ SECOND RECORD (Thomas, 2026-12-21): view() also answers "still", the same figure
 showed the same line at the same price or better, 60 s old or newer, at the next poll (still_offered = 1), counted at
 the logged price. It is what someone a minute behind the log could have had. "next_check" counts what the next poll
 found for every bet (nba_live_fav.next_check); a quote too old to tell is left out of the second record. Reporting
-only: the rule, the log and the pass bar above are unchanged and still count every bet."""
+only: the rule, the log and the pass bar above are unchanged and still count every bet.
+
+UNDERS TEST (Thomas, 2026-12-27): nba_live_unders.py, a test with a rule and pass marks of its own on this log's Unders.
+It reads each scan and writes a file of its own; nothing here depends on it."""
 import csv, gzip, json, math, os, re, statistics, sys, threading, time, traceback, unicodedata, urllib.error, urllib.parse, urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -583,6 +586,8 @@ def poll(now=None):
             r["next_age_s"] = "" if not nq or nq[1] is None else nq[1]
             r["still_offered"] = "1" if F.next_check(r) == "up" else "0"
             changed = True
+        import nba_live_unders  # the Unders test, a log of its own; here because it imports this file
+        nba_live_unders.check(rows, game, book, now)
         # the rule
         new = []
         found = [c for c in candidates(book, kg) if (game, c["pk"], c["stat"], c["side"]) not in have]
@@ -673,8 +678,8 @@ def _cut(rows):
             "still_offered_pct": round(100 * sum(r["still_offered"] == "1" for r in so) / len(so)) if so else None}
 
 
-def roi_band(rows):
-    """95% band of the ROI in %, as (low, high), or (None, None) with under two settled games. Bets on one game move
+def roi_se(rows):
+    """(ROI, its standard error), both in %, or (None, None) with under two settled games. Bets on one game move
     together, so the standard error counts each game once (clustered by game)."""
     s = [(r["game"], 100 * (_num(r["pl"]) or 0)) for r in rows if r["result"] in ("won", "lost")]
     by, m = {}, sum(x for _, x in s) / len(s) if s else 0
@@ -682,8 +687,13 @@ def roi_band(rows):
         by[g] = by.get(g, 0) + x - m
     if len(by) < 2:
         return None, None
-    h = 1.96 * (sum(v * v for v in by.values()) * len(by) / (len(by) - 1)) ** 0.5 / len(s)
-    return round(m - h, 1), round(m + h, 1)
+    return m, (sum(v * v for v in by.values()) * len(by) / (len(by) - 1)) ** 0.5 / len(s)
+
+
+def roi_band(rows):
+    """95% band of the ROI in %, as (low, high), or (None, None) with under two settled games."""
+    m, se = roi_se(rows)
+    return (None, None) if se is None else (round(m - 1.96 * se, 1), round(m + 1.96 * se, 1))
 
 
 def record(rows):
@@ -715,6 +725,11 @@ def view():
                           "roi": v["roi"] is not None and v["roi"] > BAR["roi"],
                           "edge_5m": v["avg_edge_5m"] is not None and v["avg_edge_5m"] >= BAR["edge_5m"],
                           "still_offered": v["still_offered_pct"] is not None and v["still_offered_pct"] >= BAR["still_offered"]}})
+    try:
+        import nba_live_unders
+        v["unders"] = nba_live_unders.view()
+    except Exception as e:  # its own box says so, the rest of the tab still shows
+        v["unders"] = {"error": f"{type(e).__name__}: {e}"}
     return v
 
 
