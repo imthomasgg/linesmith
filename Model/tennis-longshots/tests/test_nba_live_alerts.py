@@ -83,6 +83,16 @@ assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") ==
 put([(F.TRACKER, F.MARKET)])
 assert A.send(F.TRACKER, [dict(play("BOS", "PTS"), market_name=F.MARKET, side="Over")], logged.append) == 1 and hook.pop()
 assert C.sides_off() == [{"tracker": N.TRACKER, "side": "Over", "since": "2026-12-27"}]
+# nor does any live play at Fanatics, prop or favourite (Thomas, 2026-12-27), whatever markets are listed
+assert A.BOOKS_OFF == {"fanatics": "2026-12-27"} and C.books_off() == [{"book": "Fanatics", "since": "2026-12-27"}]
+put([(N.TRACKER, N.market_name(s)) for s in N.SERIES] + [(F.TRACKER, F.MARKET)])
+fav = lambda b: dict(play("BOS", "PTS", 0.3, side=None), market_name=F.MARKET, pick="BOS ML", book=b)
+assert A.send(N.TRACKER, [play("Al", s, 0.9, book="fanatics", side=x) for s in N.SERIES for x in ("Over", "Under")], logged.append) == 0
+assert A.send(F.TRACKER, [fav("fanatics")], logged.append) == 0 and hook == []
+assert A.send(N.TRACKER, [play("Al", "PTS", 0.9, book="fanatics"), play("Bo", "REB", book="draftkings"), play("Cy", "AST")], logged.append) == 2
+assert "Fanatics" not in (c := hook.pop()[1]["content"]) and "at DraftKings" in c and "at FanDuel" in c, c
+assert A.send(F.TRACKER, [fav("fanatics"), fav("draftkings")], logged.append) == 1
+assert hook.pop()[1]["content"] == "Live: BOS ML +120 at DraftKings · edge +30.0%" and hook == []
 # an unreadable list sends nothing, never every market
 with open(C.ALERTS, "w") as f:
     f.write("{nope")

@@ -5,9 +5,10 @@ Runs as one thread inside the dashboard (start()). Read-only: it reads the two l
 
 - The day: yesterday's games, by the dashboard's day (nba_live_fav.day_of: the day the game started, to 3 AM Eastern).
 - First card, the plays alerted in the channel: those in a market that was on the Discord alert list (clv.load_alerts())
-  by that day, on a side that wasn't off (nba_live_alerts.SIDES_OFF: no live prop Overs since 2026-12-27; those get a
-  line of their own). Totals, one line per market (a night has 100+ plays, too many to list), the plays still up at the
-  next check about a minute later, and the markets logged but not alerted yet. 1 unit a play at the logged price.
+  by that day, not on a side or at a book that was off (nba_live_alerts.alerts_off(): no live prop Overs and nothing at
+  Fanatics since 2026-12-27; those get lines of their own, a Fanatics Over under Overs). Totals, one line per market (a
+  night has 100+ plays, too many to list), the plays still up at the next check about a minute later, and the markets
+  logged but not alerted yet. 1 unit a play at the logged price.
 - Second card, so far: every alert, the ones still up a minute later, and every live play logged, with a 95% range on
   the ROI of the last (nba_live_props.roi_band: one game counts once).
 - CLV: Kalshi's fair 5 minutes after the play times our price, minus 1, voids left out, as on the CLV tab.
@@ -25,15 +26,15 @@ FOOTER = {"text": "linesmith · live plays · paper"}
 
 
 def plays():
-    """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), side (props only), day, game,
-    result, pl, clv (%, None without one) and up (still up at the next check)."""
+    """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), side (props only), book, day,
+    game, result, pl, clv (%, None without one) and up (still up at the next check)."""
     out = []
     for tracker, rows, market, game in ((N.TRACKER, N.load_rows(), lambda r: N.market_name(r["stat"]), lambda r: r["game"]),
                                         (F.TRACKER, F.load_rows(), lambda r: F.MARKET, lambda r: r["event"].split("-")[-1])):
         for r in rows:
             e = N._num(r["edge_5m"])
-            out.append({"tracker": tracker, "market": market(r), "side": r.get("side", ""), "day": F.day_of(r),
-                        "game": game(r), "result": r["result"], "pl": r["pl"],
+            out.append({"tracker": tracker, "market": market(r), "side": r.get("side", ""), "book": r["book"],
+                        "day": F.day_of(r), "game": game(r), "result": r["result"], "pl": r["pl"],
                         "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1"})
     return out
 
@@ -62,7 +63,7 @@ def payload(ps, day, added, need=100):
     S = A._stale()
     iso = day.isoformat()
     ps = [p for p in ps if p["day"] and p["day"] <= iso]
-    off = lambda p: A.side_off(p["tracker"], p["side"], p["day"])
+    off = lambda p: A.alerts_off(p["tracker"], p["side"], p["book"], p["day"])
     on = lambda p: added.get((p["tracker"], p["market"]), "9999") <= p["day"] and not off(p)
     alerted, today = [p for p in ps if on(p)], [p for p in ps if p["day"] == iso]
     sent, muted = [p for p in today if on(p)], [p for p in today if off(p)]
@@ -96,7 +97,8 @@ def payload(ps, day, added, need=100):
             + (f" · {have(k)} of {need} plays" if have(k) < need else "") for k in groups(rest))})
     if muted:
         e["fields"].append({"name": "Logged, alerts off", "inline": False, "value": "\n".join(
-            line(f"{s}s", total([p for p in muted if p["side"] == s])) for s in sorted({p["side"] for p in muted}))})
+            line(k if k == "Overs" else f"{k}, except Overs", total([p for p in muted if off(p) == k]))
+            for k in sorted({off(p) for p in muted}, reverse=True))})
     so_far = [line("Alerts here", total(alerted)), line("Of those, still up a minute later", total([p for p in alerted if p["up"]])),
               line("Every live play logged", total(ps))] if ps else ["No live plays yet."]
     a = {"color": S.AMBER, "title": "So far", "footer": FOOTER, "description": "\n".join(so_far)}
