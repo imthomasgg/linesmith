@@ -94,9 +94,20 @@ assert both["embeds"][0]["description"].split("\n") == ["2 live plays alerted he
 assert [x[:x.index("u`") + 2] for x in v["Logged, alerts off"].split("\n")] == ["**Overs** · 1-2 · `-0.50u`", "**Fanatics, all other plays** · 2-0 · `+2.50u`"], v
 before = D.payload(D.plays(), date(2026, 12, 22), C_ADDED)["embeds"][0]
 assert "**Moneyline** · 1-0" in before["description"] and "Logged, alerts off" not in [f["name"] for f in before["fields"]]
-N.save_rows(old), F.save_rows(favs)
-# threes Unders stopped on Dec 28: a line of their own from that day's games on, Fanatics last; alerted before it
+N.save_rows(old)
+# so did the favourites on Dec 28, as a line of their own; the ones sent before it stay in the record
 D28 = "2026-12-28T20:40:00Z"
+F.save_rows([dict(favs[0], logged_at=t, tip=t, event=f"KXNBAGAME-26DEC{t[8:10]}OKCHOU", team="OKC", book=b)
+             for t in (D27, D28) for b in ("fanduel", "fanatics")])
+for iso, sent, off in ((date(2026, 12, 27), "1-0, +0.50u", "**Fanatics, all other plays** · 1-0 · `+0.50u`"),
+                       (date(2026, 12, 28), "no alerts", "**Moneyline** · 2-0 · `+1.00u`")):
+    m = D.payload([p for p in D.plays() if p["tracker"] == F.TRACKER], iso, C_ADDED)
+    v = {f["name"]: f["value"] for f in m["embeds"][0]["fields"]}
+    assert m["content"].endswith(": " + sent) and "\n" not in v["Logged, alerts off"] and v["Logged, alerts off"].startswith(off), m
+    assert "Logged, not alerted yet" not in v, v
+    assert m["embeds"][1]["description"].startswith("**Alerts here** · 1-0 · `+0.50u`"), m["embeds"][1]
+F.save_rows(favs)
+# threes Unders stopped on Dec 28: a line of their own from that day's games on, Fanatics last; alerted before it
 for tip, iso in ((D27, date(2026, 12, 27)), (D28, date(2026, 12, 28))):
     N.save_rows([prop(tip, "3PM", "won", "1.0", side="Under"), prop(tip, "PTS", "lost", "-1.0", side="Under"), prop(tip, "3PM", "lost", "-1.0"),
                  prop(tip, "3PM", "won", "2.0", side="Under", book="fanatics"), prop(tip, "AST", "won", "3.0", side="Under", book="fanatics")])

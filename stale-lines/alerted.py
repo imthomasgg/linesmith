@@ -18,7 +18,7 @@ now"; until then a play counted by the rules of the day of its game):
 against Kalshi's fair 5 minutes later. The two measure different things, so they are never averaged together. The 95% range
 on the ROI counts the plays of one game once (nba_live_props.roi_band). A live price can be gone before anyone gets to it,
 so the live plays still up have a record of their own (`up`): a prop at the book's next price update, as in the Unders test
-(nba_live_replay.looked_at()), a favourite at the check about a minute later.
+(nba_live_replay.looked_at()), a favourite at the check about a minute later (none of those alert since 2026-12-28).
 view() feeds /api/alerted; only the dashboard runs this file."""
 import os, sys, time
 

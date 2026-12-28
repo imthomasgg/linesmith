@@ -6,8 +6,8 @@ Runs as one thread inside the dashboard (start()). Read-only: it reads the two l
 - The day: yesterday's games, by the dashboard's day (nba_live_fav.day_of: the day the game started, to 3 AM Eastern).
 - First card, the plays alerted in the channel: those in a market that was on the Discord alert list (clv.load_alerts())
   by that day, not on a side or at a book that was off (nba_live_alerts.alerts_off(): no live prop Overs and nothing at
-  Fanatics since 2026-12-27, no threes Unders since 2026-12-28; those get lines of their own, the sides first, so a
-  Fanatics Over is under Overs). Totals, one line per market (a
+  Fanatics since 2026-12-27, no threes Unders and no favourites since 2026-12-28; those get lines of their own, the
+  books last, so a Fanatics Over is under Overs). Totals, one line per market (a
   night has 100+ plays, too many to list), the plays still up at the next check about a minute later, and the markets
   logged but not alerted yet. 1 unit a play at the logged price.
 - Second card, so far: every alert, the ones still up a minute later, and every live play logged, with a 95% range on
@@ -75,7 +75,8 @@ def line(name, t, clv=True):
 
 
 def off(p):
-    """What kept a play from being alerted though its market is listed: "Overs", "Threes Unders", "Fanatics" or None."""
+    """What kept a play from being alerted though its market is listed: "Moneyline", "Overs", "Threes Unders",
+    "Fanatics" or None."""
     return A.alerts_off(p["tracker"], p["market"], p["side"], p["book"], p["day"])
 
 

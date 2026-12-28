@@ -93,6 +93,7 @@ off = C.sides_off()
 assert all({"tracker": "Stale lines", "market": m, "side": s, "since": d} in off for (m, s), d in SWITCH.items())
 assert [m for m in PROPS if C.silent(off, "Stale lines", f"NBA {m}")] == ["Points"]  # both ways off
 assert not C.silent(off, "NBA live props", "In-game points")                         # live: its Unders still alert
+assert C.silent(off, "NBA live favourites", "In-game moneyline")                      # a whole market off (2026-12-28)
 S.SIDES_OFF = {}
 
 # an unreadable list sends nothing (never every market) and says so in the scanner's log

@@ -1,7 +1,8 @@
 """Paper log: live NBA favourites priced 10%+ above Kalshi's fair value at FanDuel / DraftKings / Fanatics
 (Thomas, 2026-12-11). Paper only: no bets. Runs as one thread inside the dashboard (start()); view() feeds /api/nba.
 Since 2026-12-22 (Thomas) a new play is also sent to the live plays' own Discord channel (nba_live_alerts.py) once this
-market is on the alert list; the rule, the log and the pass bar below are unchanged by it.
+market is on the alert list; the rule, the log and the pass bar below are unchanged by it. Off since 2026-12-28 (Thomas;
+nba_live_alerts.SIDES_OFF): too few were still up a minute later. The log goes on as before.
 
 Research (research/nba_live/REPORT.md): Odds API historical live snapshots vs Kalshi in-play prices, ~585 games.
 Live favourites with a 10%+ edge vs Kalshi, quote 60 s old or newer: FanDuel +16.9% (157 bets), DraftKings +15.7%

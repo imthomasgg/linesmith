@@ -230,8 +230,10 @@ def ready(row):
 
 
 def silent(sides, tracker, market):
-    """True for a market whose Overs and Unders are both off (sides: sides_off()): listed or not, it sends no alert."""
-    return {"Over", "Under"} <= {o["side"] for o in sides if o["tracker"] == tracker and o["market"] in (None, market)}
+    """True for a market that is off as a whole or both its Overs and Unders (sides: sides_off()): listed or not, it sends
+    no alert."""
+    off = {o["side"] for o in sides if o["tracker"] == tracker and o["market"] in (None, market)}
+    return None in off or {"Over", "Under"} <= off
 
 
 def alert_check(rows, entries, now=None, sides=()):
@@ -283,7 +285,7 @@ def live_channel():
 
 def sides_off():
     """The sides Thomas turned alerts off for, whatever the alert list says: [{tracker, market, side, since}]; market None
-    means every market of the tracker (the live props' Overs)."""
+    means every market of the tracker (the live props' Overs), side None the whole market (the live favourites)."""
     _path(TENNIS)
     import nba_live_alerts, stale_lines
     return ([{"tracker": "Stale lines", "market": m, "side": s, "since": d} for (m, s), d in stale_lines.SIDES_OFF.items()]
