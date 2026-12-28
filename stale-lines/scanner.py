@@ -10,8 +10,8 @@ fast loop). The NBA late-scratch alerts ran here too until 2026-12-28 (Thomas: "
 for them").
 
 One scanner at a time: an exclusive lock on tracking/scanner.lock, so a second copy of this file (a stray command-line
-run beside the service) exits instead of sending every alert twice. If one of its threads dies the process exits and
-systemd starts it again (Restart=always)."""
+run beside the service), or stale_lines.py run by hand, exits instead of sending every alert twice. If one of its threads
+dies the process exits and systemd starts it again (Restart=always)."""
 import os, sys, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))

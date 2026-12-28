@@ -488,6 +488,26 @@ def playable(fair, kind):
     return math.ceil(100 * (d - 1) - 1e-9) if d >= 2 else math.ceil(-100 / (d - 1) - 1e-9)
 
 
+MAX_PRICE = 1e6  # an American price past this either way is a broken number: a big enough one makes a fair chance of exactly
+AHEAD = 600      # 100%, which amer() can't write, and ended every poll while it was in the feed (self-audit 2026-12-28)
+
+
+def quote_time(m, b):
+    """When the feed last saw a book's market. 0 (never fresh: fair1()'s age limits drop it) when it gives no time, or one
+    more than AHEAD seconds from now: both used to count as brand new, so a feed that had stopped could back a play. The
+    log says so once an hour a book (self-audit 2026-12-28). A time that won't read raises, and quotes() skips the market."""
+    at = m.get("last_update") or b.get("last_update")
+    up = ts(at) if at else 0
+    now = time.time()
+    if 0 < up <= now + AHEAD:
+        return up
+    if now - OLD_SOURCE.get((b["key"], "time"), -1e18) >= 3600:
+        OLD_SOURCE[(b["key"], "time")] = now
+        log(f"{NAMES.get(b['key'], b['key'])}'s prices carry {'no time' if not at else 'a time that cannot be right'}: as a "
+            "sharp source they back no play until they do")
+    return 0
+
+
 def quotes(ev, kind):
     """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point)."""
     out, links, pages = {}, {}, {}
@@ -498,14 +518,14 @@ def quotes(ev, kind):
         if b.get("link"):
             pages[b["key"]] = b["link"]
         for m in dicts(b.get("markets")):
-            if not plain(m.get("key")):
-                continue
+            if not plain(m.get("key")) or m["key"] not in MKT:  # also a market nobody asked for: a play on a prop that
+                continue                                       # grade() has no stat for ended the grading (2026-12-28)
             # a broken quote (a price of 0 or under 100 either way, a point or price that isn't a number, no name, a
             # time that won't read) is skipped: one such quote from any book used to stop the scan of its whole
             # sport, every pull, with the health check still green (self-audit 2026-12-21). So is a point past
             # MAX_POINT: p_over() counts up to the line, so one absurd line held both loops for good (2026-12-22)
             try:
-                up = ts(m.get("last_update") or b.get("last_update") or iso(time.time()))
+                up = quote_time(m, b)
             except (TypeError, ValueError, AttributeError, OverflowError):
                 continue
             for o in dicts(m.get("outcomes")):
@@ -515,9 +535,9 @@ def quotes(ev, kind):
                     price = None if o.get("price") is None else float(o["price"])
                 except (TypeError, ValueError, AttributeError, OverflowError):
                     continue
-                if (price is None or not math.isfinite(price) or abs(price) < 100 or not plain(o.get("name"))
-                        or (pt is not None and not abs(pt) <= MAX_POINT)):  # also drops nan and inf
-                    continue
+                if (price is None or not 100 <= abs(price) <= MAX_PRICE or not plain(o.get("name"))  # also drops nan, inf
+                        or (m["key"] != "h2h" if pt is None else not abs(pt) <= MAX_POINT)):  # no line: it can't be bet, and
+                    continue                                       # writing its card lost every alert beside it (2026-12-28)
                 player = ""
                 if kind == "prop" or m["key"] in TEAM_MARKETS:
                     player = o.get("description")
@@ -701,7 +721,7 @@ def devig(a, b):
     return a ** ((lo + hi) / 2)
 
 
-OLD_SOURCE = {}  # second source -> when the log last said its prices are old
+OLD_SOURCE = {}  # book -> when the log last said its prices are old, or carry no time that reads
 
 
 def old_source(book, now):
@@ -746,9 +766,10 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None):
             if agree(c) != "yes":  # needs a second sharp source quoting the same line (2026-12-15) that also
                 continue            # shows +EV at this price (Thomas, 2026-12-17: drop the disagree plays)
             mkt, player, name, pt = key
+            seen = [v[1] for v in (q[sharp].get(key), q[sharp].get(main_key(key))) if v and v[1]]  # the sharp's time
             flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
-                          "book_age": now - up,
-                          "sharp_age": now - (q[sharp].get(key) or q[sharp].get(main_key(key)) or (0, now))[1],
+                          "book_age": now - up if up else 0.0,
+                          "sharp_age": now - (seen[0] if seen else now),
                           "market": mkt, "player": player, "pick": name, "point": pt,
                           "link": good_link(q["_links"].get((book, key))) or good_link(q["_pages"].get(book))})
     return flags, q
@@ -1126,8 +1147,8 @@ def grade(rows, now=None, sport_scores=None):
                 boxes[r["event_id"]] = safely(f"ESPN's box score of {r['game']}", box, away, home, r["commence"],
                                               prop_cfg(r["sport"])["espn"])
             b = boxes[r["event_id"]]
-            stat = prop_cfg(r["sport"])["stat"][r["market"]]
-            if b is not None:
+            stat = prop_cfg(r["sport"])["stat"].get(r["market"])
+            if b is not None and stat:  # no stat for this market: "no result" in the end, and the rest is graded
                 p, known = find_player(b, r["player"], r["sport"]), True
                 if p is None and r["sport"] == "NFL":  # not in the box score: sat out, or played without a stat
                     who = (r["event_id"], r["player"])
@@ -1231,7 +1252,11 @@ def messages(plays, embed):
     """The plays cut into Discord messages: [(plays, their embeds)], each within MAX_EMBEDS and MAX_CHARS."""
     out, size = [], 0
     for r in plays:
-        e = embed(r)
+        try:
+            e = embed(r)
+        except Exception as x:  # one card that can't be written costs that card, not the others (self-audit 2026-12-28)
+            log(f"no card for {ascii(r.get('id'))[:200]}: {type(x).__name__}: {str(x)[:200]}")
+            continue
         n = embed_chars(e)
         if not out or len(out[-1][0]) >= MAX_EMBEDS or size + n > MAX_CHARS:
             out.append(([], []))
@@ -2227,8 +2252,19 @@ def view(now=None, recent=True):
                            sorted(rows, key=lambda r: r["first_seen"], reverse=True)[:RECENT]]} if recent else {})}
 
 
-if __name__ == "__main__":
-    if "--once" in sys.argv:  # one poll, print the board
+def main(args):
+    if not os.environ.get("ODDS_API_KEY"):  # before the lock: held by a run that does nothing, it would keep the service out
+        print("stale_lines: no ODDS_API_KEY, not started")
+        return 1
+    try:  # the scanner's own lock: this file run by hand beside the service would send every alert twice, and each would
+        import scanner  # overwrite the other's log (self-audit 2026-12-28)
+        held = scanner.acquire()
+    except ImportError:  # Windows has no such lock, and no service
+        held = True
+    if held is None:
+        print("stale_lines: the scanner service is running and holds the lock, not started")
+        return 1
+    if "--once" in args:  # one poll, print the board
         for x in poll():
             print(f"{x['sport']:5} {x['game'][:40]:40} {MKT[x['market']]:9} {x['player'][:18]:18} {x['pick']} "
                   f"{x['point'] if x['point'] is not None else ''} {NAMES.get(x['book'], x['book']):10} "
@@ -2238,3 +2274,7 @@ if __name__ == "__main__":
         start()
         while True:
             time.sleep(3600)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
