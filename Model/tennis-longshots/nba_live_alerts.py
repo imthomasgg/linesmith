@@ -7,10 +7,12 @@ nba_live_fav.py) call alert() with each poll's newly logged plays, right after s
   self-audit. A live play has no closing line, so Kalshi's fair 5 minutes after the play stands in for it, as on the
   CLV tab. Every other play is still logged and graded. A list that can't be read sends nothing and says so in the log.
 - Never: Overs of the live props (Thomas, 2026-12-27: "Off"). They are still logged and graded as before; only their
-  alerts stopped, Unders go on. And live plays at Fanatics, props and favourites (Thomas, 2026-12-27: "Turn off fanatics
-  live alerts until they're proven"): logged and graded too, so they can prove themselves. SIDES_OFF and BOOKS_OFF are the
-  switches, here and not in the alert list, which knows markets but no sides or books, so a market the nightly self-audit
-  adds can't bring them back. A play count is no proof: only Thomas turns a side or a book on again.
+  alerts stopped, Unders go on. Threes Unders of the live props neither (Thomas, 2026-12-28: "Turn them off"), so no live
+  threes alert at all; they are logged, graded and in the Unders test (nba_live_unders.py) as before. And live plays at
+  Fanatics, props and favourites (Thomas, 2026-12-27: "Turn off fanatics live alerts until they're proven"): logged and
+  graded too, so they can prove themselves. SIDES_OFF and BOOKS_OFF are the switches, here and not in the alert list,
+  which knows markets but no sides or books, so a market the nightly self-audit adds can't bring them back. A play count
+  is no proof: only Thomas turns a side or a book on again.
 - Where: LIVE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be set
   without root or a restart). Never another channel: without one of its own nothing is sent, and the log says so.
 - When: in a thread of its own, so a slow Discord never holds up the next game's check.
@@ -21,9 +23,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 STALE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "stale-lines")
 WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/live_webhook")  # never in git
 BOOK = {"fanduel": "FanDuel", "draftkings": "DraftKings", "fanatics": "Fanatics"}
-# (tracker, side) and book, in both logs: the first day of games without alerts. Thomas's call only, never the nightly
-# self-audit's.
-SIDES_OFF = {("NBA live props", "Over"): "2026-12-27"}
+# (tracker, market as the CLV tab names it or None for all of them, side) and book, in both logs: the first day of games
+# without alerts. Thomas's call only, never the nightly self-audit's. A market with both sides off stays on the alert list,
+# so the alerts it sent before still count on the Alerted tab. Threes Unders to 2026-12-27: 132-139, +6.8% ROI, +15.4%
+# against Kalshi 5 minutes later; those still up at the book's next update 32-38, -1.0% ROI, +11.4%.
+SIDES_OFF = {("NBA live props", None, "Over"): "2026-12-27",
+             ("NBA live props", "In-game threes", "Under"): "2026-12-28"}
 BOOKS_OFF = {"fanatics": "2026-12-27"}
 
 
@@ -39,10 +44,13 @@ def webhook():
     return os.environ.get("LIVE_WEBHOOK") or _stale().webhook_file(WEBHOOK_FILE)
 
 
-def alerts_off(tracker, side, book, day=None):
-    """What Thomas turned off that this play falls under, whatever the alert list says: "Overs", else "Fanatics", else
-    None. With day, what was off by that day's games."""
-    for since, what in ((SIDES_OFF.get((tracker, side)), f"{side}s"), (BOOKS_OFF.get(book), BOOK.get(book, book))):
+def alerts_off(tracker, market, side, book, day=None):
+    """What Thomas turned off that this play falls under, whatever the alert list says: a side ("Overs"), else a side of
+    its market ("Threes Unders"), else its book ("Fanatics"), else None. market: as the CLV tab names it. With day, what
+    was off by that day's games."""
+    for since, what in ((SIDES_OFF.get((tracker, None, side)), f"{side}s"),
+                        (SIDES_OFF.get((tracker, market, side)), f"{market.replace('In-game ', '').capitalize()} {side}s"),
+                        (BOOKS_OFF.get(book), BOOK.get(book, book))):
         if since is not None and (day is None or since <= day):
             return what
     return None
@@ -96,7 +104,7 @@ def send(tracker, plays, log):
         log(f"alert list unreadable, {len(plays)} alert(s) not sent: {type(e).__name__}: {e}")
         return 0
     plays = sorted((p for p in plays if (tracker, p["market_name"]) in on
-                    and not alerts_off(tracker, p.get("side"), p["book"])), key=lambda p: -float(p["edge"]))
+                    and not alerts_off(tracker, p["market_name"], p.get("side"), p["book"])), key=lambda p: -float(p["edge"]))
     if not plays:
         return 0
     url, sent = webhook(), 0

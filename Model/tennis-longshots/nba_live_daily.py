@@ -6,7 +6,8 @@ Runs as one thread inside the dashboard (start()). Read-only: it reads the two l
 - The day: yesterday's games, by the dashboard's day (nba_live_fav.day_of: the day the game started, to 3 AM Eastern).
 - First card, the plays alerted in the channel: those in a market that was on the Discord alert list (clv.load_alerts())
   by that day, not on a side or at a book that was off (nba_live_alerts.alerts_off(): no live prop Overs and nothing at
-  Fanatics since 2026-12-27; those get lines of their own, a Fanatics Over under Overs). Totals, one line per market (a
+  Fanatics since 2026-12-27, no threes Unders since 2026-12-28; those get lines of their own, the sides first, so a
+  Fanatics Over is under Overs). Totals, one line per market (a
   night has 100+ plays, too many to list), the plays still up at the next check about a minute later, and the markets
   logged but not alerted yet. 1 unit a play at the logged price.
 - Second card, so far: every alert, the ones still up a minute later, and every live play logged, with a 95% range on
@@ -73,8 +74,8 @@ def line(name, t, clv=True):
 
 
 def off(p):
-    """What kept a play from being alerted whatever its market: "Overs", "Fanatics" or None."""
-    return A.alerts_off(p["tracker"], p["side"], p["book"], p["day"])
+    """What kept a play from being alerted though its market is listed: "Overs", "Threes Unders", "Fanatics" or None."""
+    return A.alerts_off(p["tracker"], p["market"], p["side"], p["book"], p["day"])
 
 
 def was_alerted(p, added):
@@ -120,9 +121,10 @@ def payload(ps, day, added, need=100):
             line(name(k[1]), total(of(rest, k)), clv=False)
             + (f" · {have(k)} of {need} plays" if have(k) < need else "") for k in groups(rest))})
     if muted:
+        books = {A.BOOK.get(b, b) for b in A.BOOKS_OFF}  # last, with what the sides above leave
         e["fields"].append({"name": "Logged, alerts off", "inline": False, "value": "\n".join(
-            line(k if k == "Overs" else f"{k}, except Overs", total([p for p in muted if off(p) == k]))
-            for k in sorted({off(p) for p in muted}, reverse=True))})
+            line(f"{k}, all other plays" if k in books else k, total([p for p in muted if off(p) == k]))
+            for k in sorted({off(p) for p in muted}, key=lambda k: (k in books, k)))})
     so_far = [line("Alerts here", total(alerted)), line("Of those, still up a minute later", total([p for p in alerted if p["up"]])),
               line("Every live play logged", total(ps))] if ps else ["No live plays yet."]
     a = {"color": S.AMBER, "title": "So far", "footer": FOOTER, "description": "\n".join(so_far)}

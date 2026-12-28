@@ -15,7 +15,8 @@ S.TRACK = F.TRACK = N.TRACK = tmp
 S.LOG = os.path.join(tmp, "s.log")
 S.LOG_CSV, S.OTHER_CSV, S.DISAGREE_CSV, S.OFF_CSV = (os.path.join(tmp, f) for f in ("f.csv", "o.csv", "d.csv", "off.csv"))
 F.CSV, N.CSV, C.ALERTS = (os.path.join(tmp, f) for f in ("fav.csv", "props.csv", "alerts.json"))
-S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}  # a switch of the test's own: Thomas's changes over time
+S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}  # switches of the test's own: Thomas's change over time
+A.SIDES_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}
 NOW = S.ts("2026-12-29T01:00:00Z")  # Monday Dec 28, 8 PM Eastern
 D25, D26, D27, D28 = (f"2026-12-{d}T00:30:00Z" for d in (26, 27, 28, 29))  # 7:30 PM Eastern on Dec 25 to 28
 
@@ -128,6 +129,12 @@ m = next(m for m in o["markets"] if m["market"] == "NBA Points")
 assert [x["side"] for x in m["sides_off"]] == ["Over", "Under"] and m["n"] == 2
 assert [p for p in who(o, "pre") if "Points" in p] == ["P7 Under 7.5 Points", "P8 Under 7.5 Points"], who(o, "pre")
 S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}
+A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")] = "2026-12-28"  # one live market's other side: its earlier alerts stay too
+o = T.view(NOW)
+m = next(m for m in o["markets"] if m["market"] == "In-game points")
+assert m["sides_off"] == [{"side": "Over", "since": "2026-12-27"}, {"side": "Under", "since": "2026-12-28"}] and m["n"] == 4, m
+assert who(o, "live") == [p for p in who(v, "live") if not p.startswith("L7")] and o["sides_off"] == C.sides_off(), who(o, "live")
+A.SIDES_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}
 listed()
 
 # the list is cut at ROWS, newest first; the figures still count every play

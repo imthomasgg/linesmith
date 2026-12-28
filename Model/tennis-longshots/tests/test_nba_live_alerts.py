@@ -27,6 +27,7 @@ def put(markets):
 
 
 C.ALERTS = os.path.join(tmp, "alerts.json")
+SWITCH, A.SIDES_OFF = A.SIDES_OFF, {}  # the list and the cards first; the sides Thomas turned off have their own part below
 put([(N.TRACKER, "In-game points"), (N.TRACKER, "In-game threes"), ("Stale lines", "NBA Assists")])
 hook, logged = [], []
 S.post = lambda url, m, what="": hook.append((url, m)) or True
@@ -68,23 +69,34 @@ A.send(N.TRACKER, [play("Al", "PTS", american=-150, fair=0.7, link="https://spor
 m = hook.pop()[1]
 assert m["content"] == "Live: Al Under 24.5 points -150 at FanDuel · edge +12.2%" and "url" not in m["embeds"][0], m
 assert m["embeds"][0]["fields"][3]["value"].startswith("Skip it") and "bet slip" not in m["embeds"][0]["description"]
-# Overs of the live props never alert (Thomas, 2026-12-27: "Off"); Unders do, and so does every other log
-assert A.SIDES_OFF == {(N.TRACKER, "Over"): "2026-12-27"}
+# Overs of the live props never alert (Thomas, 2026-12-27: "Off"), nor do threes Unders (2026-12-28: "Turn them off");
+# the other Unders do, and so does every other log
+A.SIDES_OFF = SWITCH
+assert SWITCH == {(N.TRACKER, None, "Over"): "2026-12-27", (N.TRACKER, "In-game threes", "Under"): "2026-12-28"}
+assert A.send(N.TRACKER, [play("Cy", "3PM", 0.9, side=x) for x in ("Over", "Under")], logged.append) == 0 and hook == []
+what = lambda m, side, book="fanduel", day=None, t=N.TRACKER: A.alerts_off(t, m, side, book, day)
+assert what("In-game threes", "Under") == "Threes Unders" == what("In-game threes", "Under", "fanatics")
+assert what("In-game threes", "Over") == "Overs" and what("In-game points", "Under") is None
+assert what("In-game threes", "Under", day="2026-12-27") is None and what("In-game threes", "Under", day="2026-12-28") == "Threes Unders"
+assert what("In-game threes", "Under", "fanatics", "2026-12-27") == "Fanatics" and what(F.MARKET, None, t=F.TRACKER) is None
 overs = [play("Al", "PTS", side="Over"), play("Cy", "3PM", 0.9, side="Over")]
 assert A.send(N.TRACKER, overs, logged.append) == 0 and hook == []
 assert A.send(N.TRACKER, overs + [play("Ed", "PTS")], logged.append) == 1
 assert hook.pop()[1]["content"] == "Live: Ed Under 24.5 points +120 at FanDuel · edge +12.2%" and hook == []
-# the nightly self-audit adding a market, even every market, doesn't turn them back on: its list knows no sides
+# the nightly self-audit adding a market, even every market, doesn't turn any of them back on: its list knows no sides
 put([(N.TRACKER, "In-game points")])
 new = C.add_alerts([{"tracker": N.TRACKER, "market": N.market_name(s), "added": "2026-12-28", "with_close": 500, "clv": 9.0}
                     for s in N.SERIES])
 assert len(new) == 3 and {(N.TRACKER, N.market_name(s)) for s in N.SERIES} <= C.alerting()
 every = [play("Al", s, side=side) for s in N.SERIES for side in ("Over", "Under")]
-assert A.send(N.TRACKER, every, logged.append) == 4
-assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") == 4 and hook == [], c
+assert A.send(N.TRACKER, every, logged.append) == 3
+assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") == 3 and "threes" not in c and hook == [], c
 put([(F.TRACKER, F.MARKET)])
 assert A.send(F.TRACKER, [dict(play("BOS", "PTS"), market_name=F.MARKET, side="Over")], logged.append) == 1 and hook.pop()
-assert {"tracker": N.TRACKER, "market": None, "side": "Over", "since": "2026-12-27"} in C.sides_off()
+off = C.sides_off()
+assert {"tracker": N.TRACKER, "market": None, "side": "Over", "since": "2026-12-27"} in off
+assert {"tracker": N.TRACKER, "market": "In-game threes", "side": "Under", "since": "2026-12-28"} in off
+assert [s for s in N.SERIES if C.silent(off, N.TRACKER, N.market_name(s))] == ["3PM"]  # both ways off: not shown as alerting
 # nor does any live play at Fanatics, prop or favourite (Thomas, 2026-12-27), whatever markets are listed
 assert A.BOOKS_OFF == {"fanatics": "2026-12-27"} and C.books_off() == [{"book": "Fanatics", "since": "2026-12-27"}]
 put([(N.TRACKER, N.market_name(s)) for s in N.SERIES] + [(F.TRACKER, F.MARKET)])
