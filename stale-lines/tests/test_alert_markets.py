@@ -68,31 +68,34 @@ S.alert([play("NCAAB", "h2h")])
 assert len(hook) == 1 and hook[0]["content"].startswith("New stale line"), hook
 hook.clear()
 
-# NBA rebounds and points Overs never alert (Thomas, 2026-12-28: "Drop it"); their Unders do, and so do the other
-# markets' Overs
-assert S.SIDES_OFF == {("NBA Rebounds", "Over"): "2026-12-28", ("NBA Points", "Over"): "2026-12-28"}
+# NBA rebounds, points and assists Overs never alert (Thomas, 2026-12-28); their Unders do, and so do both sides of the 3s
+assert S.SIDES_OFF == {("NBA Rebounds", "Over"): "2026-12-28", ("NBA Points", "Over"): "2026-12-28",
+                       ("NBA Assists", "Over"): "2026-12-28"}
 reb = lambda side, who: play("NBA", "player_rebounds", player=who, pick=side)
 pts = lambda side, who: play("NBA", "player_points", player=who, pick=side)
+ast = lambda side, who: play("NBA", "player_assists", player=who, pick=side)
+thr = lambda side, who: play("NBA", "player_threes", player=who, pick=side)
 put([("Stale lines", f"NBA {m}") for m in ("Points", "Rebounds", "Assists", "3s made")])
-S.alert([reb("Over", "A"), pts("Over", "B")])
+S.alert([reb("Over", "A"), pts("Over", "B"), ast("Over", "C")])
 assert hook == [], hook
-S.alert([reb("Over", "A"), pts("Over", "A"), reb("Under", "B"), pts("Under", "B")]
-        + [play("NBA", f"player_{m}", player="C", pick="Over") for m in ("assists", "threes")])
+S.alert([f("Over", "A") for f in (reb, pts, ast, thr)] + [f("Under", "B") for f in (reb, pts, ast, thr)])
 sent = json.dumps(hook.pop())
-assert "4 new stale lines" in sent and "A Over" not in sent and hook == [], sent
-assert all(x in sent for x in ("B Under 20.5 Rebounds", "B Under 20.5 Points", "C Over 20.5 Assists", "C Over 20.5 3s made")), sent
+assert "5 new stale lines" in sent and hook == [], sent
+assert all(x in sent for x in ("B Under 20.5 Rebounds", "B Under 20.5 Points", "B Under 20.5 Assists", "A Over 20.5 3s made",
+                               "B Under 20.5 3s made")), sent
+assert not any(x in sent for x in ("A Over 20.5 Rebounds", "A Over 20.5 Points", "A Over 20.5 Assists")), sent
 # the nightly self-audit adding the markets doesn't turn them back on: its list knows no sides
-put([("Stale lines", "NBA Assists")])
+put([("Stale lines", "NBA 3s made")])
 new = C.add_alerts([{"tracker": "Stale lines", "market": m, "added": "2026-12-29", "with_close": 500, "clv": 9.0}
-                    for m in ("NBA Rebounds", "NBA Points")])
-assert len(new) == 2 and {("Stale lines", "NBA Rebounds"), ("Stale lines", "NBA Points")} <= C.alerting()
-S.alert([reb("Over", "A"), pts("Over", "A")])
+                    for m in ("NBA Rebounds", "NBA Points", "NBA Assists")])
+assert len(new) == 3 and {("Stale lines", f"NBA {m}") for m in ("Rebounds", "Points", "Assists")} <= C.alerting()
+S.alert([reb("Over", "A"), pts("Over", "A"), ast("Over", "A")])
 assert hook == [], hook
 S.alert([reb("Under", "A")])
 assert hook.pop()["content"].startswith("New stale line: A Under 20.5") and hook == []
 assert not S.side_off(reb("Over", "A"), "2026-12-27") and S.side_off(reb("Over", "A"), "2026-12-28")  # by the day's games
 assert all({"tracker": "Stale lines", "market": m, "side": "Over", "since": "2026-12-28"} in C.sides_off()
-           for m in ("NBA Rebounds", "NBA Points"))
+           for m in ("NBA Rebounds", "NBA Points", "NBA Assists"))
 
 # an unreadable list sends nothing (never every market) and says so in the scanner's log
 for bad in ("{not json", json.dumps({"markets": [{"market": "NBA Points"}]})):
