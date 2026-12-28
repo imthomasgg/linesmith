@@ -11,7 +11,9 @@ The Kalshi paper test is left out: its markets finish at the result, so their la
 is gone since 2026-12-28 (Thomas); its alerts stay in tracking/scratch_alerts.csv.
 
 A market is flagged "losing to the close" once it has FLAG_N plays with a close and their average CLV is below 0.
-Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv.
+Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv. The stale-line markets he
+switched off (stale_lines.OFF_MARKETS; on 2026-12-28 the twenty with a negative ROI here) have no row and count in no
+total: their plays are in stale_lines.OFF_CSV.
 
 Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
 play in all three, so the ROI is the total units over the total graded plays.
