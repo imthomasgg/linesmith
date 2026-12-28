@@ -12,7 +12,7 @@ Pure drawing with Pillow (pinned in requirements.txt already) and the files in c
 import io, json, os
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "card_assets")  # logo; font subsets (OFL.txt), their kerning
-STALE_ALERTED_ONLY = False  # True: the stale lines graphic counts only plays in the markets on the Discord alert list
+STALE_ALERTED_ONLY = False  # True: the stale lines graphic counts only plays in the markets on the Discord alert list, on a side that isn't off
 MAX_OPEN = 0.2  # most of a day's plays that may still be ungraded for the image to go out
 ROWS = 5  # market rows, the "still up" row not counted
 
@@ -126,7 +126,8 @@ def stale(rows, day):
     ps, groups = [], {}
     for r in rows.values():
         name = S.market_name(r)
-        if S.bet_day(S.ts(r["commence"])) != day or added is not None and added.get(name, "9999") > day.isoformat():
+        if S.bet_day(S.ts(r["commence"])) != day or added is not None and (
+                added.get(name, "9999") > day.isoformat() or S.side_off(r, day.isoformat())):
             continue
         p = {"result": r.get("result") or "", "pl": r.get("profit"), "clv": S.play_clv(r), "game": r["event_id"],
              "at": (r["commence"], r["first_seen"]), "market": name}

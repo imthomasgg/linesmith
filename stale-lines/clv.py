@@ -23,7 +23,9 @@ toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an a
 nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the markets that have earned it (add_alerts())
 and asks Thomas about any listed market that is now losing to the close: nothing is taken off the list automatically.
 Stale lines, late scratch and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live
-plays go to a channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none.
+plays go to a channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none. The list knows no sides:
+the ones Thomas turned off are in stale_lines.SIDES_OFF and nba_live_alerts.SIDES_OFF (sides_off()), so adding a market
+here can't bring one back.
 
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
@@ -279,10 +281,12 @@ def live_channel():
 
 
 def sides_off():
-    """The sides Thomas turned live alerts off for, whatever the alert list says: [{tracker, side, since}]."""
+    """The sides Thomas turned alerts off for, whatever the alert list says: [{tracker, market, side, since}]; market None
+    means every market of the tracker (the live props)."""
     _path(TENNIS)
-    import nba_live_alerts
-    return [{"tracker": t, "side": s, "since": d} for (t, s), d in nba_live_alerts.SIDES_OFF.items()]
+    import nba_live_alerts, stale_lines
+    return ([{"tracker": "Stale lines", "market": m, "side": s, "since": d} for (m, s), d in stale_lines.SIDES_OFF.items()]
+            + [{"tracker": t, "market": None, "side": s, "since": d} for (t, s), d in nba_live_alerts.SIDES_OFF.items()])
 
 
 def books_off():
