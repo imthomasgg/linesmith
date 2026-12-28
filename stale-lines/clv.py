@@ -227,11 +227,17 @@ def ready(row):
     return c["n"] >= FLAG_N and c["mean"] is not None and c["mean"] >= 0
 
 
-def alert_check(rows, entries, now=None):
+def silent(sides, tracker, market):
+    """True for a market whose Overs and Unders are both off (sides: sides_off()): listed or not, it sends no alert."""
+    return {"Over", "Under"} <= {o["side"] for o in sides if o["tracker"] == tracker and o["market"] in (None, market)}
+
+
+def alert_check(rows, entries, now=None, sides=()):
     """What the nightly self-audit acts on. on: the listed markets with their numbers today; add: markets of the
     alerting trackers that have earned alerts but aren't listed, as entries ready for add_alerts(); losing: listed
     markets now losing to the close (Thomas's call, never removed automatically); missing: listed markets the
-    scorecard no longer has (renamed, or their tracker failed to load)."""
+    scorecard no longer has (renamed, or their tracker failed to load). sides: sides_off(); a listed market with both
+    sides off is in none of on, add and losing: it alerts nothing and stays listed for the record of its past alerts."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     day = datetime.fromtimestamp(now or time.time(), ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
@@ -239,7 +245,7 @@ def alert_check(rows, entries, now=None):
     by = {(r["tracker"], r["market"]): r for r in rows}
     num = lambda r: {"with_close": r["clv"]["n"], "clv": r["clv"]["mean"], "status": r["clv"]["status"]}
     on = [dict(tracker=t, market=m, added=e.get("added"), **(num(by[(t, m)]) if (t, m) in by else {}))
-          for (t, m), e in listed.items()]
+          for (t, m), e in listed.items() if not silent(sides, t, m)]
     add = [{"tracker": r["tracker"], "market": r["market"], "added": day, "with_close": r["clv"]["n"],
             "clv": r["clv"]["mean"]} for r in rows
            if r["tracker"] in ALERT_TRACKERS and (r["tracker"], r["market"]) not in listed and ready(r)]
@@ -299,21 +305,22 @@ def view(now=None):
         pm = []
         errors.append(f"Polymarket check: {type(e).__name__}: {e}")
     try:
-        al = alert_check(rows, load_alerts(), now)
+        lc, off, boff = live_channel(), sides_off(), books_off()
+    except Exception as e:
+        lc, off, boff = None, [], []
+        errors.append(f"Live channel: {type(e).__name__}: {e}")
+    try:
+        al = alert_check(rows, load_alerts(), now, off)
     except Exception as e:
         al = None
         errors.append(f"Alert list: {type(e).__name__}: {e}")
     listed = {(m["tracker"], m["market"]) for m in (al or {}).get("on", [])}
     ready_now = {(m["tracker"], m["market"]) for m in (al or {}).get("add", [])}
-    for r in rows:  # on: sent to Discord; ready: earned it, added at the next nightly audit; off: building; None: no alerts
+    for r in rows:  # on: sent to Discord; ready: earned it, added at the next nightly audit; off: building, or both
+        # sides off; None: no alerts
         k = (r["tracker"], r["market"])
         r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
                        "on" if k in listed else "ready" if k in ready_now else "off")
-    try:
-        lc, off, boff = live_channel(), sides_off(), books_off()
-    except Exception as e:
-        lc, off, boff = None, [], []
-        errors.append(f"Live channel: {type(e).__name__}: {e}")
     import stale_lines as S
     return {"flag_n": FLAG_N, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off, "books_off": boff,
             "markets": rows, "count": count, "errors": errors,
@@ -324,7 +331,7 @@ def view(now=None):
 if __name__ == "__main__":
     if "--alerts" in sys.argv:  # the nightly self-audit's check, as JSON (the same as /api/clv's "alerts")
         rows, errors = scorecard()
-        print(json.dumps(dict(alert_check(rows, load_alerts()), errors=errors), indent=2))
+        print(json.dumps(dict(alert_check(rows, load_alerts(), sides=sides_off()), errors=errors), indent=2))
     elif "--add-alerts" in sys.argv:  # --add-alerts FILE [--to LIST]: FILE holds /api/clv's answer or its "alerts" part
         arg = lambda k: sys.argv[sys.argv.index(k) + 1] if k in sys.argv else None
         with open(arg("--add-alerts"), encoding="utf-8") as f:

@@ -96,6 +96,7 @@ def play(i, link="https://sportsbook.fanduel.com/addToBetslip?marketId=1&selecti
             "confirm": {"pinnacle": 3.1, "novig": 2.2}, "link": link}
 
 
+S.SIDES_OFF = {}                                       # how alerts are sent, not which
 S.alert([play(i) for i in range(12)])                  # short cards: 10 a message, as before
 assert [len(m["embeds"]) for m in sent] == [10, 2]
 assert all(e["url"].startswith("https://sportsbook.fanduel.com/") for m in sent for e in m["embeds"])

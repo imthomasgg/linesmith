@@ -12,6 +12,7 @@ REPO_LIST = C.ALERTS
 tmp = tempfile.mkdtemp()
 S.TRACK, S.LOG = tmp, os.path.join(tmp, "s.log")
 NOW = S.ts("2026-12-21T18:00:00Z")
+SWITCH, S.SIDES_OFF = S.SIDES_OFF, {}  # the list on its own first; the sides Thomas turned off have their own part below
 
 # ---- the committed list: valid, no repeats, only alerting trackers, and every entry met the bar when it was added
 assert C.ALERTS == os.path.join(HERE, "alert_markets.json")
@@ -42,7 +43,7 @@ put([("Stale lines", "NBA Points"), ("Stale lines", "NBA Total")])
 assert C.alerting() == {("Stale lines", "NBA Points"), ("Stale lines", "NBA Total")}
 
 
-def play(sport, market, ev=4.0, player="", pick="Under"):
+def play(sport, market, ev=4.0, player="", pick="Over"):
     return {"sport": sport, "market": market, "kind": "prop" if market.startswith("player_") else "game",
             "player": player, "pick": pick, "point": 20.5, "price": 110, "book": "draftkings", "ev": ev, "fair": 0.5,
             "fair_odds": 100, "playable_to": 105, "confirm": {"pinnacle": 1.0}, "game": "Away @ Home",
@@ -68,34 +69,31 @@ S.alert([play("NCAAB", "h2h")])
 assert len(hook) == 1 and hook[0]["content"].startswith("New stale line"), hook
 hook.clear()
 
-# NBA rebounds, points and assists Overs never alert (Thomas, 2026-12-28); their Unders do, and so do both sides of the 3s
-assert S.SIDES_OFF == {("NBA Rebounds", "Over"): "2026-12-28", ("NBA Points", "Over"): "2026-12-28",
-                       ("NBA Assists", "Over"): "2026-12-28"}
-reb = lambda side, who: play("NBA", "player_rebounds", player=who, pick=side)
-pts = lambda side, who: play("NBA", "player_points", player=who, pick=side)
-ast = lambda side, who: play("NBA", "player_assists", player=who, pick=side)
-thr = lambda side, who: play("NBA", "player_threes", player=who, pick=side)
-put([("Stale lines", f"NBA {m}") for m in ("Points", "Rebounds", "Assists", "3s made")])
-S.alert([reb("Over", "A"), pts("Over", "B"), ast("Over", "C")])
-assert hook == [], hook
-S.alert([f("Over", "A") for f in (reb, pts, ast, thr)] + [f("Under", "B") for f in (reb, pts, ast, thr)])
-sent = json.dumps(hook.pop())
-assert "5 new stale lines" in sent and hook == [], sent
-assert all(x in sent for x in ("B Under 20.5 Rebounds", "B Under 20.5 Points", "B Under 20.5 Assists", "A Over 20.5 3s made",
-                               "B Under 20.5 3s made")), sent
-assert not any(x in sent for x in ("A Over 20.5 Rebounds", "A Over 20.5 Points", "A Over 20.5 Assists")), sent
+# ---- the sides Thomas turned off (2026-12-28): the real switch, every NBA prop market listed, both sides of each
+S.SIDES_OFF = SWITCH
+assert SWITCH == {(f"NBA {m}", s): "2026-12-28" for m, s in (("Rebounds", "Over"), ("Points", "Over"), ("Assists", "Over"),
+                                                           ("3s made", "Under"), ("Points", "Under"))}
+PROPS = {"Points": "player_points", "Rebounds": "player_rebounds", "Assists": "player_assists", "3s made": "player_threes"}
+every = [play("NBA", k, player="P", pick=s) for k in PROPS.values() for s in ("Over", "Under")]
+put([("Stale lines", f"NBA {m}") for m in PROPS])
+S.alert(every)
+assert sorted(e["title"].split("   ")[0] for e in hook.pop()["embeds"]) == [
+    "P Over 20.5 3s made", "P Under 20.5 Assists", "P Under 20.5 Rebounds"] and hook == []
+S.alert([r for r in every if S.side_off(r)])
+assert hook == [], hook  # nothing left in the batch: no message at all
 # the nightly self-audit adding the markets doesn't turn them back on: its list knows no sides
-put([("Stale lines", "NBA 3s made")])
-new = C.add_alerts([{"tracker": "Stale lines", "market": m, "added": "2026-12-29", "with_close": 500, "clv": 9.0}
-                    for m in ("NBA Rebounds", "NBA Points", "NBA Assists")])
-assert len(new) == 3 and {("Stale lines", f"NBA {m}") for m in ("Rebounds", "Points", "Assists")} <= C.alerting()
-S.alert([reb("Over", "A"), pts("Over", "A"), ast("Over", "A")])
-assert hook == [], hook
-S.alert([reb("Under", "A")])
-assert hook.pop()["content"].startswith("New stale line: A Under 20.5") and hook == []
-assert not S.side_off(reb("Over", "A"), "2026-12-27") and S.side_off(reb("Over", "A"), "2026-12-28")  # by the day's games
-assert all({"tracker": "Stale lines", "market": m, "side": "Over", "since": "2026-12-28"} in C.sides_off()
-           for m in ("NBA Rebounds", "NBA Points", "NBA Assists"))
+put([("Stale lines", "NBA Rebounds")])
+new = C.add_alerts([{"tracker": "Stale lines", "market": f"NBA {m}", "added": "2026-12-29", "with_close": 500, "clv": 9.0} for m in PROPS])
+assert len(new) == 3 and {("Stale lines", f"NBA {m}") for m in PROPS} <= C.alerting()
+S.alert(every)
+assert len(hook.pop()["embeds"]) == 3 and hook == []
+over = play("NBA", "player_rebounds")
+assert not S.side_off(over, "2026-12-27") and S.side_off(over, "2026-12-28")  # by the day's games
+off = C.sides_off()
+assert all({"tracker": "Stale lines", "market": m, "side": s, "since": d} in off for (m, s), d in SWITCH.items())
+assert [m for m in PROPS if C.silent(off, "Stale lines", f"NBA {m}")] == ["Points"]  # both ways off
+assert not C.silent(off, "NBA live props", "In-game points")                         # live: its Unders still alert
+S.SIDES_OFF = {}
 
 # an unreadable list sends nothing (never every market) and says so in the scanner's log
 for bad in ("{not json", json.dumps({"markets": [{"market": "NBA Points"}]})):
@@ -134,6 +132,13 @@ assert {x["market"]: x.get("status") for x in chk["on"]} == {"NBA Points": "losi
 assert C.ready(rows[0]) and not C.ready(rows[1]) and not C.ready(rows[2]) and C.ready(rows[4])
 assert C.alert_check(rows, entries, S.ts("2026-12-22T04:30:00Z"))["add"][0]["added"] == "2026-12-21"  # Eastern date
 
+# a listed market with both sides off alerts nothing: not shown as on, not a question for Thomas, not added again
+off = [{"tracker": "Stale lines", "market": "NBA Points", "side": s, "since": "2026-12-28"} for s in ("Over", "Under")]
+both = C.alert_check(rows, entries, NOW, off)
+assert [x["market"] for x in both["on"]] == ["NBA Rebounds", "NBA Gone"] and both["losing"] == [], both
+assert both["add"] == chk["add"] and both["missing"] == chk["missing"]
+assert C.alert_check(rows, entries, NOW, off[:1]) == chk  # one side off: the market still alerts
+
 # ---- add_alerts: appends the new markets once, keeps the file's rule and earlier entries
 lst = os.path.join(tmp, "copy.json")
 shutil.copy(REPO_LIST, lst)
@@ -169,6 +174,11 @@ assert A == {("Stale lines", "NBA Spread"): "ready", ("Stale lines", "NBA Total"
              ("NBA live favourites", "In-game moneyline"): "off", ("NBA 3PT model", "3s, 25% model blend"): None,
              ("Stale lines", "NBA Rebounds"): "on"}, A
 assert v["alerts"]["trackers"] == ["Stale lines", "NBA live props", "NBA live favourites"] and not v["errors"], v["errors"]
+S.SIDES_OFF = {("NBA Points", s): "2026-12-28" for s in ("Over", "Under")}
+v = C.view(NOW)
+assert {m["market"]: m["alerts"] for m in v["markets"]}["NBA Points"] == "off" and not v["errors"], v["errors"]
+assert [m["market"] for m in v["alerts"]["on"]] == ["NBA Rebounds"]
+S.SIDES_OFF = {}
 os.remove(C.ALERTS)
 v = C.view(NOW)
 assert v["alerts"] is None and any(e.startswith("Alert list:") for e in v["errors"]), v["errors"]
