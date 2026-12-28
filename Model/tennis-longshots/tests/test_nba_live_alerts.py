@@ -70,15 +70,18 @@ m = hook.pop()[1]
 assert m["content"] == "Live: Al Under 24.5 points -150 at FanDuel · edge +12.2%" and "url" not in m["embeds"][0], m
 assert m["embeds"][0]["fields"][3]["value"].startswith("Skip it") and "bet slip" not in m["embeds"][0]["description"]
 # Overs of the live props never alert (Thomas, 2026-12-27: "Off"), nor do threes Unders (2026-12-28: "Turn them off");
-# the other Unders do, and so does every other log
+# the other Unders do. Nor do the live favourites, at any book (2026-12-28)
 A.SIDES_OFF = SWITCH
-assert SWITCH == {(N.TRACKER, None, "Over"): "2026-12-27", (N.TRACKER, "In-game threes", "Under"): "2026-12-28"}
+assert SWITCH == {(N.TRACKER, None, "Over"): "2026-12-27", (N.TRACKER, "In-game threes", "Under"): "2026-12-28",
+                  (F.TRACKER, F.MARKET, None): "2026-12-28"}
 assert A.send(N.TRACKER, [play("Cy", "3PM", 0.9, side=x) for x in ("Over", "Under")], logged.append) == 0 and hook == []
 what = lambda m, side, book="fanduel", day=None, t=N.TRACKER: A.alerts_off(t, m, side, book, day)
 assert what("In-game threes", "Under") == "Threes Unders" == what("In-game threes", "Under", "fanatics")
 assert what("In-game threes", "Over") == "Overs" and what("In-game points", "Under") is None
 assert what("In-game threes", "Under", day="2026-12-27") is None and what("In-game threes", "Under", day="2026-12-28") == "Threes Unders"
-assert what("In-game threes", "Under", "fanatics", "2026-12-27") == "Fanatics" and what(F.MARKET, None, t=F.TRACKER) is None
+assert what("In-game threes", "Under", "fanatics", "2026-12-27") == "Fanatics"
+assert what(F.MARKET, None, t=F.TRACKER) == "Moneyline" == what(F.MARKET, "", "fanatics", "2026-12-28", F.TRACKER)
+assert what(F.MARKET, "", "fanatics", "2026-12-27", F.TRACKER) == "Fanatics" and what(F.MARKET, "", "fanduel", "2026-12-27", F.TRACKER) is None
 overs = [play("Al", "PTS", side="Over"), play("Cy", "3PM", 0.9, side="Over")]
 assert A.send(N.TRACKER, overs, logged.append) == 0 and hook == []
 assert A.send(N.TRACKER, overs + [play("Ed", "PTS")], logged.append) == 1
@@ -91,16 +94,19 @@ assert len(new) == 3 and {(N.TRACKER, N.market_name(s)) for s in N.SERIES} <= C.
 every = [play("Al", s, side=side) for s in N.SERIES for side in ("Over", "Under")]
 assert A.send(N.TRACKER, every, logged.append) == 3
 assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") == 3 and "threes" not in c and hook == [], c
-put([(F.TRACKER, F.MARKET)])
-assert A.send(F.TRACKER, [dict(play("BOS", "PTS"), market_name=F.MARKET, side="Over")], logged.append) == 1 and hook.pop()
+put([(N.TRACKER, "In-game points")])
+assert len(C.add_alerts([{"tracker": F.TRACKER, "market": F.MARKET, "added": "2026-12-29", "with_close": 500, "clv": 9.0}])) == 1
+fav = lambda b: dict(play("BOS", "PTS", 0.3, side=None), market_name=F.MARKET, pick="BOS ML", book=b)
+assert A.send(F.TRACKER, [fav(b) for b in A.BOOK], logged.append) == 0 and hook == []
 off = C.sides_off()
+assert {"tracker": F.TRACKER, "market": F.MARKET, "side": None, "since": "2026-12-28"} in off and C.silent(off, F.TRACKER, F.MARKET)
 assert {"tracker": N.TRACKER, "market": None, "side": "Over", "since": "2026-12-27"} in off
 assert {"tracker": N.TRACKER, "market": "In-game threes", "side": "Under", "since": "2026-12-28"} in off
 assert [s for s in N.SERIES if C.silent(off, N.TRACKER, N.market_name(s))] == ["3PM"]  # both ways off: not shown as alerting
 # nor does any live play at Fanatics, prop or favourite (Thomas, 2026-12-27), whatever markets are listed
 assert A.BOOKS_OFF == {"fanatics": "2026-12-27"} and C.books_off() == [{"book": "Fanatics", "since": "2026-12-27"}]
 put([(N.TRACKER, N.market_name(s)) for s in N.SERIES] + [(F.TRACKER, F.MARKET)])
-fav = lambda b: dict(play("BOS", "PTS", 0.3, side=None), market_name=F.MARKET, pick="BOS ML", book=b)
+del A.SIDES_OFF[(F.TRACKER, F.MARKET, None)]  # a favourite back on: Fanatics is still off for it
 assert A.send(N.TRACKER, [play("Al", s, 0.9, book="fanatics", side=x) for s in N.SERIES for x in ("Over", "Under")], logged.append) == 0
 assert A.send(F.TRACKER, [fav("fanatics")], logged.append) == 0 and hook == []
 assert A.send(N.TRACKER, [play("Al", "PTS", 0.9, book="fanatics"), play("Bo", "REB", book="draftkings"), play("Cy", "AST")], logged.append) == 2

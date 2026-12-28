@@ -150,6 +150,15 @@ assert o["rules"] == "2026-12-29" and o["starts"] == ["2026-12-13", "2026-12-20"
 S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}
 A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")] = "2026-12-28"
 assert who(T.view(NOW), "props") == []
+del A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")]
+A.SIDES_OFF[(F.TRACKER, F.MARKET, None)] = "2026-12-28"  # a whole market, as the favourites since 2026-12-28: no play, no row
+listed()
+o = T.view(NOW)
+json.dumps(o, allow_nan=False)
+assert o["errors"] == [] and who(o, "fav") == [] and who(o, "props") == who(v, "props") and o["logged"] == 11, o["errors"]
+assert all("fav" not in {m["kind"] for m in b["markets"]} and b["views"]["fav"]["n"] == 0 for b in o["by"].values())
+assert W(o)["all"]["units"] == round(every["units"] - favs["units"], 2)
+assert {"tracker": F.TRACKER, "market": F.MARKET, "side": None, "since": "2026-12-28"} in o["sides_off"]
 A.SIDES_OFF, A.BOOKS_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}, {}  # Fanatics back on: its plays, not the same bets twice
 o = T.view(NOW)
 assert who(o, "props") == who(v, "props") and {row(x, o)["book"] for x in ("Ld", "Li")} == {"Fanatics"}, who(o, "props")
