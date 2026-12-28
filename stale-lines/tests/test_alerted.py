@@ -15,6 +15,7 @@ S.TRACK = F.TRACK = N.TRACK = tmp
 S.LOG = os.path.join(tmp, "s.log")
 S.LOG_CSV, S.OTHER_CSV, S.DISAGREE_CSV, S.OFF_CSV = (os.path.join(tmp, f) for f in ("f.csv", "o.csv", "d.csv", "off.csv"))
 F.CSV, N.CSV, C.ALERTS = (os.path.join(tmp, f) for f in ("fav.csv", "props.csv", "alerts.json"))
+S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}  # a switch of the test's own: Thomas's changes over time
 NOW = S.ts("2026-12-29T01:00:00Z")  # Monday Dec 28, 8 PM Eastern
 D25, D26, D27, D28 = (f"2026-12-{d}T00:30:00Z" for d in (26, 27, 28, 29))  # 7:30 PM Eastern on Dec 25 to 28
 
@@ -95,9 +96,10 @@ assert (both["today"]["n"], both["today"]["open"], both["today"]["label"]) == (3
 M = {(m["tracker"], m["market"]): m for m in v["markets"]}
 assert set(M) == set(LIST) and [m["kind"] for m in v["markets"]] == ["pre", "pre", "live", "live"], v["markets"]
 assert M[("Stale lines", "NBA Rebounds")]["since"] == "2026-12-26" and M[("Stale lines", "NBA Rebounds")]["n"] == 3
-assert M[("Stale lines", "NBA Rebounds")]["side_off"] == {"side": "Over", "since": "2026-12-28"}
-assert M[(N.TRACKER, "In-game points")]["side_off"] == {"side": "Over", "since": "2026-12-27"}
-assert M[(F.TRACKER, F.MARKET)]["side_off"] is None and v["books_off"] == [{"book": "Fanatics", "since": "2026-12-27"}]
+assert M[("Stale lines", "NBA Rebounds")]["sides_off"] == [{"side": "Over", "since": "2026-12-28"}]
+assert M[("Stale lines", "NBA Points")]["sides_off"] == []
+assert M[(N.TRACKER, "In-game points")]["sides_off"] == [{"side": "Over", "since": "2026-12-27"}]
+assert M[(F.TRACKER, F.MARKET)]["sides_off"] == [] and v["books_off"] == [{"book": "Fanatics", "since": "2026-12-27"}]
 assert sum(m["n"] for m in v["markets"]) == both["n"]
 
 # a bet slip link only while the game hasn't started; "playable to" as on the alert
@@ -120,6 +122,12 @@ assert "P9 Under 7.5 3s made" in who(T.view(NOW)) and T.view(NOW)["views"]["pre"
 S.SIDES_OFF[("NBA Rebounds", "Under")] = "2026-12-26"
 assert not [p for p in who(T.view(NOW)) if "Under 7.5 Rebounds" in p]
 del S.SIDES_OFF[("NBA Rebounds", "Under")]
+S.SIDES_OFF.update({("NBA Points", s): "2026-12-28" for s in ("Over", "Under")})  # both sides off: the earlier alerts stay
+o = T.view(NOW)
+m = next(m for m in o["markets"] if m["market"] == "NBA Points")
+assert [x["side"] for x in m["sides_off"]] == ["Over", "Under"] and m["n"] == 2
+assert [p for p in who(o, "pre") if "Points" in p] == ["P7 Under 7.5 Points", "P8 Under 7.5 Points"], who(o, "pre")
+S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}
 listed()
 
 # the list is cut at ROWS, newest first; the figures still count every play

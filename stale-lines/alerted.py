@@ -116,9 +116,9 @@ def view(now=None):
     for (tracker, market), since in added.items():
         ps = by.get((tracker, market), [])
         lo, hi = band(ps)
-        off = next((o for o in sides if o["tracker"] == tracker and o["market"] in (None, market)), None)
+        off = [{"side": o["side"], "since": o["since"]} for o in sides if o["tracker"] == tracker and o["market"] in (None, market)]
         markets.append(dict(total(ps), kind="live" if tracker in C.LIVE_TRACKERS else "pre", tracker=tracker, market=market,
-                            since=since, side_off=off and {"side": off["side"], "since": off["since"]}, roi_lo=lo, roi_hi=hi))
+                            since=since, sides_off=off, roi_lo=lo, roi_hi=hi))
     markets.sort(key=lambda m: (m["kind"] != "pre", -m["n"], m["market"]))
     return {"views": {"all": record(plays, now), "pre": record(of("pre"), now), "live": record(of("live"), now)},
             "markets": markets, "books_off": C.books_off(), "need": C.FLAG_N, "since": min(added.values(), default=None),
