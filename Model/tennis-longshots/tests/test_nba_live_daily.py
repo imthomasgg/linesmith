@@ -91,10 +91,24 @@ both = D.payload(D.plays(), date(2026, 12, 27), C_ADDED)
 v = {f["name"]: f["value"] for f in both["embeds"][0]["fields"]}
 assert both["embeds"][0]["description"].split("\n") == ["2 live plays alerted here", "**Moneyline** · 1-0 · `+0.50u` · ROI +50.0% · CLV +20.0%",
                                                         "**Points** · 1-0 · `+0.90u` · ROI +90.0% · CLV +5.0%"], both["embeds"][0]
-assert [x[:x.index("u`") + 2] for x in v["Logged, alerts off"].split("\n")] == ["**Overs** · 1-2 · `-0.50u`", "**Fanatics, except Overs** · 2-0 · `+2.50u`"], v
+assert [x[:x.index("u`") + 2] for x in v["Logged, alerts off"].split("\n")] == ["**Overs** · 1-2 · `-0.50u`", "**Fanatics, all other plays** · 2-0 · `+2.50u`"], v
 before = D.payload(D.plays(), date(2026, 12, 22), C_ADDED)["embeds"][0]
 assert "**Moneyline** · 1-0" in before["description"] and "Logged, alerts off" not in [f["name"] for f in before["fields"]]
 N.save_rows(old), F.save_rows(favs)
+# threes Unders stopped on Dec 28: a line of their own from that day's games on, Fanatics last; alerted before it
+D28 = "2026-12-28T20:40:00Z"
+for tip, iso in ((D27, date(2026, 12, 27)), (D28, date(2026, 12, 28))):
+    N.save_rows([prop(tip, "3PM", "won", "1.0", side="Under"), prop(tip, "PTS", "lost", "-1.0", side="Under"), prop(tip, "3PM", "lost", "-1.0"),
+                 prop(tip, "3PM", "won", "2.0", side="Under", book="fanatics"), prop(tip, "AST", "won", "3.0", side="Under", book="fanatics")])
+    m = D.payload(D.plays(), iso, {(N.TRACKER, N.market_name(s)): "2026-12-22" for s in ("PTS", "3PM", "AST")})
+    f = {f["name"]: f["value"] for f in m["embeds"][0]["fields"]}["Logged, alerts off"].split("\n")
+    f = [x[:x.index("u`") + 2] for x in f]
+    if iso.day == 27:
+        assert m["content"].endswith("1-1, +0.00u") and f == ["**Overs** · 0-1 · `-1.00u`", "**Fanatics, all other plays** · 2-0 · `+5.00u`"], (m, f)
+    else:
+        assert m["content"].endswith("0-1, -1.00u") and f == ["**Overs** · 0-1 · `-1.00u`", "**Threes Unders** · 2-0 · `+3.00u`",
+                                                              "**Fanatics, all other plays** · 1-0 · `+3.00u`"], (m, f)
+N.save_rows(old)
 # a CLV just under 0 reads +0.0%, not -0.0%
 assert D.line("X", D.total([dict(D.plays()[1], clv=-0.02)])).endswith("CLV +0.0%")
 # a night of 300 plays in every market stays inside Discord's limits

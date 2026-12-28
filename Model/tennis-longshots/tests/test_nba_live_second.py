@@ -94,7 +94,7 @@ m = D.message(date(2026, 12, 28))
 day, far = m["embeds"]
 assert m["content"] == "Live plays, Mon Dec 28: 2-0, +2.55u" and day["description"].startswith("2 live plays alerted here\n**Points** · 2-0"), m
 off = {f["name"]: f["value"] for f in day["fields"]}["Logged, alerts off"].split("\n")
-assert off[0].startswith("**Overs** · 0-1") and off[1].startswith("**Fanatics, except Overs** · 2-0 · `+2.80u`"), off
+assert off[0].startswith("**Overs** · 0-1") and off[1].startswith("**Fanatics, all other plays** · 2-0 · `+2.80u`"), off
 assert far["description"].split("\n")[0].startswith("**Alerts here** · 2-0 · `+2.55u`") and "**Every live play logged** · 2-1" in far["description"], far
 
 
@@ -119,6 +119,11 @@ fresh()
 keep, A.BOOKS_OFF = A.BOOKS_OFF, {}
 assert len(scan({(FN, AL): (-170, 130)})) == 1 and scan({(FD, AL): (-160, 125)}) == [] and two() == []
 A.BOOKS_OFF = keep
+# a side of a market that is off (threes Unders, Thomas, 2026-12-28; points here): logged at Fanatics, nothing at a second book
+fresh()
+A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")] = "2026-12-28"
+assert scan({(FN, AL): (-170, 130)}) == [] and scan({(FD, AL): (-160, 125)}) == [] and two() == [] and log() == [(AL, "Under", FN, "130")]
+del A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")]
 # whatever goes wrong in it, the log carries on
 fresh()
 N.second_plays = lambda *a: 1 / 0

@@ -74,7 +74,7 @@ SECOND LOG (2026-12-27, after Thomas turned the live alerts at Fanatics off): th
 stat and side, so a play logged at Fanatics hid the same bet at FanDuel or DraftKings: for 19 of the first 64 Fanatics
 Unders one of them cleared the rule at that scan (3) or later in the game (16), and it could not alert. Such a play, the
 first one at a book whose alerts are on, passes the same rule and live check, is alerted, and is graded in a file of its
-own (second_csv()). It is never in this log, its record, its pass bar or the Unders test: view() has it under "second".
+own (second_csv()); a side whose alerts are off (nba_live_alerts.SIDES_OFF) has none. It is never in this log, its record, its pass bar or the Unders test: view() has it under "second".
 
 UNDERS TEST (Thomas, 2026-12-27): nba_live_unders.py, a test with a rule and pass marks of its own on this log's Unders.
 It reads each scan and writes a file of its own; nothing here depends on it."""
@@ -541,7 +541,7 @@ def second_plays(rows, second, book, kg, game):
     book whose alerts are on, that aren't in the second log yet. One per player, stat and side, live-checked like any play."""
     hidden = {play_key(r) for r in rows if r["game"] == game and r["book"] in A.BOOKS_OFF} - {play_key(r) for r in second}
     found = [c for c in candidates(book, kg) if (game, c["pk"], c["stat"], c["side"]) in hidden
-             and not A.alerts_off(TRACKER, c["side"], c["book"])] if hidden else []
+             and not A.alerts_off(TRACKER, market_name(c["stat"]), c["side"], c["book"])] if hidden else []
     first = {}
     for c in live_check(found, book)[0] if found else []:
         first.setdefault((c["pk"], c["stat"], c["side"]), c)

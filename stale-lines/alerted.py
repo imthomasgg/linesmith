@@ -121,7 +121,7 @@ def view(now=None):
                             since=since, sides_off=off, roi_lo=lo, roi_hi=hi))
     markets.sort(key=lambda m: (m["kind"] != "pre", -m["n"], m["market"]))
     return {"views": {"all": record(plays, now), "pre": record(of("pre"), now), "live": record(of("live"), now)},
-            "markets": markets, "books_off": C.books_off(), "need": C.FLAG_N, "since": min(added.values(), default=None),
+            "markets": markets, "sides_off": sides, "books_off": C.books_off(), "need": C.FLAG_N, "since": min(added.values(), default=None),
             "logged": len(plays), "day": S.bet_day(now).isoformat(), "errors": errors,
             "rows": [dict({k: v for k, v in p.items() if k not in ("tracker", "game", "final")},
                           clv=None if p["clv"] is None else round(p["clv"], 2)) for p in plays[:ROWS]]}

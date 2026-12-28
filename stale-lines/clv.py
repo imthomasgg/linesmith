@@ -281,11 +281,11 @@ def live_channel():
 
 def sides_off():
     """The sides Thomas turned alerts off for, whatever the alert list says: [{tracker, market, side, since}]; market None
-    means every market of the tracker (the live props)."""
+    means every market of the tracker (the live props' Overs)."""
     _path(TENNIS)
     import nba_live_alerts, stale_lines
     return ([{"tracker": "Stale lines", "market": m, "side": s, "since": d} for (m, s), d in stale_lines.SIDES_OFF.items()]
-            + [{"tracker": t, "market": None, "side": s, "since": d} for (t, s), d in nba_live_alerts.SIDES_OFF.items()])
+            + [{"tracker": t, "market": m, "side": s, "since": d} for (t, m, s), d in nba_live_alerts.SIDES_OFF.items()])
 
 
 def books_off():
