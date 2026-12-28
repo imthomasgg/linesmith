@@ -84,7 +84,7 @@ assert A.send(N.TRACKER, every, logged.append) == 4
 assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") == 4 and hook == [], c
 put([(F.TRACKER, F.MARKET)])
 assert A.send(F.TRACKER, [dict(play("BOS", "PTS"), market_name=F.MARKET, side="Over")], logged.append) == 1 and hook.pop()
-assert C.sides_off() == [{"tracker": N.TRACKER, "side": "Over", "since": "2026-12-27"}]
+assert {"tracker": N.TRACKER, "market": None, "side": "Over", "since": "2026-12-27"} in C.sides_off()
 # nor does any live play at Fanatics, prop or favourite (Thomas, 2026-12-27), whatever markets are listed
 assert A.BOOKS_OFF == {"fanatics": "2026-12-27"} and C.books_off() == [{"book": "Fanatics", "since": "2026-12-27"}]
 put([(N.TRACKER, N.market_name(s)) for s in N.SERIES] + [(F.TRACKER, F.MARKET)])

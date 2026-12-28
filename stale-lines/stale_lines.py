@@ -74,6 +74,8 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
 - Discord alerts (Thomas, 2026-12-21): only plays in a market on the alert list (clv.ALERTS, alert_markets.json: 100+
   plays with a close and an average CLV of 0 or more, added by the nightly self-audit) are sent; every play is still
   logged, graded and on the board, so the other markets keep building toward the bar (alert()).
+  Never: NBA rebounds and points Overs (Thomas, 2026-12-28: "Drop it", to each): logged, graded and on the board as
+  before, their Unders still alert. SIDES_OFF is the switch, here and not in the alert list, which knows no sides.
 - Markets switched off (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt spreads, NFL moneylines
   and alt totals, NHL alt team totals (OFF_MARKETS). record() drops their flags, so they are never logged, alerted or
   shown on the board. Plays logged in them before are moved out of the log into OFF_CSV (kept, not deleted) and left
@@ -196,6 +198,12 @@ PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("N
 # play on that market (the close), NFL moneylines while the Kalshi paper bot runs.
 OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"), ("NBA", "alternate_spreads"),
                ("NFL", "h2h"), ("NFL", "alternate_totals"), ("NHL", "alternate_team_totals")}
+# Sides without Discord alerts, whatever the alert list says: (market as the CLV tab names it, pick) -> the first day of
+# games without them. Still logged, graded and on the board. Thomas, 2026-12-28, "Drop it" to each, on the plays of Dec
+# 13-27: NBA rebounds Overs 56-54, +0.7% ROI, average CLV +0.9% over 110 plays (Unders +3.9%); NBA points Overs 40-38,
+# +0.9% ROI, average CLV +0.7% over 78 (Unders +3.0%). Thomas's call only, never the nightly self-audit's: it adds
+# markets to the alert list, which can't bring a side back.
+SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28", ("NBA Points", "Over"): "2026-12-28"}
 MIN_EV = {"game": 0.02, "prop": 0.03}
 # Top plays filter (Thomas, 2026-12-21): with the live trackers the models flag 300+ plays a day, too many to bet by
 # hand. A backtest of this log (Dec 13-20, 681 graded plays; files in the project folder trim-plays/) found EV at the
@@ -1254,6 +1262,13 @@ def market_name(r):
     return f"{r['sport']} {MKT.get(r['market'], r['market'])}"
 
 
+def side_off(r, day=None):
+    """True for a play on a side Thomas turned the alerts off for (SIDES_OFF). With day (YYYY-MM-DD), whether it was off by
+    that day's games."""
+    since = SIDES_OFF.get((market_name(r), r["pick"]))
+    return since is not None and (day is None or since <= day)
+
+
 def alert(new):
     """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
     Webhook: STALE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be
@@ -1262,7 +1277,8 @@ def alert(new):
     2026-12-17 the scanner doesn't flag the others at all, so this filter is only a guard.
     Only plays in a market on the alert list are sent (Thomas, 2026-12-21: markets with 100+ plays with a close that
     aren't losing to it; clv.ALERTS, added to by the nightly self-audit). The rest are logged and graded as before, so
-    they keep building toward it. An unreadable list sends nothing (and says so in the log), never everything."""
+    they keep building toward it. An unreadable list sends nothing (and says so in the log), never everything.
+    A side in SIDES_OFF is never sent, listed market or not (Thomas, 2026-12-28: NBA rebounds and points Overs)."""
     url = alert_webhook()
     new = [r for r in new or [] if agree(r.get("confirm")) == "yes"]
     if not url or not new:
@@ -1273,7 +1289,7 @@ def alert(new):
     except Exception as e:
         log(f"alert list unreadable, {len(new)} alert(s) not sent: {type(e).__name__}: {e}")
         return
-    new = [r for r in new if ("Stale lines", market_name(r)) in on]
+    new = [r for r in new if ("Stale lines", market_name(r)) in on and not side_off(r)]
     if not new:
         return
     new = sorted(new, key=lambda r: -float(r["ev"]))
