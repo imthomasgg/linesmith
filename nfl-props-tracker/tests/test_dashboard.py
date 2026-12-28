@@ -1,6 +1,6 @@
 """Offline test for the dashboard's /api answers: strict JSON only (NaN / Infinity from pandas averages become null,
 because the browser's JSON.parse rejects them and the whole tab would fail). Fake tracker modules, no network."""
-import io, json, math, os, sys, types
+import io, json, math, os, re, sys, types
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import dashboard as D
 
@@ -67,6 +67,10 @@ for gone in ("/api/kalshi_maker", "/api/kalshi_temp", "/api/tennis_retire", "fun
              "function retire()", "Temp making", "Kalshi bot", "Tennis retirements", "Retirement logger", "pksave", "D.km", "D.kt", "D.tr"):
     assert gone not in page, gone
 assert "label:'Kalshi'" not in page
+# nothing from another site may hold the page back: a normal font stylesheet kept it blank until Google answered (2026-12-28)
+for link in re.findall(r"<link[^>]*stylesheet[^>]*>", page):
+    assert 'media="print"' in link and "onload=\"this.media='all'\"" in link, link
+assert "<script src=" not in page and "@import" not in page
 # live props has two records (Thomas, 2026-12-21): every play, and only the ones still up at the next check
 for need in ("S=p.still||null", "<h2>Two records</h2>", "Still up at the next check", "lpup(", "localStorage.ls_lpup"):
     assert need in page, need
