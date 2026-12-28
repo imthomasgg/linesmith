@@ -114,7 +114,6 @@ logged = {(r["event_id"], r["kind"], r["book"]) for r in rows.values()}
 assert logged == {("g1", "game", "fanatics"), ("h1", "game", "fanatics"), ("p1", "prop", "draftkings"),
                   ("s1", "game", "fanatics")}, logged
 assert {r["event_id"] for r in sent} == {"g1", "h1", "p1", "s1"}  # alerted
-assert "p1" in S.PROP_SNAP and S.PROP_SNAP["p1"][0] == NOW  # late_scratch's baseline is the fast loop's pull
 st = S.STATUS
 assert st["last_fast"] == iso(NOW) and st["fast_mode"] == "fast", st
 assert st["fast_plan"] == {"NBA": 60, "NFL": 60, "NHL": 60, "NCAAB": 60, "props": 1, "extra": 1, "alt": 0, "alt_hot": 0}, \
@@ -135,7 +134,6 @@ S.fast_poll(rows, now=NOW + 60)
 assert sorted(c[0] for c in calls if c[0].endswith("odds")) == sorted(
     [f"{k}/odds" for k in S.SPORTS] + ["basketball_nba/events/p1/odds", "soccer_epl/odds"]), calls
 assert len(sent) == 4 and int(rows[next(i for i in rows if i.startswith("g1|"))]["polls"]) == 3  # no repeat alerts
-assert S.PROP_SNAP["p1"][0] == NOW  # late_scratch's baseline stays at the 5-minute pace
 
 # ------------------------------------------------ the 5-minute poll reuses what the fast loop pulled
 calls.clear()

@@ -122,12 +122,11 @@ def stale(rows, day):
     added = None
     if STALE_ALERTED_ONLY:
         import clv
-        added = {m["market"]: m["added"] for m in clv.load_alerts() if m["tracker"] == "Stale lines"}
+        added = clv.added()
     ps, groups = [], {}
     for r in rows.values():
         name = S.market_name(r)
-        if S.bet_day(S.ts(r["commence"])) != day or added is not None and (
-                added.get(name, "9999") > day.isoformat() or S.side_off(r, day.isoformat())):
+        if S.bet_day(S.ts(r["commence"])) != day or added is not None and not S.was_alerted(r, added):
             continue
         p = {"result": r.get("result") or "", "pl": r.get("profit"), "clv": S.play_clv(r), "game": r["event_id"],
              "at": (r["commence"], r["first_seen"]), "market": name}

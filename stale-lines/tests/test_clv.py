@@ -4,15 +4,14 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import clv as C
 import stale_lines as S
-import late_scratch as L
 C._path(C.NBA_PROPS); C._path(C.TENNIS)
 import paper_view as P, nba_live_fav as F, nba_live_props as LP
 
 tmp = tempfile.mkdtemp()
-S.TRACK = L.TRACK = F.TRACK = LP.TRACK = tmp
+S.TRACK = F.TRACK = LP.TRACK = tmp
 LP.CSV = os.path.join(tmp, "lp.csv")
 S.LOG_CSV, S.BOARD, S.LOG, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "o.csv", "d.csv"))
-L.CSV, F.CSV = (os.path.join(tmp, f) for f in ("a.csv", "lf.csv"))
+F.CSV = os.path.join(tmp, "lf.csv")
 P.PAPER = tmp
 NOW = S.ts("2026-12-17T20:00:00Z")
 PAST, LATER = "2026-12-16T00:00:00Z", "2026-12-18T00:00:00Z"
@@ -51,14 +50,6 @@ i += 1; r = flag(i, "NBA", "player_points", "prop", -9.0, commence=LATER); rows[
 i += 1; r = flag(i, "NBA", "player_points", "prop", 50.0, result="void", profit=0.0); rows[r["id"]] = r  # sat: no CLV
 S.save_log(rows)
 
-# ---- late scratch: two points overs (one with no FanDuel line at the close), one not started
-with open(L.CSV, "w", newline="", encoding="utf-8") as f:
-    w = csv.DictWriter(f, fieldnames=L.COLS); w.writeheader()
-    for j, (clv, com, res, pr) in enumerate([(3.0, PAST, "win", 0.9), ("", PAST, "loss", -1), (5.0, LATER, "", ""),
-                                             (40.0, PAST, "void", 0.0)]):  # the last one sat: no CLV
-        w.writerow({"id": f"s{j}", "market": "player_points", "commence": com, "clv": clv, "result": res, "profit": pr,
-                    "edge": 2.0, "first_seen": PAST})
-
 # ---- NBA 3s: CLV stored as a fraction; the calibration version has no file yet
 with open(os.path.join(tmp, P.VARIANTS[0][3]), "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=["date", "clv", "pnl_best"]); w.writeheader()
@@ -90,8 +81,7 @@ pts = M[("Stale lines", "NBA Points")]
 assert pts["clv"]["status"] == "early" and pts["plays"] == 31 and pts["clv"]["need"] == 70, pts
 assert pts["clv"]["n"] == 30 and pts["clv"]["mean"] == 2.0, pts  # the void's +50% is left out
 assert pts["close"] == "FanDuel devigged"
-sc = M[("Late scratch", "NBA Points overs")]
-assert sc["plays"] == 3 and sc["clv"]["n"] == 1 and sc["clv"]["mean"] == 3.0 and sc["units"] == -0.1, sc
+assert "Late scratch" not in {m["tracker"] for m in v["markets"]} | set(C.ALERT_TRACKERS)  # removed (Thomas, 2026-12-28)
 th = M[("NBA 3PT model", "3s, 25% model blend")]
 assert th["clv"]["n"] == 2 and th["clv"]["mean"] == 1.5 and th["units"] == 0.2 and th["tab"] == "nba/threes", th
 assert not any(m["market"].startswith("3s, calibration") for m in v["markets"])
@@ -102,10 +92,10 @@ assert lp["plays"] == 2 and lp["clv"]["n"] == 1 and lp["clv"]["mean"] == 5.0 and
 assert lp["tab"] == "nba/lprops" and M[("NBA live props", "In-game rebounds")]["clv"]["n"] == 0
 assert not any(m["tracker"] == "NBA spread fade" for m in v["markets"])  # removed (Thomas, 2026-12-18)
 assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": len(v["markets"]) - 2}, v["count"]
-assert v["with_close"] == 120 + 110 + 30 + 1 + 2 + 1 + 1 and v["flag_n"] == 100
+assert v["with_close"] == 120 + 110 + 30 + 2 + 1 + 1 and v["flag_n"] == 100
 
 # combined P/L (Thomas, 2026-12-21): stale lines + live favourites + live props, 1u a play, so ROI = units / graded;
-# late scratch (-0.1u) and the 3s model (+0.2u) stay out, and so do voids and open bets
+# the 3s model (+0.2u) stays out, and so do voids and open bets
 cb = v["combined"]
 assert cb["units"] == 6.4 and cb["graded"] == 123 and cb["roi"] == 5.2 and cb["missing"] == [], cb
 assert [(b["tracker"], b["units"], b["graded"], b["roi"]) for b in cb["by"]] == [
@@ -116,20 +106,16 @@ assert C.combined([])["roi"] is None and C.combined([])["units"] == 0
 odd = [C.market("Stale lines", f"m{k}", [(None, 10 / 11)], "stale/log", "") for k in range(7)]
 assert C.combined(odd)["units"] == round(70 / 11, 2) == 6.36, C.combined(odd)
 
-# the stale-lines and late-scratch tabs carry the same CLV status per market
+# the stale-lines tab carries the same CLV status per market
 sv = S.view(now=NOW)
 bm = {(x["sport"], x["market"]): x for x in sv["by_market"]}
 assert sv["by_market"][0]["market"] == "Moneyline" and bm[("NHL", "Moneyline")]["clv"]["status"] == "losing", sv["by_market"]
 assert bm[("NBA", "Points")]["clv"]["n"] == 30 and sv["flag_n"] == 100
-lv = L.view(now=NOW)
-assert lv["by_market"][0]["clv"]["n"] == 1 and lv["by_market"][0]["n"] == 4, lv["by_market"]
-# voids leave every CLV average: the stale-lines summary and signal, late scratch's summary (CLV and line CLV)
+# voids leave every CLV average: the stale-lines summary and signal
 vd = [flag(900, "NBA", "player_points", "prop", 50.0, result="void", profit=0.0), flag(901, "NBA", "h2h", "game", 2.0),
       flag(902, "NBA", "h2h", "game", 4.0)]
 assert S.summarise(vd)["with_close"] == 2 and S.summarise(vd)["avg_clv"] == 3.0 and S.summarise(vd)["void"] == 1
 assert S.signal(vd)["clv"]["n"] == 2
-ls = L.summary([{"result": "void", "clv": "40", "line_clv": "2", "edge": "2"}, {"result": "", "clv": "3", "line_clv": "1", "edge": "2"}])
-assert ls["with_clv"] == 1 and ls["avg_clv"] == 3.0 and ls["with_close"] == 1 and ls["avg_line_clv"] == 1.0, ls
 
 # one broken tracker doesn't hide the others
 F.load_rows = lambda: 1 / 0

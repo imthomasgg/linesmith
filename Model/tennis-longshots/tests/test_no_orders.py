@@ -30,9 +30,8 @@ EXEMPT = {"Model/tennis-longshots/tests/test_no_orders.py", "nfl-props-tracker/t
 # (a webhook, an exchange call, a form login) has to be added here on purpose, with a look at what it sends.
 BODY = {"stale-lines/stale_lines.py": 1, "stale-lines/weekly_report.py": 1, "deploy/health.py": 1,   # the senders
         "deploy/update.sh": 1, "deploy/linesmith-update": 1,
-        # calls to stale_lines.post, the Discord sender (S.post): the new-series digest, scratch alerts and the daily
-        # recap, and the Discord test's fake posts
-        "stale-lines/kalshi_new_series.py": 1, "stale-lines/late_scratch.py": 2, "stale-lines/tests/test_discord.py": 4,
+        # calls to stale_lines.post, the Discord sender (S.post): the new-series digest, and the Discord test's fake posts
+        "stale-lines/kalshi_new_series.py": 1, "stale-lines/tests/test_discord.py": 4,
         # the live NBA plays' alerts, in their own Discord channel (Thomas, 2026-12-22): one call to S.post
         "Model/tennis-longshots/nba_live_alerts.py": 1,
         # and their daily results in the same channel (Thomas, 2026-12-23): one call to S.post

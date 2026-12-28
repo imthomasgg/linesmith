@@ -31,20 +31,25 @@ FOOTER = {"text": "linesmith · live plays · paper"}
 
 def plays():
     """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), side (props only), book, day,
-    at (when it was logged), game, result, pl, clv (%, None without one), up (still up at the next check) and second (from
-    the second log)."""
+    at (when it was logged), game, result, pl, clv (%, None without one), up (still up at the next check), told (whether
+    the next check could say) and second (from the second log). For the Alerted tab (stale-lines/alerted.py): start, pick
+    and matchup as on the alert, price, fair and edge."""
     out = []
-    prop = lambda r: N.market_name(r["stat"]), lambda r: r["game"]
-    fav = lambda r: F.MARKET, lambda r: r["event"].split("-")[-1]
+    teams = lambda g: f"{g[7:10]} @ {g[10:13]}"  # 26DEC27LACMIA, the end of a Kalshi event's name
+    prop = (lambda r: N.market_name(r["stat"]), lambda r: r["game"],
+            lambda r: f"{r['player']} {r['side']} {r['line']} {N.STAT_NAMES.get(r['stat'], r['stat'])}")
+    fav = lambda r: F.MARKET, lambda r: r["event"].split("-")[-1], lambda r: f"{r['team']} ML"
     logs = [(N.TRACKER, N.load_rows(), prop, False), (F.TRACKER, F.load_rows(), fav, False),
             (N.TRACKER, N.load_rows(N.second_csv()), prop, True)]
-    for tracker, rows, (market, game), second in logs:
+    for tracker, rows, (market, game, pick), second in logs:
         for r in rows:
             e = N._num(r["edge_5m"])
             out.append({"tracker": tracker, "market": market(r), "side": r.get("side", ""), "book": r["book"],
                         "day": F.day_of(r), "at": r["logged_at"], "game": game(r), "result": r["result"], "pl": r["pl"],
                         "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1",
-                        "second": second})
+                        "told": r["still_offered"] in ("0", "1"), "second": second, "start": r["tip"], "pick": pick(r),
+                        "matchup": teams(game(r)), "price": N._num(r["american"]), "fair": N._num(r["kalshi_fair"]),
+                        "edge": N._num(r["edge"])})
     return out
 
 
@@ -134,7 +139,7 @@ def message(day, graphic=False):
     """The message for the games of `day`; with graphic, (message, png): its image (None without one), its note in the text."""
     A._stale()
     import clv
-    ps, added = plays(), {(m["tracker"], m["market"]): m["added"] for m in clv.load_alerts()}
+    ps, added = plays(), clv.added()
     msg = payload(ps, day, added, clv.FLAG_N)
     if not graphic:
         return msg

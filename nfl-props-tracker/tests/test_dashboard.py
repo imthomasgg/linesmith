@@ -42,8 +42,8 @@ assert v["props3"]["summary"] == {"avg_clv": None, "logloss_model": None, "bets"
 assert v["props3"]["variants"][0]["summary"]["z"] is None
 
 # finite answers are unchanged
-sys.modules["late_scratch"] = types.SimpleNamespace(view=lambda: {"rows": [], "summary": {"avg_clv": 1.25, "open": 0}, "ok": True})
-assert strict(get("/api/scratch")) == {"rows": [], "summary": {"avg_clv": 1.25, "open": 0}, "ok": True}
+sys.modules["alerted"] = types.SimpleNamespace(view=lambda: {"rows": [], "summary": {"clv": 1.25, "open": 0}, "ok": True})
+assert strict(get("/api/alerted")) == {"rows": [], "summary": {"clv": 1.25, "open": 0}, "ok": True}
 
 # a view that raises still answers with its error, as JSON
 def boom():
@@ -61,7 +61,7 @@ del sys.modules["kalshi_new_series"]
 # Nasdaq-100 hourly), temperature market making and the tennis retirement logger were scrapped on 2026-12-21
 page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf-8").read()
 for need in ("kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series']]}", "kn:'/api/kalshi_new'",
-             "function knew()", "knew:['kn']", "const kbar=", "kbar(V,'trades')", "Would it hold at bigger sizes?", "Z=v.by_size||{}", "M=v.model||{}", "VIEWS={threes,live,lprops,board,log,knew,scratch,clv:clvv}"):
+             "function knew()", "knew:['kn']", "const kbar=", "kbar(V,'trades')", "Would it hold at bigger sizes?", "Z=v.by_size||{}", "M=v.model||{}", "VIEWS={threes,live,lprops,board,log,knew,alerted,clv:clvv}"):
     assert need in page, need
 for gone in ("/api/kalshi_maker", "/api/kalshi_temp", "/api/tennis_retire", "function ktemp()", "function kalshi()",
              "function retire()", "Temp making", "Kalshi bot", "Tennis retirements", "Retirement logger", "pksave", "D.km", "D.kt", "D.tr"):
@@ -161,7 +161,7 @@ assert "content-encoding: gzip" in gz_h and "vary: accept-encoding" in gz_h and 
 assert gzip.decompress(gz) == plain and len(gz) < len(plain)
 assert "content-encoding" not in raw_get("/", Accept_Encoding="gzip;q=0, br")[0]
 assert "content-encoding" not in raw_get("/", Accept_Encoding="identity")[0]
-small_h, small = raw_get("/api/scratch", Accept_Encoding="gzip")   # under 2 KB: not worth it
+small_h, small = raw_get("/api/alerted", Accept_Encoding="gzip")   # under 2 KB: not worth it
 assert "content-encoding" not in small_h and json.loads(small)["ok"] is True
 assert D._gzip_ok("gzip") and D._gzip_ok("br, GZIP;q=0.5") and not D._gzip_ok("gzip; q=0.0") and not D._gzip_ok(None)
 assert not D._gzip_ok("gzip;q=0;x=1") and not D._gzip_ok("gzip;q=0.000;") and D._gzip_ok("gzip;q=0.01")
@@ -191,7 +191,7 @@ import dashboard as D
 main = open(D.__file__, encoding="utf-8").read().split('if __name__ == "__main__":')[1]
 started = re.findall(r"import (\w+)(?:; \1\.start\(\)|$)", main, re.M)
 assert {"tennis", "nba_live_fav", "nba_live_props", "nba_live_daily", "kalshi_new_series", "weekly_report"} <= set(started), started
-for m in started + ["stale_lines", "clv", "late_scratch"]:
+for m in started + ["stale_lines", "clv", "alerted"]:
     __import__(m)
 def get(path):
     h = D.H.__new__(D.H)
@@ -200,7 +200,8 @@ def get(path):
     h.do_GET()
     return h.wfile.getvalue().split(b"\r\n\r\n", 1)[1]
 heavy = {"pandas", "sklearn", "scipy", "tracker", "scan_live", "props"}
-state = get("/api/state")
+state, gone = get("/api/state"), get("/api/scratch")   # a page still open from before 2026-12-28 asks for this one
+assert b'"error"' in gone and len(gone) < 100, gone
 assert not heavy & set(sys.modules), heavy & set(sys.modules)
 assert b'"off": true' in state and b'"scanning": false' in state and len(state) < 300, state
 assert b'"state"' in get("/api") and heavy <= set(sys.modules)

@@ -5,8 +5,7 @@ stripped ("MiamiHeat Butler,Jimmy Questionable ..."). Names are compared as lett
 """
 import json, re
 import datetime as dt
-# pandas is imported inside load_reports only: the alert scanner (stale-lines/late_scratch.py) uses parse_report,
-# which is plain text, and importing pandas there held about 74 MB for nothing
+# pandas is imported inside load_reports only: parse_report is plain text and needs none of it
 
 STATUSES = ["Out", "Questionable", "Doubtful", "Probable", "Available"]
 TEAMS = ["Atlanta Hawks", "Boston Celtics", "Brooklyn Nets", "Charlotte Hornets", "Chicago Bulls", "Cleveland Cavaliers",

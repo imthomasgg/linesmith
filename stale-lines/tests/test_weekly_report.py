@@ -8,8 +8,6 @@ tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
 S.DAILY_FILE = os.path.join(tmp, "daily_hook")
-import late_scratch as L
-L.TRACK, L.CSV = tmp, os.path.join(tmp, "scratch.csv")
 import weekly_report as W
 W.STATE, W.WEEKLY_FILE = os.path.join(tmp, "weekly.json"), os.path.join(tmp, "weekly_hook")
 for k in ("WEEKLY_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK"):
@@ -92,7 +90,7 @@ assert [f["name"] for f in e["fields"]][:3] == ["Avg CLV", "Beat the close", "Pl
 assert fd["Units"] == f"`{units:+.2f}u`" and fd["Record"] == "`7-4-1`", fd
 assert fd["Not graded"] == "`1` void · `1` open" and e["color"] == S.GREEN and "Dec 14 – 20" in e["title"]
 assert fd["Units, last 4 weeks"].split(" · ")[:3] == ["Nov 23 –", "Nov 30 –", "Dec 7 `-0.09u`"] and fd["Units, last 4 weeks"].endswith(f"`{units:+.2f}u`")
-assert fd["Late scratch"] == "No alerts this week." and any(n.startswith("Is it a real edge yet?") for n in fd)
+assert "Late scratch" not in fd and any(n.startswith("Is it a real edge yet?") for n in fd)  # scrapped 2026-12-28
 
 # ---- markets: ranked by CLV among markets with 3+ plays with a close; best and worst never overlap
 m = W.markets_card(list(S.load_log().values()), MON, SEND)
@@ -108,16 +106,6 @@ assert md["Losing to the close (all time, 3+ plays)"].startswith("`-1.00%` **NHL
 W.DROP_N = 100
 empty = {f["name"]: f["value"] for f in W.markets_card([], MON, SEND)["fields"]}
 assert "Worst this week (by CLV)" not in empty and empty["Losing to the close (all time, 100+ plays)"] == "No plays yet."
-
-# ---- late scratch: its own line in the stale card
-L.save_rows({"s1": {"id": "s1", "commence": "2026-12-17T00:30:00Z", "first_seen": "2026-12-16T23:00:00Z", "market": "player_points",
-                    "edge": "2.5", "line_clv": "1.5", "clv": "4.0", "result": "win", "profit": "0.9091", "price": "-110"},
-             "s2": {"id": "s2", "commence": "2026-12-17T00:30:00Z", "first_seen": "2026-12-16T23:01:00Z", "market": "player_assists",
-                    "edge": "1.0", "line_clv": "-0.5", "clv": "", "result": "loss", "profit": "-1.0", "price": "-110"},
-             "s3": {"id": "s3", "commence": "2026-12-10T00:30:00Z", "first_seen": "2026-12-09T23:00:00Z", "market": "player_points",
-                    "edge": "2.0", "line_clv": "1.0", "clv": "", "result": "win", "profit": "1.0", "price": "100"}})
-sf = W.scratch_field(MON, SEND)
-assert sf["value"] == "2 alerts · `1-1` · `-0.09u` · line CLV `+0.50` · CLV `+4.00%`", sf
 
 # ---- the whole message: two cards (the Kalshi paper test's was dropped with the test, 2026-12-21), within Discord's
 # limits, and it changes no file

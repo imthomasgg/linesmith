@@ -65,7 +65,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   The fast loop first also covered Caesars, BetMGM, Fliff and ESPN BET; plays it logged there are moved out of the
   log into OTHER_CSV (kept, not deleted) and left out of the board, alerts, results and the 9 AM message.
   Caesars (Odds API key williamhill_us) is a recommended book again from 2026-12-18 (Thomas has an account there):
-  game lines, alternate lines, props, late-scratch alerts and the dashboard. Its plays from before 2026-12-16 stay
+  game lines, alternate lines, props and the dashboard. Its plays from before 2026-12-16 stay
   in OTHER_CSV. Costs no extra credits: still 1 region in every pull (8 books for game and alternate lines, 6 for
   props), and on 19 sampled per-event pulls (2026-12-18) Caesars returned no market the other books didn't.
 - Lateness (Thomas, 2026-12-18): every alert logs how old its two prices were in the feed, how long since the
@@ -180,7 +180,8 @@ FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM + GAM
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
-# ours once the sharp has moved off our number, as late_scratch.py does. NBA: late_scratch's values. NFL: the median over
+# ours once the sharp has moved off our number. NBA: the median over 2024-25 and 2025-26 player-seasons, games of 20+
+# minutes (hoopR box scores): points are overdispersed, the count stats nearly Poisson. NFL: the median over
 # 2024-25 regular-season player-seasons of 8+ games (nflverse weekly stats). NHL skaters: estimates, close to Poisson.
 # NHL saves: 1.9, the median over 2025-26 goalie seasons counting every start (a saves bet stands once he starts,
 # so pulled goalies count); full games alone give about 1.6.
@@ -244,12 +245,11 @@ COLS = ["id", "sport", "sport_key", "kind", "event_id", "game", "commence", "mar
 KALSHI_BOT = True  # run the Kalshi paper bot after each poll (paper only, see kalshi_bot.py)
 SHADOW_PIN = True  # log Pinnacle-priced prop flags plus random controls (paper only, see shadow_pin.py)
 NEW = []  # plays logged for the first time this poll: each gets a phone alert
-PROP_SNAP = {}  # NBA props: event id -> (poll time, {home, away, commence}, quotes); late_scratch.py reads it
 STATUS = {"last_poll": None, "last_feed": None, "error": None, "credits_left": None, "credits_used_poll": 0,
           "last_fast": None, "fast_error": None, "credits_used_fast": 0, "fast_mode": None, "fast_plan": {},
           "credits_day": None, "credits_month": None, "credits_window_h": None}
 BOARDS = {"main": [], "fast": []}  # the latest flags of each loop; the board file shows both
-LOCK = threading.RLock()  # the two loops share the log, NEW, the boards, PROP_SNAP and the board file
+LOCK = threading.RLock()  # the two loops share the log, NEW, the boards and the board file
 FAST_CACHE = {}  # ("game", sport key) / ("prop", event id) -> (pulled at, [(event, sport, kind, quotes)]), fast loop
 FAST_LAST = {}   # same keys -> last pull attempt (the fast loop's schedule)
 FAST_BOARD = {}  # same keys -> that pull's flags; BOARDS["fast"] is all of them
@@ -1269,6 +1269,13 @@ def side_off(r, day=None):
     return since is not None and (day is None or since <= day)
 
 
+def was_alerted(r, added):
+    """Whether a logged play fit the alert rules (alert()) on the day of its game: its market was on the alert list by then
+    and its side wasn't off. added: {(tracker, market): the date it joined the list} (clv.added())."""
+    day = bet_day(ts(r["commence"])).isoformat()
+    return added.get(("Stale lines", market_name(r)), "9999") <= day and not side_off(r, day)
+
+
 def alert(new):
     """Discord message for each newly logged play (Discord's phone app turns it into a push notification).
     Webhook: STALE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be
@@ -1335,18 +1342,6 @@ def events_list(sk, now, max_age=None):
         if got is not None:
             EVENTS[sk], evs = (now, got), got
     return evs
-
-
-def snap_props(ev, sport, q, now, every=0):
-    """late_scratch.py's pre-news baseline: an NBA props pull of each event, at most one every `every` seconds. The
-    fast loop keeps it at the 5-minute pace late_scratch was built on (a baseline taken seconds before the news is
-    detected can already show the books' move)."""
-    if sport == "NBA":
-        with LOCK:
-            old = PROP_SNAP.get(ev["id"])
-            if old is None or now - old[0] >= every:
-                PROP_SNAP[ev["id"]] = (now, {"home": ev["home_team"], "away": ev["away_team"],
-                                             "commence": ev["commence_time"]}, q)
 
 
 def poll(rows=None, now=None):
@@ -1421,11 +1416,8 @@ def poll(rows=None, now=None):
             with LOCK:
                 board += record(rows, ev, cfg["sport"], "prop", flags, q, t)
             scanned.append((ev, cfg["sport"], "prop", q))
-            snap_props(ev, cfg["sport"], q, t)
     try:
         with LOCK:
-            for k in [k for k, v in PROP_SNAP.items() if ts(v[1]["commence"]) < now - 6 * 3600]:
-                del PROP_SNAP[k]
             save_log(rows)
     finally:  # a save that fails (a full disk) doesn't cost the alert (self-audit 2026-12-23)
         alert(take_new())  # before the paper bot and the shadow test, which only read `scanned` (self-audit 2026-12-21)
@@ -1599,8 +1591,6 @@ def fast_poll(rows=None, now=None):
                                     key[1] if kind == "game" else ev.get("sport_key", "") if kind == "alt" else "",
                                     feed=kind)
             got.append((ev, sport, kind, q))
-            if kind == "prop":
-                snap_props(ev, sport, q, t, EVERY - 5)
         with LOCK:
             FAST_CACHE[key], FAST_BOARD[key] = (t, got), flags_all
             if kind == "game":
