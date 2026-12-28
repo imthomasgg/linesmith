@@ -30,28 +30,29 @@ CHECK_EVERY = 300
 FOOTER = {"text": "linesmith · live plays · paper"}
 
 
+def play(tracker, r, second=False):
+    """A row of a live log in one shape: tracker, market (as on the CLV tab), side (props only), book, day, at (when it was
+    logged), game, result, pl, clv (%, None without one), up (still up at the next check), told (whether the next check
+    could say) and second (from the second log). For the Alerted tab (stale-lines/alerted.py): start, pick and matchup as
+    on the alert, price, fair, edge and key (the bet, whatever its book and line)."""
+    if tracker == N.TRACKER:
+        market, game, key = N.market_name(r["stat"]), r["game"], N.play_key(r)
+        pick = f"{r['player']} {r['side']} {r['line']} {N.STAT_NAMES.get(r['stat'], r['stat'])}"
+    else:
+        market, game, key, pick = F.MARKET, r["event"].split("-")[-1], (r["event"], r["team"]), f"{r['team']} ML"
+    e = N._num(r["edge_5m"])
+    return {"tracker": tracker, "market": market, "side": r.get("side", ""), "book": r["book"], "day": F.day_of(r),
+            "at": r["logged_at"], "game": game, "result": r["result"], "pl": r["pl"],
+            "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1",
+            "told": r["still_offered"] in ("0", "1"), "second": second, "start": r["tip"], "pick": pick, "key": key,
+            "matchup": f"{game[7:10]} @ {game[10:13]}",  # 26DEC27LACMIA, the end of a Kalshi event's name
+            "price": N._num(r["american"]), "fair": N._num(r["kalshi_fair"]), "edge": N._num(r["edge"])}
+
+
 def plays():
-    """Every play of the two live logs in one shape: tracker, market (as on the CLV tab), side (props only), book, day,
-    at (when it was logged), game, result, pl, clv (%, None without one), up (still up at the next check), told (whether
-    the next check could say) and second (from the second log). For the Alerted tab (stale-lines/alerted.py): start, pick
-    and matchup as on the alert, price, fair and edge."""
-    out = []
-    teams = lambda g: f"{g[7:10]} @ {g[10:13]}"  # 26DEC27LACMIA, the end of a Kalshi event's name
-    prop = (lambda r: N.market_name(r["stat"]), lambda r: r["game"],
-            lambda r: f"{r['player']} {r['side']} {r['line']} {N.STAT_NAMES.get(r['stat'], r['stat'])}")
-    fav = lambda r: F.MARKET, lambda r: r["event"].split("-")[-1], lambda r: f"{r['team']} ML"
-    logs = [(N.TRACKER, N.load_rows(), prop, False), (F.TRACKER, F.load_rows(), fav, False),
-            (N.TRACKER, N.load_rows(N.second_csv()), prop, True)]
-    for tracker, rows, (market, game, pick), second in logs:
-        for r in rows:
-            e = N._num(r["edge_5m"])
-            out.append({"tracker": tracker, "market": market(r), "side": r.get("side", ""), "book": r["book"],
-                        "day": F.day_of(r), "at": r["logged_at"], "game": game(r), "result": r["result"], "pl": r["pl"],
-                        "clv": None if e is None or r["result"] == "void" else 100 * e, "up": r["still_offered"] == "1",
-                        "told": r["still_offered"] in ("0", "1"), "second": second, "start": r["tip"], "pick": pick(r),
-                        "matchup": teams(game(r)), "price": N._num(r["american"]), "fair": N._num(r["kalshi_fair"]),
-                        "edge": N._num(r["edge"])})
-    return out
+    """Every play of the two live logs and the props' second log, as play() has them."""
+    return ([play(N.TRACKER, r) for r in N.load_rows()] + [play(F.TRACKER, r) for r in F.load_rows()]
+            + [play(N.TRACKER, r, True) for r in N.load_rows(N.second_csv())])
 
 
 def total(ps):

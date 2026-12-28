@@ -229,7 +229,7 @@ OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"
 # Sides without Discord alerts, whatever the alert list says: (market as the CLV tab names it, pick) -> the first day of
 # games without them. Still logged, graded and on the board. Thomas's calls only (2026-12-28), never the nightly
 # self-audit's: it adds markets to the alert list, which can't bring a side back. A market with both sides here stays on
-# that list, so the alerts it sent before still count on the Alerted tab. Record, ROI and average CLV of Dec 13-27:
+# that list: taken off, the nightly self-audit would add it again. Record, ROI and average CLV of Dec 13-27:
 SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28",   # 61-61, -1.0%, +0.7%
              ("NBA Points", "Over"): "2026-12-28",     # 45-43, +0.8%, +0.9%
              ("NBA Assists", "Over"): "2026-12-28",    # 42-37, +4.2%, +1.3%
@@ -1299,6 +1299,12 @@ def side_off(r, day=None):
     return since is not None and (day is None or since <= day)
 
 
+def alerts_now(r, on):
+    """Whether a logged play goes to Discord by today's rules: its market is on the alert list (on: clv.alerting()) and its
+    side isn't off. alert() asks it for a new play, the Alerted tab for every past one."""
+    return ("Stale lines", market_name(r)) in on and not side_off(r)
+
+
 def was_alerted(r, added):
     """Whether a logged play fit the alert rules (alert()) on the day of its game: its market was on the alert list by then
     and its side wasn't off. added: {(tracker, market): the date it joined the list} (clv.added())."""
@@ -1326,7 +1332,7 @@ def alert(new):
     except Exception as e:
         log(f"alert list unreadable, {len(new)} alert(s) not sent: {type(e).__name__}: {e}")
         return
-    new = [r for r in new if ("Stale lines", market_name(r)) in on and not side_off(r)]
+    new = [r for r in new if alerts_now(r, on)]
     if not new:
         return
     new = sorted(new, key=lambda r: -float(r["ev"]))
