@@ -14,6 +14,8 @@ import clv as C
 C.ALERTS = os.path.join(tmp, "alerts.json")
 SAVE = sys.argv[1] if len(sys.argv) > 1 else None
 DAY = date(2026, 12, 22)
+assert R.STALE_ALERTED_ONLY is True   # Thomas, 2026-12-28
+R.STALE_ALERTED_ONLY = False          # until the part about the alerted plays
 drawn, draw = [], R.draw
 R.draw = lambda d: drawn.append(d) or draw(d)
 
@@ -77,7 +79,7 @@ image("huge-loss", R.live([p("lost", "-1.0", "In-game " + k, -5.0, game=str(i)) 
 assert len(drawn[-1]["rows"]) == R.ROWS and "Other" in [r[0] for r in drawn[-1]["rows"]], drawn[-1]["rows"]
 assert R.signed(-0.04) == R.signed(0.04) == "0.0" and R.tone(-0.04) == R.BONE
 
-# ---- the stale lines: the day and the numbers of the message they go with
+# ---- the stale lines with every logged play (the switch off): the day and the numbers of the message they go with
 rs = log(row(1, clv="2.0"), row(2, "loss", "-1.0", market="player_assists", clv="-1.0"), row(3, "void", "0.0", clv="30.0"),
          row(4, "win", "0.9", market="spreads", player="", clv=""), row(5, at="2026-12-23T07:30:00Z"),  # 2:30 AM ET: still the 22nd
          row(6, "loss", "-1.0", at="2026-12-23T08:30:00Z"),                                         # 3:30 AM: the 23rd
@@ -101,16 +103,30 @@ assert names(R.stale(sports(many + [("ATP", "tennis_atp_doha", "", 1)]), DAY)[0]
 total = [sum(int(r[1].split("-")[i]) for r in drawn[-1]["rows"]) for i in (0, 1)]
 assert "-".join(map(str, total)) == drawn[-1]["stats"][0][1], (total, drawn[-1]["stats"])  # the rows add up to the record
 
-# ---- the switch: only the markets on the alert list, from the day they were added, and the message says it
-with open(C.ALERTS, "w") as f:
-    json.dump({"markets": [{"tracker": "Stale lines", "market": S.market_name(row(1)), "added": "2026-12-22"},
-                           {"tracker": "Stale lines", "market": S.market_name(row(2, market="player_assists")), "added": "2026-12-23"},
-                           {"tracker": "Another", "market": S.market_name(row(4, market="spreads")), "added": "2026-12-01"}]}, f)
-assert R.STALE_ALERTED_ONLY is False
+# ---- as it is now: only the plays Discord took an alert for, and the message says so. The record of the alerts decides, not
+# the rules of today: NBA points Overs, alerted back then, are off since Dec 28, and the alert list here is empty
+import lateness as L
 R.STALE_ALERTED_ONLY = True
+with open(C.ALERTS, "w") as f:
+    json.dump({"markets": []}, f)
+assert L.path().startswith(tmp) and L.taken() == set()
+assert R.stale(rs, DAY) == (None, "No graphic today: none of these plays was alerted.") and R.stale({}, DAY) == (None, None)
+L.sent([rs["1"], rs["3"], rs["6"]], True)
+L.sent([rs["2"]], False)                                                                 # Discord didn't take this one
+L.sent([rs["5"]], False), L.sent([rs["5"]], True)
+assert L.taken() == {"1", "3", "5", "6"} and S.side_off(rs["1"], "2026-12-28")
 png, note = R.stale(rs, DAY)
-assert note == "The graphic counts only the 3 alerted: 2-0, +2.00u." and image("stale-alerted", png)["stats"][0][1] == "2-0", note
-R.STALE_ALERTED_ONLY = False
+d = image("stale-alerted", png)
+assert note == "The graphic counts only the 3 alerted: 2-0, +2.00u.", note               # 6 is another day's, 3 a void
+assert d["stats"][0][1] == "2-0" and d["sub"] == "3 plays across 1 game, 1 unit each" and [r[:2] for r in d["rows"]] == [("NBA Points", "2-0")], d
+assert S.daily_payload(rs, DAY) == msg                                                   # the message itself counts them all, as before
+assert R.stale(dict(rs, **{"5": dict(rs["5"], result="")}), DAY) == (None, "No graphic today: 1 of 3 alerted plays aren't graded yet.")
+assert R.stale(log(rs["3"], rs["2"]), DAY) == (None, "No graphic today: every alerted play was void.")
+# a night like Dec 27: the four alerted NBA markets
+night = [row(f"n{i}", "loss" if i % 3 else "win", "-1.0" if i % 3 else "1.4", market=m, event=f"g{i % 9}") for i, m in
+         enumerate(["player_points", "player_rebounds", "player_assists", "player_threes"] * 15)]
+L.sent(night, True)
+assert set(names(R.stale(log(*night, *sports(many).values()), DAY)[0], "stale-night")) == {"NBA Points", "NBA Rebounds", "NBA Assists", "NBA 3s made"}
 
 # ---- an image that can't be drawn leaves the message as it is, with a sentence
 said, msg = [], {"content": "Stale lines"}
@@ -166,7 +182,8 @@ S.DAILY_STATE, S.BACKUPS = os.path.join(tmp, "daily.json"), os.path.join(tmp, "b
 S.grade_save, S.backup_problem = lambda rows, now: None, lambda now: None
 os.environ["STALE_DAILY_WEBHOOK"] = hook
 nine = S.ts("2026-12-23T14:00:00Z")
-assert S.daily(rs, nine) and len(sent) == 1 and b"\x89PNG" in sent[0][1] and b"3-1-1, +1.90u" in sent[0][1]
+assert S.daily(rs, nine) and len(sent) == 1 and b"\x89PNG" in sent[0][1]
+assert b"3-1-1, +1.90u\\nThe graphic counts only the 3 alerted: 2-0, +2.00u." in sent[0][1], sent[0][1][:400]
 assert S.daily(rs, nine + 60) is False and len(sent) == 1
 os.remove(S.DAILY_STATE)
 R.draw = lambda d: 1 / 0
