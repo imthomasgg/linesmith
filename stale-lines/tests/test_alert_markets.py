@@ -1,5 +1,5 @@
 """Offline test for the Discord alert list (Thomas, 2026-12-21): only plays in a market on clv.ALERTS go to Discord,
-from the stale-line scanner and from late scratch; everything is still logged. A market earns a place with 100+ plays
+from the stale-line scanner; everything is still logged. A market earns a place with 100+ plays
 with a close and an average CLV of 0 or more; the nightly self-audit reads alert_check() and adds with add_alerts().
 Every entry on the committed list met that bar the day it was added. Temp files, fake Discord, no network."""
 import json, os, shutil, subprocess, sys, tempfile, time
@@ -7,12 +7,10 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import clv as C
 import stale_lines as S
-import late_scratch as L
 
 REPO_LIST = C.ALERTS
 tmp = tempfile.mkdtemp()
-S.TRACK = L.TRACK = tmp
-S.LOG, L.LOG = os.path.join(tmp, "s.log"), os.path.join(tmp, "l.log")
+S.TRACK, S.LOG = tmp, os.path.join(tmp, "s.log")
 NOW = S.ts("2026-12-21T18:00:00Z")
 
 # ---- the committed list: valid, no repeats, only alerting trackers, and every entry met the bar when it was added
@@ -109,30 +107,6 @@ assert hook == []
 assert open(S.LOG).read().count("alert list unreadable") == 3 and "2 alert(s) not sent" in open(S.LOG).read()
 del os.environ["STALE_WEBHOOK"]
 
-# ---- late scratch: the same list, by the CLV tab's late-scratch market names
-put([("Late scratch", "NBA Rebounds overs")])
-os.environ["SCRATCH_WEBHOOK"] = "https://hook.example/scratch"
-S.post = lambda url, m, what="": hook.append(m) or True
-
-
-def scratch(market, edge):
-    return {"market": market, "player": "P", "pick": "Over", "point": 6.5, "book": "fanduel", "price": -110,
-            "edge": edge, "out_player": "Star", "team": "Home", "game": "Away @ Home", "commence": "2026-12-22T00:00:00Z",
-            "projection": 8.0, "bump": 1.5, "pre_point": 6.5, "moved": 0, "baseline": 6.5, "n_without": 5,
-            "first_seen": S.iso(NOW), "news_at": S.iso(NOW - 120), "link": "", "source": "ESPN"}
-
-
-assert L.market_name(scratch("player_points", 1)) == "NBA Points overs"
-L.alert([scratch("player_points", 3.0), scratch("player_rebounds", 2.0), scratch("player_threes", 1.0)])
-assert len(hook) == 1 and len(hook[0]["embeds"]) == 1 and hook[0]["content"].startswith("Late scratch:"), hook
-hook.clear()
-L.alert([scratch("player_points", 3.0)])
-assert hook == []
-os.remove(C.ALERTS)
-L.alert([scratch("player_rebounds", 2.0)])
-assert hook == [] and "alert list unreadable" in open(L.LOG).read()
-del os.environ["SCRATCH_WEBHOOK"]
-
 
 # ---- alert_check: what the nightly audit adds, and what it asks Thomas about
 def row(tracker, market, xs):
@@ -143,20 +117,18 @@ rows = [row("Stale lines", "NBA Spread", [0.0] * 100),               # exactly 1
         row("Stale lines", "NBA Total", [1.0] * 99),                 # 99: not yet
         row("Stale lines", "NHL Moneyline", [-0.1] * 150),           # losing to the close: never added
         row("Stale lines", "NBA Points", [-0.5, 0.3] * 60),          # listed and now losing: for Thomas
-        row("Late scratch", "NBA Points overs", [2.0] * 120),        # late scratch alerts too
         row("NBA live props", "In-game assists", [6.0] * 104),       # live plays alert too (Thomas, 2026-12-22)
         row("NBA live favourites", "In-game moneyline", [9.0] * 99), # 99: not yet
         row("NBA 3PT model", "3s, 25% model blend", [6.0] * 144),    # sends no alerts, so never added
         row("Stale lines", "NBA Rebounds", [2.0] * 140)]             # listed and fine
 entries = [{"tracker": "Stale lines", "market": m, "added": "2026-12-21"} for m in ("NBA Points", "NBA Rebounds", "NBA Gone")]
 chk = C.alert_check(rows, entries, NOW)
-assert [(a["tracker"], a["market"]) for a in chk["add"]] == [("Stale lines", "NBA Spread"), ("Late scratch", "NBA Points overs"),
-                                                           ("NBA live props", "In-game assists")], chk["add"]
+assert [(a["tracker"], a["market"]) for a in chk["add"]] == [("Stale lines", "NBA Spread"), ("NBA live props", "In-game assists")], chk["add"]
 assert chk["add"][0] == {"tracker": "Stale lines", "market": "NBA Spread", "added": "2026-12-21", "with_close": 100, "clv": 0.0}
 assert [x["market"] for x in chk["losing"]] == ["NBA Points"] and chk["losing"][0]["with_close"] == 120, chk["losing"]
 assert chk["missing"] == [{"tracker": "Stale lines", "market": "NBA Gone"}], chk["missing"]
 assert {x["market"]: x.get("status") for x in chk["on"]} == {"NBA Points": "losing", "NBA Rebounds": "beating", "NBA Gone": None}
-assert C.ready(rows[0]) and not C.ready(rows[1]) and not C.ready(rows[2]) and C.ready(rows[5])
+assert C.ready(rows[0]) and not C.ready(rows[1]) and not C.ready(rows[2]) and C.ready(rows[4])
 assert C.alert_check(rows, entries, S.ts("2026-12-22T04:30:00Z"))["add"][0]["added"] == "2026-12-21"  # Eastern date
 
 # ---- add_alerts: appends the new markets once, keeps the file's rule and earlier entries
@@ -167,7 +139,7 @@ d["markets"] = [m for m in d["markets"] if (m["tracker"], m["market"]) not in fr
 json.dump(d, open(lst, "w"))
 before = C.load_alerts(lst)
 got = C.add_alerts(chk["add"] + [{"tracker": "NBA 3PT model", "market": "3s, 25% model blend", "added": "x"}], lst)
-assert [g["market"] for g in got] == ["NBA Spread", "NBA Points overs", "In-game assists"], got
+assert [g["market"] for g in got] == ["NBA Spread", "In-game assists"], got
 after = json.load(open(lst))
 assert after["rule"] == json.load(open(REPO_LIST))["rule"] and after["markets"][:len(before)] == before
 assert after["markets"][len(before):] == got and C.add_alerts(chk["add"], lst) == []  # a second run adds nothing
@@ -182,8 +154,7 @@ assert [m["market"] for m in json.loads(out.stdout)] == ["NHL Spread"], out.stdo
 assert C.load_alerts(lst)[-1]["market"] == "NHL Spread" and open(REPO_LIST, "rb").read() == repo_before
 
 # ---- view(): every market row says whether it alerts; a broken list shows as an error, not as "off"
-C.SOURCES = (("Stale lines", lambda now: rows[:4] + rows[8:]), ("Late scratch", lambda now: [rows[4]]),
-             ("NBA live props", lambda now: rows[5:8]))
+C.SOURCES = (("Stale lines", lambda now: rows[:4] + rows[7:]), ("NBA live props", lambda now: rows[4:7]))
 C.polymarket = lambda now: []
 put([("Stale lines", "NBA Points"), ("Stale lines", "NBA Rebounds")])
 v = C.view(NOW)
@@ -191,10 +162,10 @@ json.dumps(v)
 A = {(m["tracker"], m["market"]): m["alerts"] for m in v["markets"]}
 assert A == {("Stale lines", "NBA Spread"): "ready", ("Stale lines", "NBA Total"): "off",
              ("Stale lines", "NHL Moneyline"): "off", ("Stale lines", "NBA Points"): "on",
-             ("Late scratch", "NBA Points overs"): "ready", ("NBA live props", "In-game assists"): "ready",
+             ("NBA live props", "In-game assists"): "ready",
              ("NBA live favourites", "In-game moneyline"): "off", ("NBA 3PT model", "3s, 25% model blend"): None,
              ("Stale lines", "NBA Rebounds"): "on"}, A
-assert v["alerts"]["trackers"] == ["Stale lines", "Late scratch", "NBA live props", "NBA live favourites"] and not v["errors"], v["errors"]
+assert v["alerts"]["trackers"] == ["Stale lines", "NBA live props", "NBA live favourites"] and not v["errors"], v["errors"]
 os.remove(C.ALERTS)
 v = C.view(NOW)
 assert v["alerts"] is None and any(e.startswith("Alert list:") for e in v["errors"]), v["errors"]

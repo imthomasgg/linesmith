@@ -4,12 +4,11 @@ CLV of a play = the closing fair probability x the decimal price we took - 1, in
 Positive means the play beat the close, whatever the result. A void (the player sat) has no CLV: the bet never
 stood (Thomas, 2026-12-18); the NBA 3s model already leaves players who didn't play out. What "the close" is, per tracker:
 - Stale lines: the sharp book's last devigged fair price before the start (Pinnacle for game lines, FanDuel for props).
-- Late scratch: FanDuel's devigged close at our line; when FanDuel moved off our number, its close is moved to our
-  line with each stat's usual spread (late_scratch.shift_fair), else the alert book's own close.
 - NBA 3s model: the no-vig closing probability at our line (nba-props/nbaprops/grade.py).
 - Live favourites: in-game bets have no close, so Kalshi's fair 5 minutes after the bet stands in for it.
 - Live props: the same, on our player and exact line (1 or 0 when the Kalshi market had already finished).
-The Kalshi paper test is left out: its markets finish at the result, so their last price is the result itself.
+The Kalshi paper test is left out: its markets finish at the result, so their last price is the result itself. Late scratch
+is gone since 2026-12-28 (Thomas); its alerts stay in tracking/scratch_alerts.csv.
 
 A market is flagged "losing to the close" once it has FLAG_N plays with a close and their average CLV is below 0.
 Flag only: nothing is switched off automatically (Thomas decides). view() feeds /api/clv.
@@ -22,10 +21,10 @@ and market as named here) go to Discord; every play is still logged and graded, 
 toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()). The
 nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the markets that have earned it (add_alerts())
 and asks Thomas about any listed market that is now losing to the close: nothing is taken off the list automatically.
-Stale lines, late scratch and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live
-plays go to a channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none. The list knows no sides:
-the ones Thomas turned off are in stale_lines.SIDES_OFF and nba_live_alerts.SIDES_OFF (sides_off()), so adding a market
-here can't bring one back.
+Stale lines and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live plays go to a
+channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none. The list knows no sides: the ones
+Thomas turned off are in stale_lines.SIDES_OFF and nba_live_alerts.SIDES_OFF (sides_off()), so adding a market here can't
+bring one back. The Alerted tab (alerted.py) shows the record of the plays these rules let through.
 
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
@@ -39,7 +38,7 @@ TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba
 FLAG_N = 100  # plays with a close before a market is judged
 ALERTS = os.path.join(HERE, "alert_markets.json")  # the markets whose plays go to Discord (Thomas, 2026-12-21)
 LIVE_TRACKERS = ("NBA live props", "NBA live favourites")  # alerts in their own channel (Thomas, 2026-12-22)
-ALERT_TRACKERS = ("Stale lines", "Late scratch") + LIVE_TRACKERS  # the trackers that send Discord alerts
+ALERT_TRACKERS = ("Stale lines",) + LIVE_TRACKERS  # the trackers that send Discord alerts
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
@@ -98,18 +97,6 @@ def stale(now):
         groups.setdefault(k, []).append((S.play_clv(r), p))
     return [market("Stale lines", name, v, "stale/log",
                    "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (name, kind), v in groups.items()]
-
-
-def scratch(now):
-    import stale_lines as S, late_scratch as L
-    groups = {}
-    for r in L.load_rows().values():
-        if S.ts(r["commence"]) > now:
-            continue
-        p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(L.market_name(r), []).append((S.play_clv(r), p))
-    return [market("Late scratch", name, v, "stale/scratch", "FanDuel devigged, at our line")
-            for name, v in groups.items()]
 
 
 def threes(now):
@@ -186,7 +173,7 @@ def polymarket(now):
             for k, v in groups.items()]
 
 
-SOURCES = (("Stale lines", stale), ("Late scratch", scratch), ("NBA 3PT model", threes),
+SOURCES = (("Stale lines", stale), ("NBA 3PT model", threes),
            ("NBA live favourites", live), ("NBA live props", liveprops))
 
 
@@ -226,6 +213,12 @@ def alerting(path=None):
         on = frozenset((m["tracker"], m["market"]) for m in load_alerts(p))
         _AL["v"] = (key, on)
     return on
+
+
+def added(path=None):
+    """{(tracker, market): the date (YYYY-MM-DD) its alerts began}: which plays were alerted at the time, for the Alerted
+    tab, the live plays' 9 AM message and the results graphics."""
+    return {(m["tracker"], m["market"]): m["added"] for m in load_alerts(path)}
 
 
 def ready(row):

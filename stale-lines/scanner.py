@@ -1,12 +1,13 @@
 """The alert scanner as its own service (Thomas, 2026-12-18): linesmith-scanner runs this file.
 
-Before this the stale-line scanner and the late-scratch alerts were threads inside the dashboard, so every code update
-that restarted the dashboard also stopped the alerts for a moment (five times on 2026-12-18). Now they run here, in
-their own process, and the dashboard only reads what they write (the board, the logs, late_scratch_status.json).
+Before this the stale-line scanner was threads inside the dashboard, so every code update that restarted the dashboard
+also stopped the alerts for a moment (five times on 2026-12-18). Now it runs here, in its own process, and the dashboard
+only reads what it writes (the board and the logs).
 deploy/update.sh restarts this service only when code it runs has changed (see NOT_SCANNER there and RUNS below).
 
 What runs here: stale_lines.start() (the 5-minute poll with the Kalshi paper bot and the Pinnacle shadow log, and the
-fast loop) and late_scratch.start() (it reads the scanner's props polls from memory, so it has to share the process).
+fast loop). The NBA late-scratch alerts ran here too until 2026-12-28 (Thomas: "Remove late scratches and stop scanning
+for them").
 
 One scanner at a time: an exclusive lock on tracking/scanner.lock, so a second copy of this file (a stray command-line
 run beside the service) exits instead of sending every alert twice. If one of its threads dies the process exits and
@@ -19,7 +20,7 @@ if HERE not in sys.path:
 
 # Modules this process runs. update.sh restarts the scanner for any stale-lines/*.py outside its NOT_SCANNER list;
 # tests/test_scanner.py checks that nothing here (or imported from here) is on that list.
-RUNS = ["scanner", "stale_lines", "late_scratch", "kalshi_bot", "shadow_pin", "lateness", "clv", "results_card"]
+RUNS = ["scanner", "stale_lines", "kalshi_bot", "shadow_pin", "lateness", "clv", "results_card"]
 CHECK = 30  # seconds between looks at the threads
 
 
@@ -52,14 +53,7 @@ def start():
     """Start the scanner threads in this process. Returns the names of the threads that must stay alive."""
     import stale_lines as S
     S.start()
-    want = ["stale_lines"] + (["stale_lines_fast"] if S.FAST else [])
-    try:  # late-scratch alerts ride along; the stale-line alerts must not depend on them starting
-        import late_scratch
-        late_scratch.start()
-        want.append("late_scratch")
-    except Exception as e:
-        S.log(f"scanner: late_scratch not started: {type(e).__name__}: {e}")
-    return want
+    return ["stale_lines"] + (["stale_lines_fast"] if S.FAST else [])
 
 
 def main():

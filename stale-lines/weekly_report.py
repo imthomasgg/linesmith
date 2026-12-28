@@ -1,16 +1,17 @@
 """Weekly performance report to Discord (Thomas, 2026-12-17). Read-only: it reads the logs, it changes nothing.
 
 Every Monday at WEEKLY_HOUR:WEEKLY_MIN Eastern (9:30 AM, after the 9 AM daily results), one Discord message about the
-week that just ended, Monday to Sunday Eastern. A stale-line play or late-scratch alert counts in the week its game
-started (as in the daily message).
+week that just ended, Monday to Sunday Eastern. A stale-line play counts in the week its game started (as in the
+daily message).
 1. Stale lines, CLV first: average CLV, how often the play beat the close, then record, units and ROI, for the week
    and all time; units for each of the last 4 weeks; the CLV confidence band (stale_lines.signal: is the edge real
-   yet?); and the late-scratch alerts' week (record, units, line CLV).
+   yet?).
 2. Markets (sport + market, as on the dashboard): best and worst of the week ranked by average CLV, among markets
    with MARKET_MIN+ plays with a close that week (one week of P/L is mostly luck; CLV is the honest read). Each line
    also shows the record and units. Then, all time: any market with DROP_N+ plays with a close whose average CLV is
    below zero (losing to the close: a drop candidate), or the market closest to DROP_N if none is there yet.
-(Until 2026-12-21 a third part covered the Kalshi paper test, kalshi_maker_paper.py; Thomas scrapped that test.)
+(Until 2026-12-21 a third part covered the Kalshi paper test, kalshi_maker_paper.py, and until 2026-12-28 the first one had
+a line on the late-scratch alerts; Thomas scrapped both.)
 Webhook: WEEKLY_WEBHOOK (environment), else the file WEEKLY_FILE, else the daily results webhook (STALE_DAILY_WEBHOOK
 or its file), else the server's DISCORD_WEBHOOK. Sent once a week (STATE file). If the dashboard is down (or Discord
 can't be reached) at 9:30 on Monday the report goes out when it is back, through the end of Tuesday; later than that it
@@ -148,25 +149,8 @@ def stale_card(rows, mon, now):
     if c:
         f.append({"name": f"Is it a real edge yet? CLV {c['mean']:+.2f}% · {c['n']}/{sig['target']} plays",
                   "value": f"```{S.band_bar(c)}\n{c['lo']:+.2f}% to {c['hi']:+.2f}% (95% band)```", "inline": False})
-    try:
-        f.append(scratch_field(mon, now))
-    except Exception as e:
-        log(f"late scratch section skipped: {type(e).__name__}: {e}")
     return ({"color": tone(s["units"], have), "title": f"Stale lines · week of {span(mon)}", "fields": f,
              "footer": FOOTER}, s)
-
-
-def scratch_field(mon, now):
-    import late_scratch as L
-    rs = [r for r in L.load_rows().values() if S.ts(r["commence"]) <= now and in_week(r, mon)]
-    if not rs:
-        return {"name": "Late scratch", "value": "No alerts this week.", "inline": False}
-    s = L.summary(rs)
-    lc = s.get("avg_line_clv")
-    return {"name": "Late scratch",
-            "value": f"{n_of(s['n'], 'alert')} · `{s['record'] if s['graded'] else '0-0'}` · `{u(s['units'])}`"
-                     + ("" if lc is None else f" · line CLV `{lc:+.2f}`")
-                     + ("" if s.get("avg_clv") is None else f" · CLV `{pct(s['avg_clv'])}`"), "inline": False}
 
 
 # ---------------------------------------------------------------- 2. markets

@@ -370,10 +370,10 @@ const IC={
  clv:'<svg viewBox="0 0 24 24"><path d="M3 12h18" stroke-dasharray="2 3"/><path d="M4 18l5-6 4 2 7-9"/></svg>'};
 const ROUTES={
  nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['lprops','Live props']]},
- stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['scratch','Late scratch']]},
+ stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['alerted','Alerted']]},
  kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series']]},
  clv:{label:'CLV',subs:[['clv','By market']]}};
-const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',scratch:'NBA late-scratch alerts',knew:'New series watch',clv:'Closing-line value by market'};
+const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',alerted:'Plays sent to Discord',knew:'New series watch',clv:'Closing-line value by market'};
 let R=parseRoute();
 function parseRoute(){
  const h=(location.hash||'').replace('#','').split('/');
@@ -388,8 +388,8 @@ addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 
 /* ---------------------------------------------------------------- data */
 /* the stale-line answer comes in two sizes: `stale` without the list of logged plays (97% of it), `slog` with it, for the Logged tab only */
-const EP={nba:'/api/nba',stale:'/api/stale?recent=0',slog:'/api/stale',kn:'/api/kalshi_new',scratch:'/api/scratch',clv:'/api/clv'};
-const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['slog'],knew:['kn'],scratch:['scratch'],clv:['clv']};
+const EP={nba:'/api/nba',stale:'/api/stale?recent=0',slog:'/api/stale',kn:'/api/kalshi_new',alerted:'/api/alerted',clv:'/api/clv'};
+const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['slog'],knew:['kn'],alerted:['alerted'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
 async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=safe(await r.json());ERR[k]=null;AT[k]=Date.now();if(k==='slog')D.stale=D.slog}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
@@ -474,7 +474,7 @@ function meter(label,note,x,vd,target,showN){
 /* ---------------------------------------------------------------- chrome: nav, status */
 function counts(){const s=D.stale,n=D.nba;return{
  board:s&&s.board?s.board.length:null,log:s?s.logged:null,knew:D.kn&&D.kn.leads_week!=null?D.kn.leads_week:null,
- live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,scratch:D.scratch&&D.scratch.summary?D.scratch.summary.open:null,threes:null,
+ live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,alerted:D.alerted&&D.alerted.views?D.alerted.views.all.open:null,threes:null,
  clv:D.clv&&D.clv.count?D.clv.count.losing:null}}
 function chrome(){
  const C=counts(),cnt=k=>C[k]!=null&&C[k]!==0?`<span class="cnt">${C[k]}</span>`:'';
@@ -492,7 +492,6 @@ function chrome(){
  const fresh=t=>t&&(Date.now()-new Date(t))<20*60000;
  $('sys').innerHTML=`<div class="cap" style="margin-bottom:2px">Systems</div>`+
   row('Stale scanner',s?(s.running?'on':'off'):'',s&&s.status?ago(s.status.last_poll):'–')+
-  row('Late scratch',D.scratch?(D.scratch.running?'on':'off'):'',D.scratch&&D.scratch.status&&D.scratch.status.last_check?ago(D.scratch.status.last_check):'–')+
   row('New-series watch',D.kn&&D.kn.state?(fresh(D.kn.state.last_run)?'on':'idle'):'',D.kn&&D.kn.state?ago(D.kn.state.last_run):'–')+
   row('Live favourites',n?(n.running?'on':'off'):'',n?(n.running?'running':'stopped'):'–')+
   row('Live props',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'on':'off'):'',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'running':'stopped'):'–')+
@@ -515,7 +514,7 @@ function render(keep){
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+esc(e.message));console.error(e)}
  if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
-const VIEWS={threes,live,lprops,board,log,knew,scratch,clv:clvv};
+const VIEWS={threes,live,lprops,board,log,knew,alerted,clv:clvv};
 
 /* NBA: 3-pointers main lines */
 let P3V=localStorage.p3v||'blend25';
@@ -677,44 +676,38 @@ function log(){
   +((v.logged||0)>(v.recent||[]).length?`<div class="note">This list holds the newest ${v.recent.length.toLocaleString()} of ${v.logged.toLocaleString()} logged plays. The totals above count all of them.</div>`:'')
   +list+(rows.length>LN?`<button class="btn more" onclick="LN+=300;render()">Show more (${rows.length-LN} left)</button>`:'')}
 
-/* Stale lines: NBA late-scratch alerts */
-const SCM={player_points:'Points',player_rebounds:'Rebounds',player_assists:'Assists',player_threes:'3s made'};
-function scratch(){
- const v=D.scratch;if(!v)return empty('Could not load the late-scratch watcher.');if(v.error)return empty('Late scratch: '+v.error);
- const N=v.names||{},st=v.status||{},s=v.summary||{},rows=v.rows||[],T=v.triggers||[],W=st.watching||[],R2=v.rules||{},g=v.signal,bt=v.backtest;
- const src=(x,l)=>x?`<span>${l} ${x.ok?'<span class="yes">✓</span>':'<span class="no">✗</span>'} <span class="mute">${ago(x.at)}</span></span>`:'';
- const head=lede(paper(),pill(v.running,'Watching injury news','Not running'),src(st.espn,'ESPN feed'),src(st.nba_report,'NBA report'),`<span class="num">${W.length} game${W.length===1?'':'s'} in the window</span>`,st.error?`<span class="err">${st.error}</span>`:'');
- const pick=r=>{const t=`${r.player} Over ${+r.point} ${SCM[r.market]||r.market}`;return url(r.link)?`<a class="lnk" href="${url(r.link)}" target="_blank" rel="noopener">${t}</a>`:t};
- const res=r=>r.result?badge(r.result,resCls(r.result))+(r.actual!==''&&r.actual!=null?` <span class="mute num">(${+r.actual})</span>`:''):badge('Open','open');
- const shf=r=>(r.clv_how||'').includes('shifted')?'≈':'';
- const clv=r=>E(r.clv)?'–':`<span title="Fair chance at the close: ${(100*r.close_fair).toFixed(1)}% (${r.clv_how||'FanDuel'})">${shf(r)}${clvCell(r)}</span>`;
- const cls2=r=>E(r.close_point)?'–':`${+r.close_point}${E(r.close_price)?'':` <span class="mute">${odds(+r.close_price)}</span>`}`;
- const settled=rows.filter(r=>['win','loss','push'].includes(r.result)).slice().sort((a,b)=>a.commence<b.commence?-1:1).map(r=>+r.profit);
- const list=wide()?table([['Alerted',r=>`<span class="num mute">${wd(r.first_seen)}</span>`],['Start',r=>`<span class="num">${wd(r.commence)}</span>`],['Out',r=>`<b>${r.out_player}</b><span class="t2">${r.team}${r.before?' · was '+r.before:''}</span>`],['Play',r=>`<b>${pick(r)}</b>`],['Book',r=>N[r.book]||r.book],['Price',r=>odds(+r.price),'n','Price when alerted'],['CLV',clv,'n','Fair chance of our over at the close (FanDuel devigged) x our price - 1. ≈ = FanDuel closed at another line, moved to ours'],['Close',cls2,'n','Same book, last snapshot before tip'],['Line CLV',r=>E(r.line_clv)?'–':sg(+r.line_clv),'n'],['Result',res],['P/L',r=>E(r.profit)?'–':sg(+r.profit,2),'n'],['Line before',r=>+r.pre_point,'n'],['Proj',r=>(+r.projection).toFixed(1),'n'],['Edge',r=>sg(+r.edge),'n'],['Without',r=>r.n_without,'n','Games this teammate played without him']],rows,{empty:'No late-scratch alerts yet.'})
-  :rows.length?`<div class="slips">${rows.slice(0,200).map(r=>slip({c:r.result?resCls(r.result):'hot',meta:`NBA · ${wd(r.commence)} · ${r.out_player} out`,badge:r.result?badge(r.result,resCls(r.result)):badge('Open','open'),who:pick(r)+`<div class="sub" style="font-weight:500">${N[r.book]||r.book} · ${r.game}</div>`,px:odds(+r.price),
-   chips:[clvChip(r,'CLV'+(shf(r)?' ≈':'')),chip('proj '+(+r.projection).toFixed(1)),chip('edge '+sg(+r.edge),'g'),chip('before '+(+r.pre_point)),!E(r.close_point)?chip('close '+(+r.close_point)):'',!E(r.line_clv)?chip('line '+(+r.line_clv>0?'+':'')+(+r.line_clv),+r.line_clv>0?'g':+r.line_clv<0?'r':''):'',!E(r.profit)?chipv('',(+r.profit>0?'+':'')+(+r.profit).toFixed(2)+'u'):'']})).join('')}</div>`:empty('No late-scratch alerts yet.');
- const tm=t=>(t.teammates||[]).slice(0,4).map(x=>`${x.player} <span class="mute num">${x.bumps.player_points!=null?(x.bumps.player_points>0?'+':'')+x.bumps.player_points.toFixed(1)+' pts':''}</span>`).join(' · ');
- const trig=T.length?(wide()?table([['Detected',t=>`<span class="num mute">${wd(t.detected)}</span>`],['Player out',t=>`<b>${t.player}</b><span class="t2">${t.team}</span>`],['Source',t=>`${t.source}<span class="t2">was ${t.before}</span>`],['Game',t=>`${t.game}<span class="t2">${wd(t.commence)}</span>`],['Starter',t=>t.starter?badge('yes','win'):badge('no')+` <span class="mute">${t.why}</span>`],['Teammates who gain',t=>t.skipped?`<span class="mute">skipped: ${t.skipped}</span>`:t.starter?tm(t)||'<span class="mute">none</span>':'–'],['Alerts',t=>t.alerts||0,'n']],T,{h:'420px'})
-  :`<div class="list">${T.map(t=>`<div class="li"><div class="l"><b>${t.player} out</b><div>${t.team} · ${t.source} · ${wd(t.detected)}</div><div>${t.skipped?'skipped: '+t.skipped:t.starter?tm(t):'not a starter: '+t.why}</div></div><div class="r"><b>${t.alerts||0}</b><div>alerts</div></div></div>`).join('')}</div>`):empty('No scratches seen yet.');
- const band=x=>x?` <span class="mute num" style="font-size:11px">(${x.lo>0?'+':''}${x.lo.toFixed(1)} to ${x.hi>0?'+':''}${x.hi.toFixed(1)})</span>`:'';
- const F=v.flag_n||100;
- const grp=(first,rs,f)=>rs.length?`<h2>By ${first.toLowerCase()}</h2>`+(wide()?table([[first,f],['Alerts',r=>r.n,'n'],['Avg CLV',r=>E(r.avg_clv)?'–':sg(r.avg_clv,2,'%'),'n','All alerts with a close, so far for games not started'],['Beat close',r=>E(r.beat_clv)?'–':r.beat_clv+'%','n'],['CLV status',r=>clvBadge(r.clv,F),'','Started games; judged at '+F+' alerts with a close'],['Avg line CLV',r=>E(r.avg_line_clv)?'–':sg(r.avg_line_clv,2),'n'],['Record',r=>r.graded?r.record:'–','n'],['Units',r=>r.graded?sg(r.units,2):'–','n'],['ROI',r=>E(r.roi)?'–':sg(r.roi,1,'%'),'n']],rs)
-  :`<div class="list">${rs.map(r=>`<div class="li"><div class="l"><b>${f(r)}</b><div>${r.n} alerts · line CLV ${E(r.avg_line_clv)?'–':sg(r.avg_line_clv,2)}</div><div>${r.graded?r.record+' · '+sg(r.units,2,'u')+' · ROI '+sg(r.roi,1,'%'):'not graded yet'}</div></div><div class="r"><b>${E(r.avg_clv)?'–':sg(r.avg_clv,2,'%')}</b><div>${r.beat_clv!=null?r.beat_clv+'% beat':''}</div>${r.clv&&r.clv.status!=='early'?`<div>${clvBadge(r.clv,F)}</div>`:''}</div></div>`).join('')}</div>`):'';
- const sig=g?`<h2>Is it beating the close?</h2><div class="panel" style="padding:4px 16px">${meter('CLV vs FanDuel close','The main test.',g.clv,g.clv_verdict,g.target,1)}${meter('P/L per alert (ROI)','Much noisier: hundreds of alerts before it says much.',g.pl,g.pl_verdict,g.target,0)}</div><div class="note">The band is the mean ± 1.96 standard errors, in %. Keep the alerts if the CLV band's lower bound is above 0 after about ${g.target} alerts; drop them if its upper bound is below 0.</div>`:'';
- const BG=bt&&bt.groups||[],head4=BG.slice(0,5),rest=BG.slice(5);
- const btT=rs=>wide()?table([['',r=>r.label],['Plays',r=>r.n,'n'],['Record',r=>r.record.replace(/-0$/,''),'n'],['ROI',r=>sg(r.roi,1,'%')+band(r.roi_ci),'n'],['Avg CLV',r=>sg(r.avg_clv,2,'%')+band(r.clv_ci),'n','vs FanDuel devigged close, 10 min before tip'],['Beat close',r=>E(r.beat_clv)?'–':r.beat_clv+'%','n'],['Line went up',r=>E(r.line_up)?'–':r.line_up+'%','n','Same book, by 10 min before tip']],rs)
-  :`<div class="list">${rs.map(r=>`<div class="li"><div class="l"><b>${r.label}</b><div>${r.n} plays · ${r.record.replace(/-0$/,'')} · ROI ${sg(r.roi,1,'%')}</div><div>line went up on ${r.line_up??'–'}%</div></div><div class="r"><b>${sg(r.avg_clv,2,'%')}</b><div>CLV${r.clv_ci?' · '+r.clv_ci.lo.toFixed(1)+' to '+r.clv_ci.hi.toFixed(1):''}</div></div></div>`).join('')}</div>`;
- const bts=BG.length?`<h2>Backtest${wide()?' <span class="aside">how past late scratches would have done · '+bt.markets+'</span>':''}</h2>`+btT(head4)
-  +`<div class="note">${bt.starters.toLocaleString()} regular starters ruled out within 3 h of tip in the NBA's official report, ${bt.from} to ${bt.to}; lines 64 and 10 minutes before tip at FanDuel, DraftKings and Fanatics (${bt.markets}). Same projections and flag rule as the live alerts, using only games before each scratch. CLV and ROI bands are 95%. <b>Read:</b> the edge is only in the minutes before books react. Lines from before the news beat FanDuel's close, mostly on points; an hour after the report the same projections just lose the vig. When he was already Doubtful, the news was priced in.</div>`
-  +(rest.length?`<details class="about"><summary>Backtest by market, status before and season</summary><div>${btT(rest)}</div></details>`:''):'';
- return head+kpis([['Avg CLV',E(s.avg_clv)?'–':sg(s.avg_clv,2,'%'),s.with_clv?`vs FanDuel close · beat it on ${s.beat_clv}% of ${s.with_clv}`:'no close yet'],['Units (1u a play)',s.graded?sg(s.units,2,'u'):'–',`${s.graded?s.record+' · ':''}${s.graded||0} graded, ${s.open||0} open${s.void?', '+s.void+' void':''}`],['ROI',E(s.roi)?'–':sg(s.roi,1,'%'),null],['Avg line CLV',E(s.avg_line_clv)?'–':sg(s.avg_line_clv,2),`${s.with_close||0} with a close${s.beat_close!=null?' · line up on '+s.beat_close+'%':''}`],['Speed',s.median_lag!=null?s.median_lag+' min':'–','median, news to alert'],{spark:spark(settled),l:'Cumulative units'}])
-  +sig
-  +(W.length?`<h2>In the window now <span class="cnt">${W.length}</span></h2><div class="note">${W.map(g=>`${g.game} <span class="mute">${wd(g.commence)}</span>`).join(' · ')}</div>`:'')
-  +`<h2>Alerts <span class="cnt">${rows.length}</span></h2>`+list
-  +grp('Market',v.by_market||[],r=>r.market)+grp('Status before',v.by_before||[],r=>'was '+r.before)
-  +bts
-  +`<h2>Scratches seen <span class="cnt">${T.length}</span></h2>`+trig
-  +about(`When a regular starter is ruled out within ${R2.watch_hours} hours of tip (ESPN injury feed or the NBA's official report), the teammates who gain most in games without him are projected from this season and last. For ${R2.follow_min} minutes the game's props are checked every minute; an over at FanDuel, DraftKings, Fanatics or Caesars is alerted when the projection clears the line and the line has moved less than half the expected bump since before the news. No alerts when he was already Doubtful (priced in, per the backtest). Discord only gets a market's alerts once it is on the alert list (CLV tab: ${v.flag_n||100} plays with a close and an average CLV of 0 or more); until then they are logged and graded here only.<br><b>CLV</b> = the fair chance of our over at the close times the price we were alerted at, minus 1. The fair chance is FanDuel's last price before tip with the vig taken out, at our line; when FanDuel closed at another line, its price is moved to ours with each stat's usual spread (marked ≈). Positive means the alert beat the market, whatever the result. <b>Line CLV</b> = closing line minus ours (an over gains when the line goes up). Paper only, 1 unit flat.`)}
+/* Alerted (Thomas, 2026-12-28; alerted.py): the record of the plays that went to Discord, stale lines and live, by the alert
+   rules of the day of each game. The rules come from the server (the alert list, the sides and books that are off) */
+let AV=localStorage.ls_alv||'all',AD='All',AN=150;
+function alv(v){AV=v;localStorage.ls_alv=v;AN=150;render()}
+function ald(v){AD=v;AN=150;render()}
+function alerted(){
+ const v=D.alerted;if(!v)return empty('Could not load the alerted plays.');if(v.error||!v.views)return empty('Alerted plays: '+(v.error||'no answer'));
+ if(!v.views[AV])AV='all';
+ const V=v.views[AV],P=v.views.pre,L=v.views.live,T=V.today,U=V.up,on=k=>AV==='all'||AV===k,F=v.need||100;
+ const day=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}):'–';
+ const rng=x=>E(x.roi_lo)?'':`${x.roi_lo>0?'+':''}${x.roi_lo.toFixed(1)}% to ${x.roi_hi>0?'+':''}${x.roi_hi.toFixed(1)}%`;
+ const cv=x=>E(x.clv)?'–':sg(x.clv,1,'%'),tally=x=>`${x.graded?x.record+' · ':''}${x.graded} graded, ${x.open} open${x.void?', '+x.void+' void':''}`;
+ const M=v.markets.filter(m=>on(m.kind)),rows=v.rows.filter(r=>on(r.kind)&&(AD==='All'||r.day===v.day)),all=AD==='All'?V.n:T.n,shown=rows.slice(0,AN);
+ const where=m=>m.kind==='live'?'Live':'Before the game',sides=m=>m.side_off?`${m.side_off.side==='Over'?'Unders':'Overs'} only since ${day(m.side_off.since)}`:'';
+ const by=wide()?table([['Market',m=>`<b>${m.market}</b><span class="t2">${where(m)}${sides(m)?' · '+sides(m):''}</span>`],['Alerts since',m=>`<span class="num">${day(m.since)}</span>`],['Plays',m=>m.n,'n'],['Record',m=>m.graded?m.record:'–','n'],['Units',m=>m.graded?sg(m.units,2,'u'):'–','n'],['ROI',m=>E(m.roi)?'–':sg(m.roi,1,'%'),'n'],['95% range',m=>`<span class="mute num">${rng(m)||'–'}</span>`,'n','Where the true ROI could be; one game counts once. A range that includes 0 is not proven'],['Avg CLV',cv,'n','Before the game: against the sharp close. Live: against Kalshi 5 minutes later'],['Beat it',m=>E(m.beat)?'–':m.beat+'%','n']],M,{empty:'No market is on the alert list.'})
+  :`<div class="list">${M.map(m=>`<div class="li"><div class="l"><b>${m.market}</b><div>${where(m)} · since ${day(m.since)}</div>${sides(m)?`<div>${sides(m)}</div>`:''}<div>${m.graded?m.record+' · ROI '+sg(m.roi,1,'%')+' · ':''}CLV ${cv(m)}</div></div><div class="r"><b>${m.graded?sg(m.units,2,'u'):'–'}</b><div>${m.n} play${m.n===1?'':'s'}</div></div></div>`).join('')}</div>`;
+ const pick=r=>url(r.link)?`<a class="lnk" href="${url(r.link)}" target="_blank" rel="noopener">${r.pick}</a>`:r.pick,res=r=>badge(r.result||'Open',resCls(r.result));
+ const up=r=>r.up==null?'–':r.up?'<span class="yes">✓</span>':'<span class="no">✗</span>',tag=r=>r.kind==='live'?badge('Live','warn'):'';
+ const none=AD==='Today'?'No plays alerted for today\'s games yet.':'No plays alerted yet.';
+ const list=wide()?table([['Alerted',r=>`<span class="num mute">${md(r.at)}</span>`],['Play',r=>`<b>${pick(r)}</b> ${AV==='all'?tag(r):''}<span class="t2">${r.matchup}${r.kind==='pre'?' · starts '+wd(r.commence):''}</span>`,'w'],['Book',r=>r.book],['Price',r=>odds(r.price),'n'],['Playable to',r=>odds(r.to),'n'],['Edge',r=>E(r.edge)?'–':sg(r.edge,1,'%'),'n','At the alert: against the sharp price, or Kalshi\'s for live plays'],['CLV',clvCell,'n','Before the game: against the sharp close (grey = so far). Live: against Kalshi 5 minutes later'],...(AV==='pre'?[]:[['Still up',up,'n','Live plays: still there at the same price or better about a minute later']]),['Result',res],['Units',r=>E(r.pl)||!r.result?'–':sg(r.pl,2),'n']],shown,{empty:none})
+  :shown.length?`<div class="slips">${shown.map(r=>slip({c:r.result?resCls(r.result):'open',meta:`${r.kind==='live'?'Live · ':''}${md(r.at)}`,badge:res(r),who:pick(r)+`<div class="sub" style="font-weight:500">${r.book} · ${r.matchup}</div>`,px:odds(r.price),
+   chips:[chip('to '+odds(r.to)),E(r.edge)?'':chip('Edge '+(+r.edge).toFixed(1)+'%','g'),clvChip(r),r.up==null?'':chip('1 min later '+(r.up?'✓':'✗')),E(r.pl)||!r.result?'':chipv('',(r.pl>0?'+':'')+r.pl.toFixed(2)+'u')]})).join('')}</div>`:empty(none);
+ const beat=x=>E(x.beat)?'':` · ${x.beat}% beat it`,clvP=['CLV before the game',cv(P),'against the close'+beat(P)],clvL=['CLV live',cv(L),'against Kalshi 5 min later'+beat(L)];
+ const offs=[...v.markets.filter(m=>m.side_off&&m.kind==='pre').map(m=>`${m.market} ${m.side_off.side}s (${day(m.side_off.since)})`),...[...new Map(v.markets.filter(m=>m.side_off&&m.kind==='live').map(m=>[m.tracker,m])).values()].map(m=>`live prop ${m.side_off.side}s (${day(m.side_off.since)})`),...v.books_off.map(b=>`live plays at ${b.book} (${day(b.since)})`)];
+ return lede(paper(),'<span>Only plays that met the Discord alert rules <b>on the day of the game</b>. A market\'s plays from before it joined the alert list don\'t count.</span>',v.errors.length?`<span class="err">Not counted, could not be read: ${v.errors.join(' · ')}</span>`:'')
+  +`<div class="seg">${[['all','All alerts',v.logged],['pre','Before the game',P.n],['live','Live plays',L.n]].map(([k,l,n])=>`<button class="${AV===k?'on':''}" onclick="alv('${k}')">${l}${wide()?` <span class="mute num">${n}</span>`:''}</button>`).join('')}</div>`
+  +kpis([['Units (1u a play)',V.graded?sg(V.units,2,'u'):'–',tally(V)],['ROI',E(V.roi)?'–':sg(V.roi,1,'%'),rng(V)?'95% range '+rng(V):'on graded plays'],['Today ('+T.label+')',T.graded?sg(T.units,2,'u'):'–',T.n?tally(T):'no alerts yet'],on('pre')?clvP:null,on('live')?clvL:null,AV==='live'&&U?['Still up a minute later',U.told?Math.round(100*U.n/U.told)+'%':'–',`${U.n} of ${U.told}${U.graded?` · those only: ${U.record}, ${sg(U.units,2,'u')}`:''}`]:null,{spark:spark(V.curve),l:'Cumulative units'}])
+  +about(`This tab follows the same rules as the Discord alerts, so when those change it changes too.<br><b>On the list</b>: a market's plays go to Discord once it has ${F} plays with a close and an average CLV of 0 or more, checked at the nightly audit. They count here from that day on.${offs.length?`<br><b>Turned off</b>, still logged on the other tabs: ${offs.join(', ')}. Alerts sent before that day still count.`:''}<br><b>Units</b>: 1 unit a play at the price it was alerted at. The <b>95% range</b> is where the true ROI could be, with each game counted once; if it includes 0, the record could still be luck.<br><b>CLV</b> before the game is the sharp book's last fair price against ours. A live play has no closing line, so Kalshi's fair price 5 minutes later stands in. The two aren't comparable, so they are never averaged together.<br>A play counts on the day its game started, and a day runs to 3 AM Eastern.`,'What counts as alerted')
+  +`<h2>By market</h2>`+by
+  +`<h2>Plays <span class="cnt">${all}</span></h2><div class="bar"><div class="chipset">${['All','Today'].map(x=>`<button class="${AD===x?'on':''}" onclick="ald('${x}')">${x==='Today'&&T.n?'Today ('+T.n+')':x}</button>`).join('')}</div></div>`
+  +(v.logged>v.rows.length?`<div class="note">This list holds the newest ${v.rows.length.toLocaleString()} of ${v.logged.toLocaleString()} alerted plays. The totals above count all of them.</div>`:'')
+  +list+(rows.length>AN?`<button class="btn more" onclick="AN+=300;render()">Show more (${rows.length-AN} left)</button>`:'')}
 
 /* Kalshi: helpers for the new-series watcher's paper taker rule (kalshi_new_series) */
 const cpc=x=>E(x)?'–':sg(x*100,1,'¢');
@@ -791,7 +784,7 @@ function clvv(){
  const pmc=PM.length?`<h2>Polymarket check <span class="cnt">watch only</span></h2><div class="mute" style="margin:-4px 0 8px">Game-line stale lines since ${new Date(v.polymarket_since).toLocaleDateString([],{month:'short',day:'numeric'})}, by whether Polymarket also showed +EV at our price when the play was flagged. Polymarket doesn't decide any alert yet; this is its record.${pmT?'':' No game-line play with a close yet.'}</div>`+(wide()?table([['Polymarket',m=>`<b>${m.view}</b>`],['Plays with a close',m=>m.clv.n,'n'],['Avg CLV',m=>avg(m.clv),'n'],['95% band',m=>bnd(m.clv),'n'],['Beat close',m=>E(m.clv.beat)?'–':m.clv.beat+'%','n'],['Graded',m=>m.graded||'–','n'],['Units',m=>m.graded?sg(m.units,2):'–','n'],['ROI',m=>E(m.roi)?'–':sg(m.roi,1,'%'),'n']],PM,{empty:'No plays yet.'})
   :`<div class="list">${PM.map(m=>`<div class="li"><div class="l"><b>Polymarket ${m.view}</b><div>${m.clv.n} with a close</div><div>${m.clv.beat!=null?m.clv.beat+'% beat the close':'no close yet'}${m.graded?' · '+sg(m.units,2,'u')+' · ROI '+sg(m.roi,1,'%'):''}</div></div><div class="r"><b>${avg(m.clv)}</b></div></div>`).join('')}</div>`):'';
  return head+flag+alb+kpis([['Losing to the close',`<span class="${C.losing?'neg':''}">${C.losing||0}</span>`,`${F}+ plays, avg CLV below 0`],['Beating the close',`<span class="${C.beating?'pos':''}">${C.beating||0}</span>`,`${F}+ plays, band above 0`],['Ahead, not proven',C.ahead||0,'above 0, band includes 0'],['Building',C.early||0,`under ${F} plays with a close`],['Plays with a close',(v.with_close||0).toLocaleString(),`of ${(v.plays||0).toLocaleString()} logged`],cbk])
-  +about(`<b>CLV</b> = the closing fair probability times the price we took, minus 1: the EV of our price at the close. Positive means the play beat the close, win or lose, and it settles far faster than P/L. What the close is: <b>stale lines</b>, the sharp book's last devigged price before the start (Pinnacle for game lines, FanDuel for props); <b>late scratch</b>, FanDuel's devigged close at our exact line; <b>3PT model</b>, the no-vig close at our line; <b>live favourites</b> and <b>live props</b>, Kalshi's fair 5 minutes after the bet (an in-game bet has no close). Only started games count, because a pre-game CLV still moves.<br><b>Flag</b>: ${F}+ plays with a close and an average CLV below 0. The band is the mean ± 1.96 standard errors. Flagged markets keep running: dropping one is your call. The Kalshi paper test is left out because its markets finish at the result.<br><b>P/L: stale + live</b> adds up stale lines, live favourites and live props, 1 unit a play: units on every graded play, and ROI = those units over the graded plays. Each part is the same total as its own tab. Late scratch and the 3PT model are not in it.`,'How CLV is measured')
+  +about(`<b>CLV</b> = the closing fair probability times the price we took, minus 1: the EV of our price at the close. Positive means the play beat the close, win or lose, and it settles far faster than P/L. What the close is: <b>stale lines</b>, the sharp book's last devigged price before the start (Pinnacle for game lines, FanDuel for props); <b>3PT model</b>, the no-vig close at our line; <b>live favourites</b> and <b>live props</b>, Kalshi's fair 5 minutes after the bet (an in-game bet has no close). Only started games count, because a pre-game CLV still moves.<br><b>Flag</b>: ${F}+ plays with a close and an average CLV below 0. The band is the mean ± 1.96 standard errors. Flagged markets keep running: dropping one is your call. The Kalshi paper test is left out because its markets finish at the result.<br><b>P/L: stale + live</b> adds up stale lines, live favourites and live props, 1 unit a play: units on every graded play, and ROI = those units over the graded plays. Each part is the same total as its own tab. The 3PT model is not in it.`,'How CLV is measured')
   +`<h2>Markets <span class="cnt">${M.length}</span></h2>`+list+pmc}
 
 /* ---------------------------------------------------------------- boot */

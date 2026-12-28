@@ -1,25 +1,23 @@
 """Offline checks from the 2026-12-21 bug hunt: things that went wrong without anyone being told. A delayed game keeps
 its new start time, a Discord message stays inside Discord's limits and still arrives as text when its cards are
-refused, a feed that is down shows in the log and in the health check, the late-scratch log says how many plays really
-went to Discord, a game after midnight counts on the dashboard's day in the reports too, and the Logged tab never
+refused, a feed that is down shows in the log and in the health check, a game after midnight counts on the dashboard's day in the reports too, and the Logged tab never
 drops a play in silence. No network."""
 import io, json, os, sys, tempfile, time, urllib.error
 from datetime import date
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import clv
-import late_scratch as L
 import shadow_pin as P
 import stale_lines as S
 import weekly_report as W
 
 tmp = tempfile.mkdtemp()
-S.TRACK = L.TRACK = tmp
+S.TRACK = tmp
 for k, n in (("LOG_CSV", "f.csv"), ("LOG", "log"), ("BOARD", "b.json"), ("OTHER_CSV", "o.csv"), ("DISAGREE_CSV", "d.csv"),
              ("OFF_CSV", "off.csv"), ("CREDITS", "c.json"), ("KELLY", "k.json")):
     setattr(S, k, os.path.join(tmp, n))
 logged = []
-S.log = L.log = logged.append
+S.log = logged.append
 S.time.sleep = lambda s: None
 now = 1_797_800_000.0
 START, LATER = S.iso(now + 600), S.iso(now + 4320)
@@ -69,8 +67,8 @@ P.run([(prop, "NBA", "prop", {})], now + 900, sh)
 assert sh["a"]["commence"] == LATER
 
 # ---------------------------------------------------------------- 2. Discord: limits, bad links, refused cards
-os.environ["STALE_WEBHOOK"] = os.environ["SCRATCH_WEBHOOK"] = "https://discord.invalid/hook"
-clv.alerting = lambda: {("Stale lines", "NBA Points"), ("Late scratch", "NBA Points overs")}
+os.environ["STALE_WEBHOOK"] = "https://discord.invalid/hook"
+clv.alerting = lambda: {("Stale lines", "NBA Points")}
 sent, answers = [], []
 
 
@@ -148,31 +146,7 @@ for codes, n in (([400, 400], 2), ([500], 1), ([404], 1)):   # refused twice, or
     assert len(sent) == n and not answers and any("alert failed" in x for x in logged), codes
 
 
-# ---------------------------------------------------------------- 3. late scratch: what really went out
-def scratch(i, market="player_points"):
-    return {"id": f"s{i}", "player": f"Mate {i}", "market": market, "point": 11.5, "price": -110, "book": "fanduel",
-            "commence": LATER, "news_at": S.iso(now), "moved": 0, "projection": 14.2, "bump": 2.4, "edge": 2.7,
-            "pre_point": 11.5, "n_without": 9, "out_player": "Star Player", "team": "Miami Heat", "source": "ESPN",
-            "game": "Los Angeles Clippers @ Miami Heat", "event_id": "g1", "first_seen": S.iso(now),
-            "link": "https://sportsbook.fanduel.com/" + "x" * 300}
-
-
-sent.clear()
-assert L.alert([scratch(i) for i in range(10)]) == 10 and len(sent) == 2     # 10 of these cards don't fit one message
-assert all(sum(map(S.embed_chars, m["embeds"])) <= 6000 for m in sent)
-assert L.alert([scratch(1, "player_threes")]) == 0 and L.alert([]) == 0      # not on the alert list, nothing new
-answers[:] = [500]
-assert L.alert([scratch(1)]) == 0
-L.scoreboard = lambda t, before=(): []
-L.pull_stale_snaps = lambda: None
-L.check_news = lambda *a: []
-L.save_rows = L.save_state = lambda *a: None
-L.follow = lambda state, rows, t, new: new.extend([scratch(1), scratch(2, "player_threes")])
-logged.clear()
-L.tick({}, {}, {}, now)
-assert any(x.startswith("logged 2, sent 1 to Discord") for x in logged), logged
-
-# ---------------------------------------------------------------- 4. a feed that is down says so
+# ---------------------------------------------------------------- 3. a feed that is down says so
 S.STATUS["last_feed"] = None
 
 
@@ -366,9 +340,9 @@ open(os.path.join(TT, "kalshi_tracker.log"), "w").close()
 assert all(health(fresh, off)[k][0] for k in ("HC_TENNIS", "HC_KALSHI"))
 del os.environ["TENNIS_LOGS"]
 
-# ---------------------------------------------------------------- 5. one day everywhere: 12:30 AM is still last night
+# ---------------------------------------------------------------- 4. one day everywhere: 12:30 AM is still last night
 night = S.ts("2026-12-21T05:30:00Z")                    # Monday 12:30 AM Eastern: Sunday's game
-g = dict(scratch(1), kind="prop", sport="NBA", pick="Over", commence=S.iso(night), result="win", profit=0.91, ev=5.0,
+g = dict(play(1), pick="Over", point=11.5, price=-110, commence=S.iso(night), result="win", profit=0.91, ev=5.0,
          fair=0.52, clv=2.0, close_fair=0.53)
 assert "1-0" in S.daily_payload({"a": g}, date(2026, 12, 20))["content"]
 assert "no plays" in S.daily_payload({"a": g}, date(2026, 12, 21))["content"]
@@ -376,7 +350,7 @@ tot = dict(g, market="totals", player="", pick="Under", point="221.5")
 assert "**Under 221.5** `-110` FanDuel · Los Angeles Clippers @ Miami Heat" in S.daily_payload({"a": tot}, date(2026, 12, 20))["embeds"][0]["description"]
 assert W.in_week(g, date(2026, 12, 14)) and not W.in_week(g, date(2026, 12, 21))
 
-# ---------------------------------------------------------------- 6. the Logged tab
+# ---------------------------------------------------------------- 5. the Logged tab
 S.load_log = lambda: {str(i): dict({c: "" for c in S.COLS}, id=str(i), sport="NBA", kind="game", market="h2h", pick="Home",
                                    book="fanduel", price="110", fair="0.5", ev="5", best_ev="5", confirm='{"novig": 2}',
                                    commence=S.iso(now - 9000 - i), first_seen=S.iso(now - 9999 - i)) for i in range(2500)}
@@ -387,12 +361,12 @@ v = S.view(now)
 assert v["logged"] == 2500 and len(v["recent"]) == 100 and v["recent"][0]["first_seen"] == S.iso(now - 9999)
 page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()
 assert "(v.logged||0)>(v.recent||[]).length" in page                    # past the limit the page says so
-tab = page[page.index("function log(){"):page.index("/* Stale lines: NBA late-scratch alerts */")]
+tab = page[page.index("function log(){"):page.index("/* Alerted (Thomas, 2026-12-28;")]
 import re
 row_fields = set(re.findall(r"\br\.([a-z_]+)", tab)) - {"map", "length"}
 assert row_fields <= set(S.RECENT_COLS), row_fields - set(S.RECENT_COLS)  # every column the tab reads is sent
 
-# ---------------------------------------------------------------- 7. a player who played is never graded void
+# ---------------------------------------------------------------- 6. a player who played is never graded void
 S.time.sleep = lambda s: None
 logged.clear()
 box = {"herbert jones": {"PTS": 3.0, "3PM": 1.0}, "jaylin williams": {"PTS": 9.0}, "cameron johnson": {"PTS": 12.0}, "kris murray": {}}
@@ -404,7 +378,6 @@ assert logged == ["NBA Jalen Williams is not in ESPN's box score; same last name
 assert S.find_player(box, "Jayson Tatum") is None and len(logged) == 1
 assert S.find_player(dict(box, **{"camden johnson": {"PTS": 1.0}}), "Cam Johnson") is None   # two of them: neither
 assert S.find_player({"elias pettersson": {"S": 1.0}}, "Eli Pettersson", "NHL") is None       # NBA only
-assert L.pkey("Herb Jones") == L.pkey("Jones, Herbert") == "herbertjones"
 
 T0 = "2026-12-20T18:00:00Z"
 prow = lambda i, player, mkt, pick, pt, price, sport="NFL", ev="n1", **kw: dict(

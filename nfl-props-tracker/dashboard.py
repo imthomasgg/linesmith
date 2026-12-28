@@ -220,12 +220,12 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = _json(v), "application/json"
-        elif self.path.startswith("/api/scratch"):
-            try:  # NBA late-scratch prop alerts (paper only)
+        elif self.path.startswith("/api/alerted"):
+            try:  # the plays that went to Discord, stale lines and live (Thomas, 2026-12-28)
                 if STALE not in sys.path:
                     sys.path.insert(0, STALE)
-                import late_scratch
-                v = late_scratch.view()
+                import alerted
+                v = alerted.view()
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = _json(v), "application/json"
@@ -271,8 +271,10 @@ class H(BaseHTTPRequestHandler):
             body, ctype = _json(tennis.data()), "application/json"
         elif self.path == "/api/state":  # what health.py and update.sh ask, without loading the NFL modules
             body, ctype = _json({"state": STATE}), "application/json"
-        elif self.path.startswith("/api"):
+        elif self.path.split("?")[0] == "/api":
             body, ctype = _json(data()), "application/json"
+        elif self.path.startswith("/api/"):  # a page left open since before a tab was removed still asks for its data:
+            body, ctype = _json({"error": "nothing here any more, reload the page"}), "application/json"  # not data()'s pandas
         else:
             with open(APP_HTML, encoding="utf-8") as f:  # same page for /, /m and /desktop: it adapts to the screen
                 body = f.read().encode()
@@ -332,9 +334,9 @@ if __name__ == "__main__":
             import paper_view; paper_view.start()
         except Exception as e:
             print(f"nba 3s paper test not started: {e}")
-        # The stale-line scanner and the late-scratch alerts do NOT start here any more (Thomas, 2026-12-18): they run
-        # in their own service (linesmith-scanner, stale-lines/scanner.py), so a dashboard restart no longer stops the
-        # alerts. This process only reads what they write (/api/stale, /api/scratch).
+        # The stale-line scanner does NOT start here any more (Thomas, 2026-12-18): it runs in its own service
+        # (linesmith-scanner, stale-lines/scanner.py), so a dashboard restart no longer stops the alerts. This process
+        # only reads what it writes (/api/stale, /api/alerted).
         # Scrapped by Thomas on 2026-12-21, after their first days of paper results: the Kalshi paper test (Longshot
         # NO, weekly gas, Nasdaq-100 hourly), temperature market making and the tennis retirement logger. Their logs
         # stay in the tracking folders; nothing starts them.

@@ -1,5 +1,5 @@
 """Offline test: no Discord message pings anyone (self-audit 2026-12-20). Alerts, the daily and weekly reports and the
-late-scratch and new-series messages all go through stale_lines.post or weekly_report.post, and carry outside text
+new-series messages all go through stale_lines.post or weekly_report.post, and carry outside text
 (team and player names, Kalshi series titles), so an "@everyone" in a feed would otherwise ping the whole server.
 The server's own deploy messages (deploy/update.sh, deploy/linesmith-update) are checked by text. No network."""
 import json, os, re, sys, tempfile
@@ -34,10 +34,9 @@ caller = {"content": "x"}
 S.post(hook, caller)
 assert caller == {"content": "x"}   # the caller's dict is left as it was
 
-# the other senders go through stale_lines.post
+# the other sender goes through stale_lines.post
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-for f in ("late_scratch.py", "kalshi_new_series.py"):
-    assert "S.post(" in open(os.path.join(here, f), encoding="utf-8").read(), f
+assert "S.post(" in open(os.path.join(here, "kalshi_new_series.py"), encoding="utf-8").read()
 
 # the server's deploy messages
 deploy = os.path.join(os.path.dirname(here), "deploy")

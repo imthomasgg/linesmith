@@ -1,5 +1,5 @@
 [Unit]
-Description=Linesmith alert scanner (stale lines, late scratch), apart from the dashboard so updates don't stop alerts
+Description=Linesmith alert scanner (stale lines), apart from the dashboard so updates don't stop alerts
 # After the dashboard only so that, on the update that moved the scanner out of the dashboard, the old dashboard
 # (which still ran the scanner) was fully stopped before this started. It does not need the dashboard to run.
 After=network-online.target linesmith.service

@@ -1,4 +1,6 @@
 """Backtest of the NBA late-scratch alerts (stale-lines/late_scratch.py) on saved data. Research only; nothing live.
+The alerts were removed on 2026-12-28 (Thomas), and late_scratch.py with them. To run this again, bring it back first:
+  git show 9babaa8:stale-lines/late_scratch.py > stale-lines/late_scratch.py
 
 Data (NBA_DATA, default /mnt/project-files/nba-props/data):
 - injury/injury_reports.jsonl: the NBA's official injury reports (text), about 8-12 a day (hourly, half-hourly

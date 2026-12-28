@@ -1,23 +1,20 @@
 """Offline checks from the 2026-12-21 self-audit: a broken quote from the feed can't stop a sport's alerts, Odds API
-pulls are asked for gzip and read either way, the API key never reaches a log, new plays from the 5-minute poll are
-alerted before the paper bot and shadow test run, and a late-scratch injury report that won't parse can't swallow the
-ESPN feed's news."""
+pulls are asked for gzip and read either way, the API key never reaches a log, and new plays from the 5-minute poll are
+alerted before the paper bot and shadow test run."""
 import gzip, io, json, os, sys, tempfile, time
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import stale_lines as S
-import late_scratch as L
 
 tmp = tempfile.mkdtemp()
-S.TRACK = L.TRACK = tmp
+S.TRACK = tmp
 for k, n in (("LOG_CSV", "f.csv"), ("LOG", "log"), ("BOARD", "b.json"), ("OTHER_CSV", "o.csv"), ("DISAGREE_CSV", "d.csv"),
              ("OFF_CSV", "off.csv"), ("CREDITS", "c.json")):
     if hasattr(S, k):
         setattr(S, k, os.path.join(tmp, n))
-for mod in (S, L):                                              # a full disk costs a log line, nothing else (2026-12-23):
-    keep, mod.LOG = mod.LOG, tmp                                # a folder can't be opened, like a file on a full disk
-    mod.log("x")
-    mod.LOG = keep
+keep, S.LOG = S.LOG, tmp                                        # a full disk costs a log line, nothing else (2026-12-23):
+S.log("x")                                                      # a folder can't be opened, like a file on a full disk
+S.LOG = keep
 logged = []
 S.log = logged.append
 
@@ -259,26 +256,6 @@ for f in ("nba_live_fav.py", "nba_live_props.py"):                # the live NBA
     # to retry (the props log: Model/tennis-longshots/tests/test_nba_live_speed.py)
 del os.environ["ODDS_API_KEY"]
 
-# ---------------------------------------------------------------- late scratch: a report that won't parse keeps ESPN news
-L.STATE, L.LOG = os.path.join(tmp, "st.json"), os.path.join(tmp, "late_scratch.log")
-inj = [{("lakers", "star guard"): ("Questionable", "Star Guard", "Los Angeles Lakers")}]
-L.espn_injuries = lambda: inj[0]
-L.report_urls = lambda now: ["https://example.invalid/report.pdf"]
-
-
-def bad_pdf(url):   # a report that starts like a PDF but doesn't parse (truncated upload, odd layout)
-    raise ValueError("Unexpected EOF")
-
-
-L.fetch_pdf_text = bad_pdf
-st = L.load_state()
-assert L.check_news(st, now, []) == [] and L.ST["nba_report"]["ok"] is False and "Unexpected EOF" in L.ST["nba_report"]["error"]
-inj[0] = {("lakers", "star guard"): ("Out", "Star Guard", "Los Angeles Lakers")}      # ESPN: the starter is now Out
-news = L.check_news(st, now, [])
-assert [(n["name"], n["source"], n["before"]) for n in news] == [("Star Guard", "ESPN injury feed", "Questionable")], news
-assert L.check_news(st, now, []) == []                          # and only once
-lsrc = open(L.__file__, encoding="utf-8").read()
-assert 'time.sleep(1800 if ctx.get("games") else 15)' in lsrc   # box scores warm soon after a restart, not 30 min later
 import shutil
 shutil.rmtree(tmp, ignore_errors=True)
 print("feed guard ok")

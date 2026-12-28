@@ -1,6 +1,5 @@
 """The alert scanner as its own service (scanner.py, linesmith-scanner): one copy at a time, the dashboard no longer
-starts it, late scratch's status reaches the dashboard through a file, and update.sh restarts the scanner for exactly
-the code it runs. No network, no keys."""
+starts it, and update.sh restarts the scanner for exactly the code it runs. No network, no keys."""
 import ast, json, os, re, subprocess, sys, tempfile, threading, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -8,11 +7,10 @@ STALE = os.path.dirname(HERE)
 ROOT = os.path.dirname(STALE)
 sys.path.insert(0, STALE)
 os.environ.pop("ODDS_API_KEY", None)
-import stale_lines as S, late_scratch as L, scanner
+import stale_lines as S, scanner
 
 tmp = tempfile.mkdtemp()
-S.TRACK = L.TRACK = tmp
-S.LOG, L.LOG, L.STATUS = (os.path.join(tmp, f) for f in ("s.log", "l.log", "status.json"))
+S.TRACK, S.LOG = tmp, os.path.join(tmp, "s.log")
 
 # ---- no key: nothing starts
 assert scanner.main() == 1 and not os.path.exists(os.path.join(tmp, "scanner.lock"))
@@ -32,20 +30,14 @@ again.close()
 # ---- start() starts the scanner threads here, and main() exits when one of them stops
 calls = []
 S.start = lambda: calls.append("stale")
-L.start = lambda: calls.append("scratch")
-assert scanner.start() == ["stale_lines"] + (["stale_lines_fast"] if S.FAST else []) + ["late_scratch"] and calls == ["stale", "scratch"]
+assert scanner.start() == ["stale_lines"] + (["stale_lines_fast"] if S.FAST else []) and calls == ["stale"]
+# late scratch is gone (Thomas, 2026-12-28): nothing watches the injury news, and no module of it is left to start
+assert not os.path.exists(os.path.join(STALE, "late_scratch.py")) and not hasattr(S, "PROP_SNAP")
 
-
-def boom():
-    raise RuntimeError("no pdf reader")
-
-
-L.start = boom  # late scratch failing to start doesn't take the stale-line alerts down with it
-assert "late_scratch" not in scanner.start() and "late_scratch not started: RuntimeError" in open(S.LOG).read()
-
-stop = threading.Event()
-S.start = lambda: [threading.Thread(target=stop.wait, daemon=True, name=n).start() for n in ("stale_lines", "stale_lines_fast")]
-L.start = lambda: threading.Thread(target=stop.wait, args=(0.3,), daemon=True, name="late_scratch").start()  # dies early
+stop, FAST = threading.Event(), S.FAST
+S.FAST = True
+S.start = lambda: [threading.Thread(target=stop.wait, args=(wait,), daemon=True, name=n).start()
+                   for n, wait in (("stale_lines", None), ("stale_lines_fast", 0.3))]  # the fast loop dies early
 scanner.CHECK = 0.5
 os.environ["ODDS_API_KEY"] = "test"
 try:
@@ -54,26 +46,13 @@ try:
 finally:
     os.environ.pop("ODDS_API_KEY", None)
     stop.set()
-assert "thread late_scratch stopped" in open(S.LOG).read()
-
-# ---- late scratch's status crosses to the dashboard's process through a file
-L.ST.update(last_check=S.iso(time.time()), espn={"ok": True, "listed": 7}, watching=[{"game": "A @ B"}], error=None)
-L.save_status()
-saved = dict(L.ST)
-L.ST.update(last_check=None, espn=None, watching=[])  # what a process that doesn't run the loop has in memory
-L.LOOP_HERE = False
-st = L.status()
-assert st["last_check"] == saved["last_check"] and st["espn"]["listed"] == 7 and st["watching"] == [{"game": "A @ B"}]
-L.LOOP_HERE = True  # the process that runs the loop reads its own memory
-assert L.status() is L.ST
-L.LOOP_HERE = False
-os.remove(L.STATUS)  # no file yet (scanner never ran): the defaults, not a crash
-assert L.status()["last_check"] is None and L.status()["watching"] == []
+    S.FAST = FAST
+assert "thread stale_lines_fast stopped" in open(S.LOG).read()
 
 # ---- the dashboard no longer starts the scanner; the service does
 with open(os.path.join(ROOT, "nfl-props-tracker", "dashboard.py"), encoding="utf-8-sig") as f:
     dash = f.read()
-assert "stale_lines.start()" not in dash and "late_scratch.start()" not in dash
+assert "stale_lines.start()" not in dash and "late_scratch" not in dash
 unit = open(os.path.join(ROOT, "deploy", "systemd", "linesmith-scanner.service")).read()
 assert "scanner.py" in unit and "Restart=always" in unit and "After=network-online.target linesmith.service" in unit
 assert "linesmith-scanner.service" in open(os.path.join(ROOT, "deploy", "systemd", "linesmith.service")).read()
@@ -90,12 +69,12 @@ def scan(*changed):
     return out.stdout.strip()
 
 
-for f in ("stale-lines/stale_lines.py", "stale-lines/late_scratch.py", "stale-lines/kalshi_bot.py", "stale-lines/shadow_pin.py",
-          "stale-lines/lateness.py", "stale-lines/scanner.py", "stale-lines/clv.py", "nba-props/nbaprops/injury.py",
+for f in ("stale-lines/stale_lines.py", "stale-lines/kalshi_bot.py", "stale-lines/shadow_pin.py",
+          "stale-lines/lateness.py", "stale-lines/scanner.py", "stale-lines/clv.py",
           "requirements.txt", "deploy/systemd/linesmith-scanner.service"):
     assert scan(f) == "1", f
 for f in ("nfl-props-tracker/app.html", "nfl-props-tracker/dashboard.py", "stale-lines/weekly_report.py",
-          "stale-lines/kalshi_temp.py", "stale-lines/kalshi_new_series.py",
+          "stale-lines/alerted.py", "stale-lines/kalshi_temp.py", "stale-lines/kalshi_new_series.py", "nba-props/nbaprops/injury.py",
           "stale-lines/tests/test_stale_lines.py", "README.md", "deploy/update.sh",
           "deploy/systemd/linesmith.service", "Model/tennis-longshots/nba_live_props.py", "research/odds_budget.py",
           "nba-props/paper_pull.py"):
