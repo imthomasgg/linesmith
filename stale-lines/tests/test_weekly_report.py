@@ -8,6 +8,7 @@ tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
 S.DAILY_FILE = os.path.join(tmp, "daily_hook")
+S.OFF_MARKETS = set()  # how it works, whichever markets Thomas has switched off (those: test_off_markets.py)
 import weekly_report as W
 W.STATE, W.WEEKLY_FILE = os.path.join(tmp, "weekly.json"), os.path.join(tmp, "weekly_hook")
 for k in ("WEEKLY_WEBHOOK", "STALE_DAILY_WEBHOOK", "DISCORD_WEBHOOK"):

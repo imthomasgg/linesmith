@@ -6,6 +6,7 @@ import stale_lines as S
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.MORE_SPORTS = S.KALSHI_BOT = S.SHADOW_PIN = False
+S.OFF_MARKETS = {("NFL", "h2h")}  # one market off, to see it left out below; the real list: test_off_markets.py
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv"))
 NOW = S.ts("2026-12-16T18:00:00Z")
 UP = "2026-12-16T17:59:00Z"
@@ -54,7 +55,7 @@ board = S.fast_poll(rows, now=NOW)
 # the 4 main sports' game lines, first; then the props sports' free events lists (no game within 3 h here: no props)
 assert [c[0] for c in calls if c[0].endswith("/odds")] == [f"{k}/odds" for k in S.SPORTS], calls
 assert [c[0] for c in calls if not c[0].endswith("/odds")] == [f"{k}/events" for k in S.PROPS], calls
-assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS)  # NFL moneylines: not pulled since 2026-12-21 (OFF_MARKETS)
+assert all(c[1]["bookmakers"] == ",".join(S.FAST_BOOKS)  # an off market (NFL moneylines) is not pulled
            and c[1]["markets"] == ("spreads,totals" if c[0].startswith("americanfootball_nfl/") else "h2h,spreads,totals")
            for c in calls if c[0].endswith("/odds"))
 assert [(b["book"], b["pick"]) for b in board] == [("fanatics", "Away")], board
