@@ -373,7 +373,7 @@ const ROUTES={
  stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['alerted','Alerted']]},
  kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series']]},
  clv:{label:'CLV',subs:[['clv','By market']]}};
-const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',alerted:'Plays sent to Discord',knew:'New series watch',clv:'Closing-line value by market'};
+const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',alerted:'Plays under today\'s rules',knew:'New series watch',clv:'Closing-line value by market'};
 let R=parseRoute();
 function parseRoute(){
  const h=(location.hash||'').replace('#','').split('/');
@@ -474,7 +474,7 @@ function meter(label,note,x,vd,target,showN){
 /* ---------------------------------------------------------------- chrome: nav, status */
 function counts(){const s=D.stale,n=D.nba;return{
  board:s&&s.board?s.board.length:null,log:s?s.logged:null,knew:D.kn&&D.kn.leads_week!=null?D.kn.leads_week:null,
- live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,alerted:D.alerted&&D.alerted.views?D.alerted.views.all.open:null,threes:null,
+ live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,alerted:D.alerted&&D.alerted.by?D.alerted.by[D.alerted.starts[0]].views.all.open:null,threes:null,
  clv:D.clv&&D.clv.count?D.clv.count.losing:null}}
 function chrome(){
  const C=counts(),cnt=k=>C[k]!=null&&C[k]!==0?`<span class="cnt">${C[k]}</span>`:'';
@@ -676,39 +676,48 @@ function log(){
   +((v.logged||0)>(v.recent||[]).length?`<div class="note">This list holds the newest ${v.recent.length.toLocaleString()} of ${v.logged.toLocaleString()} logged plays. The totals above count all of them.</div>`:'')
   +list+(rows.length>LN?`<button class="btn more" onclick="LN+=300;render()">Show more (${rows.length-LN} left)</button>`:'')}
 
-/* Alerted (Thomas, 2026-12-28; alerted.py): the record of the plays that went to Discord, stale lines and live, by the alert
-   rules of the day of each game. The rules come from the server (the alert list, the sides and books that are off) */
-let AV=localStorage.ls_alv||'all',AD='All',AN=150;
+/* Alerted (Thomas, 2026-12-28; alerted.py): every past play that fits today's Discord alert rules, stale lines and live. The
+   rules come from the server (the alert list, the sides and books that are off); AS is the day the figures start from */
+let AV=localStorage.ls_alv||'all',AS=localStorage.ls_als||'',AD='All',AN=150;
 function alv(v){AV=v;localStorage.ls_alv=v;AN=150;render()}
+function als(v){AS=v;localStorage.ls_als=v;AN=150;render()}
 function ald(v){AD=v;AN=150;render()}
 function alerted(){
- const v=D.alerted;if(!v)return empty('Could not load the alerted plays.');if(v.error||!v.views)return empty('Alerted plays: '+(v.error||'no answer'));
- if(!v.views[AV])AV='all';
- const V=v.views[AV],P=v.views.pre,L=v.views.live,T=V.today,U=V.up,on=k=>AV==='all'||AV===k,F=v.need||100;
+ const v=D.alerted;if(!v)return empty('Could not load the alerted plays.');if(v.error||!v.by)return empty('Alerted plays: '+(v.error||'no answer'));
+ if(!v.starts.includes(AS))AS=v.starts[0];
+ const B=v.by[AS],W=B.views;if(!W[AV])AV='all';
+ const V=W[AV],T=V.today,U=V.up,on=k=>AV==='all'||AV===k,F=v.need||100,fresh=v.rules&&AS>=v.rules;
  const day=d=>d?new Date(d+'T12:00:00Z').toLocaleDateString('en-US',{month:'short',day:'numeric',timeZone:'UTC'}):'–';
  const rng=x=>E(x.roi_lo)?'':`${x.roi_lo>0?'+':''}${x.roi_lo.toFixed(1)}% to ${x.roi_hi>0?'+':''}${x.roi_hi.toFixed(1)}%`;
  const cv=x=>E(x.clv)?'–':sg(x.clv,1,'%'),tally=x=>`${x.graded?x.record+' · ':''}${x.graded} graded, ${x.open} open${x.void?', '+x.void+' void':''}`;
- const M=v.markets.filter(m=>on(m.kind)),rows=v.rows.filter(r=>on(r.kind)&&(AD==='All'||r.day===v.day)),all=AD==='All'?V.n:T.n,shown=rows.slice(0,AN);
- const where=m=>m.kind==='live'?'Live':'Before the game',both=m=>m.sides_off.length>1,last=m=>day(m.sides_off.map(o=>o.since).sort().pop()),sides=m=>both(m)?`alerts off since ${last(m)}`:m.sides_off.length?`${m.sides_off[0].side==='Over'?'Unders':'Overs'} only since ${last(m)}`:'';
- const by=wide()?table([['Market',m=>`<b>${m.market}</b><span class="t2">${where(m)}${sides(m)?' · '+sides(m):''}</span>`],['Alerts since',m=>`<span class="num">${day(m.since)}</span>`],['Plays',m=>m.n,'n'],['Record',m=>m.graded?m.record:'–','n'],['Units',m=>m.graded?sg(m.units,2,'u'):'–','n'],['ROI',m=>E(m.roi)?'–':sg(m.roi,1,'%'),'n'],['95% range',m=>`<span class="mute num">${rng(m)||'–'}</span>`,'n','Where the true ROI could be; one game counts once. A range that includes 0 is not proven'],['Avg CLV',cv,'n','Before the game: against the sharp close. Live: against Kalshi 5 minutes later'],['Beat it',m=>E(m.beat)?'–':m.beat+'%','n']],M,{empty:'No market is on the alert list.'})
-  :`<div class="list">${M.map(m=>`<div class="li"><div class="l"><b>${m.market}</b><div>${where(m)} · since ${day(m.since)}</div>${sides(m)?`<div>${sides(m)}</div>`:''}<div>${m.graded?m.record+' · ROI '+sg(m.roi,1,'%')+' · ':''}CLV ${cv(m)}</div></div><div class="r"><b>${m.graded?sg(m.units,2,'u'):'–'}</b><div>${m.n} play${m.n===1?'':'s'}</div></div></div>`).join('')}</div>`;
+ const M=B.markets.filter(m=>on(m.kind)),rows=v.rows.filter(r=>on(r.kind)&&r.day>=AS&&(AD==='All'||r.day===v.day)),all=AD==='All'?V.n:T.n,shown=rows.slice(0,AN);
+ const NM={pre:'Pre-game',props:'Live props',fav:'Live favourites'},live=r=>r.kind!=='pre';
+ /* one line a record: the figures are the same in every table here */
+ const nums=[['Plays',m=>m.n.toLocaleString(),'n'],['Record',m=>m.graded?m.record:'–','n'],['Units',m=>m.graded?sg(m.units,2,'u'):'–','n'],['ROI',m=>E(m.roi)?'–':sg(m.roi,1,'%'),'n'],['95% range',m=>`<span class="mute num">${rng(m)||'–'}</span>`,'n','Where the true ROI could be; one game counts once. A range that includes 0 is not proven'],['Avg CLV',cv,'n','Pre-game: against the sharp close. Live: against Kalshi 5 minutes later'],['Beat it',m=>E(m.beat)?'–':m.beat+'%','n']];
+ const recs=(xs,h,none)=>wide()?table([[h,m=>`<b>${m.name}</b>${m.sub?`<span class="t2">${m.sub}</span>`:''}`],...nums],xs,{empty:none})
+  :xs.length?`<div class="list">${xs.map(m=>`<div class="li"><div class="l"><b>${m.name}</b>${m.sub?`<div>${m.sub}</div>`:''}<div>${m.graded?m.record+' · ROI '+sg(m.roi,1,'%')+' · ':''}CLV ${cv(m)}</div></div><div class="r"><b>${m.graded?sg(m.units,2,'u'):'–'}</b><div>${m.n.toLocaleString()} play${m.n===1?'':'s'}</div></div></div>`).join('')}</div>`:empty(none);
+ const of=u=>`${u.n.toLocaleString()} of the ${u.told.toLocaleString()} that could be checked`;
+ const parts=[{...W.pre,name:'Pre-game'},{...W.props,name:'Live props, every alert'},W.props.up&&{...W.props.up,name:'Live props, still up at the book\'s next update',sub:of(W.props.up)},{...W.fav,name:'Live favourites, every alert'},W.fav.up&&{...W.fav.up,name:'Live favourites, still up a minute later',sub:of(W.fav.up)}].filter(Boolean);
+ const by=recs(M.map(m=>({...m,name:m.market,sub:NM[m.kind]+(m.sides_off.length?` · ${m.sides_off[0]==='Over'?'Unders':'Overs'} only`:'')})),'Market','No market is on the alert list.');
  const pick=r=>url(r.link)?`<a class="lnk" href="${url(r.link)}" target="_blank" rel="noopener">${r.pick}</a>`:r.pick,res=r=>badge(r.result||'Open',resCls(r.result));
- const up=r=>r.up==null?'–':r.up?'<span class="yes">✓</span>':'<span class="no">✗</span>',tag=r=>r.kind==='live'?badge('Live','warn'):'';
- const none=AD==='Today'?'No plays alerted for today\'s games yet.':'No plays alerted yet.';
- const list=wide()?table([['Alerted',r=>`<span class="num mute">${md(r.at)}</span>`],['Play',r=>`<b>${pick(r)}</b> ${AV==='all'?tag(r):''}<span class="t2">${r.matchup}${r.kind==='pre'?' · starts '+wd(r.commence):''}</span>`,'w'],['Book',r=>r.book],['Price',r=>odds(r.price),'n'],['Playable to',r=>odds(r.to),'n'],['Edge',r=>E(r.edge)?'–':sg(r.edge,1,'%'),'n','At the alert: against the sharp price, or Kalshi\'s for live plays'],['CLV',clvCell,'n','Before the game: against the sharp close (grey = so far). Live: against Kalshi 5 minutes later'],...(AV==='pre'?[]:[['Still up',up,'n','Live plays: still there at the same price or better about a minute later']]),['Result',res],['Units',r=>E(r.pl)||!r.result?'–':sg(r.pl,2),'n']],shown,{empty:none})
-  :shown.length?`<div class="slips">${shown.map(r=>slip({c:r.result?resCls(r.result):'open',meta:`${r.kind==='live'?'Live · ':''}${md(r.at)}`,badge:res(r),who:pick(r)+`<div class="sub" style="font-weight:500">${r.book} · ${r.matchup}</div>`,px:odds(r.price),
-   chips:[chip('to '+odds(r.to)),E(r.edge)?'':chip('Edge '+(+r.edge).toFixed(1)+'%','g'),clvChip(r),r.up==null?'':chip('1 min later '+(r.up?'✓':'✗')),E(r.pl)||!r.result?'':chipv('',(r.pl>0?'+':'')+r.pl.toFixed(2)+'u')]})).join('')}</div>`:empty(none);
- const beat=x=>E(x.beat)?'':` · ${x.beat}% beat it`,clvP=['CLV before the game',cv(P),'against the close'+beat(P)],clvL=['CLV live',cv(L),'against Kalshi 5 min later'+beat(L)];
+ const up=r=>r.up==null?'–':r.up?'<span class="yes">✓</span>':'<span class="no">✗</span>',tag=r=>live(r)?badge('Live','warn'):'',old=r=>r.sent?'':' · not sent then';
+ const none=AD==='Today'?'No plays for today\'s games yet.':fresh?'No plays since the rules changed yet.':'No plays yet.';
+ const list=wide()?table([['Logged',r=>`<span class="num mute">${md(r.at)}</span>`],['Play',r=>`<b>${pick(r)}</b> ${AV==='all'?tag(r):''}<span class="t2">${r.matchup}${live(r)?'':' · starts '+wd(r.commence)}${old(r)}</span>`,'w'],['Book',r=>r.book],['Price',r=>odds(r.price),'n'],['Playable to',r=>odds(r.to),'n'],['Edge',r=>E(r.edge)?'–':sg(r.edge,1,'%'),'n','When logged: against the sharp price, or Kalshi\'s for live plays'],['CLV',clvCell,'n','Pre-game: against the sharp close (grey = so far). Live: against Kalshi 5 minutes later'],...(AV==='pre'?[]:[['Still up',up,'n','Live plays: still there at the same price or better at the next look']]),['Result',res],['Units',r=>E(r.pl)||!r.result?'–':sg(r.pl,2),'n']],shown,{empty:none})
+  :shown.length?`<div class="slips">${shown.map(r=>slip({c:r.result?resCls(r.result):'open',meta:`${live(r)?'Live · ':''}${md(r.at)}${old(r)}`,badge:res(r),who:pick(r)+`<div class="sub" style="font-weight:500">${r.book} · ${r.matchup}</div>`,px:odds(r.price),
+   chips:[chip('to '+odds(r.to)),E(r.edge)?'':chip('Edge '+(+r.edge).toFixed(1)+'%','g'),clvChip(r),r.up==null?'':chip('Still up '+(r.up?'✓':'✗')),E(r.pl)||!r.result?'':chipv('',(r.pl>0?'+':'')+r.pl.toFixed(2)+'u')]})).join('')}</div>`:empty(none);
  /* what is off, a market with both sides off as one; no market = every live prop (clv.sides_off()) */
  const offs=[...Object.values((v.sides_off||[]).reduce((a,o)=>{const k=o.tracker+'|'+(o.market||'');(a[k]=a[k]||[]).push(o);return a},{})).map(g=>`${g[0].market||'live prop'}${g.length>1?'':' '+g[0].side+'s'} (${day(g.map(o=>o.since).sort().pop())})`),...v.books_off.map(b=>`live plays at ${b.book} (${day(b.since)})`)];
- return lede(paper(),'<span>Only plays that met the Discord alert rules <b>on the day of the game</b>. A market\'s plays from before it joined the alert list don\'t count.</span>',v.errors.length?`<span class="err">Not counted, could not be read: ${v.errors.join(' · ')}</span>`:'')
-  +`<div class="seg">${[['all','All alerts',v.logged],['pre','Before the game',P.n],['live','Live plays',L.n]].map(([k,l,n])=>`<button class="${AV===k?'on':''}" onclick="alv('${k}')">${l}${wide()?` <span class="mute num">${n}</span>`:''}</button>`).join('')}</div>`
-  +kpis([['Units (1u a play)',V.graded?sg(V.units,2,'u'):'–',tally(V)],['ROI',E(V.roi)?'–':sg(V.roi,1,'%'),rng(V)?'95% range '+rng(V):'on graded plays'],['Today ('+T.label+')',T.graded?sg(T.units,2,'u'):'–',T.n?tally(T):'no alerts yet'],on('pre')?clvP:null,on('live')?clvL:null,{spark:spark(V.curve),l:'Cumulative units'}])
-  +(U?`<div class="note"><b>Could you still have bet them?</b> ${U.n.toLocaleString()} of ${U.told.toLocaleString()} live plays (${Math.round(100*U.n/U.told)}%) were still at that price or better about a minute later.${U.graded?` Those alone: ${U.record}, ${sg(U.units,2,'u')}, ROI ${sg(U.roi,1,'%')}${rng(U)?` (95% range ${rng(U)})`:''}.`:''}</div>`:'')
-  +about(`This tab follows the same rules as the Discord alerts, so when those change it changes too.<br><b>On the list</b>: a market's plays go to Discord once it has ${F} plays with a close and an average CLV of 0 or more, checked at the nightly audit. They count here from that day on.${offs.length?`<br><b>Turned off</b>, still logged on the other tabs: ${offs.join(', ')}. Alerts sent before that day still count.`:''}<br><b>Units</b>: 1 unit a play at the price it was alerted at. The <b>95% range</b> is where the true ROI could be, with each game counted once; if it includes 0, the record could still be luck.<br><b>CLV</b> before the game is the sharp book's last fair price against ours. A live play has no closing line, so Kalshi's fair price 5 minutes later stands in. The two aren't comparable, so they are never averaged together.<br>A play counts on the day its game started, and a day runs to 3 AM Eastern.`,'What counts as alerted')
+ return lede(paper(),`<span>Every play since ${day(AS)} that fits <b>today's</b> Discord alert rules. ${!V.n?'':V.sent===V.n?'All of them were sent.':`${V.sent.toLocaleString()} of these ${V.n.toLocaleString()} were really sent at the time.`}</span>`,v.errors.length?`<span class="err">Not counted, could not be read: ${v.errors.join(' · ')}</span>`:'')
+  +`<div class="seg">${[['all','All'],['pre','Pre-game'],['props','Live props'],['fav',wide()?'Live favourites':'Live favs']].map(([k,l])=>`<button class="${AV===k?'on':''}" onclick="alv('${k}')">${l}${wide()?` <span class="mute num">${W[k].n.toLocaleString()}</span>`:''}</button>`).join('')}</div>`
+  +`<div class="bar"><div class="chipset">${v.starts.map(d=>`<button class="${AS===d?'on':''}" onclick="als('${d}')">Since ${day(d)}${d===v.rules?' · new rules':''}</button>`).join('')}</div></div>`
+  +(v.rules?`<div class="note">${fresh?`The rules last changed on ${day(v.rules)}. These plays came after that, so they are the fair test of them.`:`<b>Expect less from new plays.</b> The rules were picked after seeing these results. The fair test is the plays since ${day(v.rules)}.`}</div>`:'')
+  +kpis([['Units (1u a play)',V.graded?sg(V.units,2,'u'):'–',tally(V)],['ROI',E(V.roi)?'–':sg(V.roi,1,'%'),rng(V)?'95% range '+rng(V):'on graded plays'],['Today ('+T.label+')',T.graded?sg(T.units,2,'u'):'–',T.n?tally(T):'no plays yet'],AV==='all'?null:['CLV',cv(V),(AV==='pre'?'against the close':'against Kalshi 5 min later')+(E(V.beat)?'':` · ${V.beat}% beat it`)],{spark:spark(V.curve),l:'Cumulative units'}])
+  +(U?`<div class="note"><b>Could you still have bet them?</b> ${of(U)} (${Math.round(100*U.n/U.told)}%) were still at that price or better ${AV==='props'?'at the book\'s next price update':'about a minute later'}.${U.graded?` Those alone: ${U.record}, ${sg(U.units,2,'u')}, ROI ${sg(U.roi,1,'%')}${rng(U)?` (95% range ${rng(U)})`:''}.`:''}</div>`:'')
+  +about(`Every logged play goes through the rules the Discord alerts use today, whenever it was logged. When the rules change, this tab changes with them. The other tabs still show every play.<br><b>On the list</b>: a market's plays go to Discord once it has ${F} plays with a close and an average CLV of 0 or more, checked at the nightly audit.${offs.length?`<br><b>Turned off</b>, so not on this tab: ${offs.join(', ')}.`:''}<br><b>Units</b>: 1 unit a play at the price it was logged at. The <b>95% range</b> is where the true ROI could be, with each game counted once; if it includes 0, the record could still be luck.<br><b>CLV</b> before the game is the sharp book's last fair price against ours. A live play has no closing line, so Kalshi's fair price 5 minutes later stands in. The two aren't comparable, so they are never averaged together.<br><b>Still up</b>: a live prop counts if the same book still had the same line at that price or better at its next price update, as in the Unders test; a favourite, at the check about a minute later.<br><b>Before Dec 27</b> a live prop logged at Fanatics hid the same bet at FanDuel or DraftKings. Those bets would alert now, so they were rebuilt from the saved prices and count here.<br>A play counts on the day its game started, and a day runs to 3 AM Eastern.`,'What counts here')
+  +(AV==='all'?`<h2>Results</h2>`+recs(parts,'Plays under today\'s rules',''):'')
   +`<h2>By market</h2>`+by
-  +`<h2>Plays <span class="cnt">${all}</span></h2><div class="bar"><div class="chipset">${['All','Today'].map(x=>`<button class="${AD===x?'on':''}" onclick="ald('${x}')">${x==='Today'&&T.n?'Today ('+T.n+')':x}</button>`).join('')}</div></div>`
-  +(v.logged>v.rows.length?`<div class="note">This list holds the newest ${v.rows.length.toLocaleString()} of ${v.logged.toLocaleString()} alerted plays. The totals above count all of them.</div>`:'')
+  +`<h2>Plays <span class="cnt">${all.toLocaleString()}</span></h2><div class="bar"><div class="chipset">${['All','Today'].map(x=>`<button class="${AD===x?'on':''}" onclick="ald('${x}')">${x==='Today'&&T.n?'Today ('+T.n+')':x}</button>`).join('')}</div></div>`
+  +(v.logged>v.rows.length?`<div class="note">This list holds the newest ${v.rows.length.toLocaleString()} of ${v.logged.toLocaleString()} plays. The totals above count all of them.</div>`:'')
   +list+(rows.length>AN?`<button class="btn more" onclick="AN+=300;render()">Show more (${rows.length-AN} left)</button>`:'')}
 
 /* Kalshi: helpers for the new-series watcher's paper taker rule (kalshi_new_series) */

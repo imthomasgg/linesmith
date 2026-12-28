@@ -221,7 +221,7 @@ class H(BaseHTTPRequestHandler):
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/alerted"):
-            try:  # the plays that went to Discord, stale lines and live (Thomas, 2026-12-28)
+            try:  # every past play under today's alert rules, stale lines and live (Thomas, 2026-12-28)
                 if STALE not in sys.path:
                     sys.path.insert(0, STALE)
                 import alerted
@@ -324,6 +324,10 @@ if __name__ == "__main__":
             import nba_live_props; nba_live_props.start()
         except Exception as e:
             print(f"nba_live_props not started: {e}")
+        try:  # what the saved scans say about the live prop Unders, for the Alerted tab (Thomas, 2026-12-28)
+            import nba_live_replay; nba_live_replay.start()
+        except Exception as e:
+            print(f"nba_live_replay not started: {e}")
         try:  # the live plays' daily results, 9 AM ET in their own Discord channel (Thomas, 2026-12-23)
             import nba_live_daily; nba_live_daily.start()
         except Exception as e:

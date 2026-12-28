@@ -25,7 +25,7 @@ WEBHOOK_FILE = os.path.expanduser("~/.config/linesmith/live_webhook")  # never i
 BOOK = {"fanduel": "FanDuel", "draftkings": "DraftKings", "fanatics": "Fanatics"}
 # (tracker, market as the CLV tab names it or None for all of them, side) and book, in both logs: the first day of games
 # without alerts. Thomas's call only, never the nightly self-audit's. A market with both sides off stays on the alert list,
-# so the alerts it sent before still count on the Alerted tab. Threes Unders to 2026-12-27: 132-139, +6.8% ROI, +15.4%
+# so the alerts it sent before still count in the 9 AM message's record. Threes Unders to 2026-12-27: 132-139, +6.8% ROI, +15.4%
 # against Kalshi 5 minutes later; those still up at the book's next update 32-38, -1.0% ROI, +11.4%.
 SIDES_OFF = {("NBA live props", None, "Over"): "2026-12-27",
              ("NBA live props", "In-game threes", "Under"): "2026-12-28"}
@@ -54,6 +54,12 @@ def alerts_off(tracker, market, side, book, day=None):
         if since is not None and (day is None or since <= day):
             return what
     return None
+
+
+def alerts_now(tracker, market, side, book, on):
+    """Whether a play like this goes to Discord by today's rules: its market is on the alert list (on: clv.alerting()) and
+    nothing Thomas turned off covers it. send() asks it for a new play, the Alerted tab for every past one."""
+    return (tracker, market) in on and not alerts_off(tracker, market, side, book)
 
 
 def playable(fair, edge):
@@ -103,8 +109,8 @@ def send(tracker, plays, log):
     except Exception as e:
         log(f"alert list unreadable, {len(plays)} alert(s) not sent: {type(e).__name__}: {e}")
         return 0
-    plays = sorted((p for p in plays if (tracker, p["market_name"]) in on
-                    and not alerts_off(tracker, p["market_name"], p.get("side"), p["book"])), key=lambda p: -float(p["edge"]))
+    plays = sorted((p for p in plays if alerts_now(tracker, p["market_name"], p.get("side"), p["book"], on)),
+                   key=lambda p: -float(p["edge"]))
     if not plays:
         return 0
     url, sent = webhook(), 0

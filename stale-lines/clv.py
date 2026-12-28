@@ -24,7 +24,7 @@ and asks Thomas about any listed market that is now losing to the close: nothing
 Stale lines and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live plays go to a
 channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none. The list knows no sides: the ones
 Thomas turned off are in stale_lines.SIDES_OFF and nba_live_alerts.SIDES_OFF (sides_off()), so adding a market here can't
-bring one back. The Alerted tab (alerted.py) shows the record of the plays these rules let through.
+bring one back. The Alerted tab (alerted.py) shows every past play that these rules, as they are now, let through.
 
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
@@ -216,8 +216,8 @@ def alerting(path=None):
 
 
 def added(path=None):
-    """{(tracker, market): the date (YYYY-MM-DD) its alerts began}: which plays were alerted at the time, for the Alerted
-    tab, the live plays' 9 AM message and the results graphics."""
+    """{(tracker, market): the date (YYYY-MM-DD) its alerts began}: which plays were alerted at the time, for the live
+    plays' 9 AM message, the results graphics and the Alerted tab's "sent" mark."""
     return {(m["tracker"], m["market"]): m["added"] for m in load_alerts(path)}
 
 

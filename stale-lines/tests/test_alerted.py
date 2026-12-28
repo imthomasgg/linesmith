@@ -1,6 +1,6 @@
-"""Offline test for the Alerted tab (alerted.py; Thomas, 2026-12-28): only plays that fit the Discord alert rules on the day
-of their game, stale lines and live plays, with the figures the tab shows. The rules are the alerts' own: a change to the
-list or to a switch changes the tab. Temp files, no network."""
+"""Offline test for the Alerted tab (alerted.py; Thomas, 2026-12-28): every past play that fits today's Discord alert rules,
+stale lines and live plays, with the figures the tab shows. The rules are the alerts' own: a change to the list or to a
+switch changes the tab, whenever a play was logged. Temp files, no network."""
 import csv, json, os, re, sys, tempfile
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
@@ -8,7 +8,7 @@ import alerted as T
 import clv as C
 import stale_lines as S
 C._path(C.TENNIS)
-import nba_live_alerts as A, nba_live_daily as D, nba_live_fav as F, nba_live_props as N
+import nba_live_alerts as A, nba_live_daily as D, nba_live_fav as F, nba_live_props as N, nba_live_replay as R, nba_live_unders as U
 
 tmp = tempfile.mkdtemp()
 S.TRACK = F.TRACK = N.TRACK = tmp
@@ -16,9 +16,9 @@ S.LOG = os.path.join(tmp, "s.log")
 S.LOG_CSV, S.OTHER_CSV, S.DISAGREE_CSV, S.OFF_CSV = (os.path.join(tmp, f) for f in ("f.csv", "o.csv", "d.csv", "off.csv"))
 F.CSV, N.CSV, C.ALERTS = (os.path.join(tmp, f) for f in ("fav.csv", "props.csv", "alerts.json"))
 S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}  # switches of the test's own: Thomas's change over time
-A.SIDES_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}
+A.SIDES_OFF, A.BOOKS_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}, {"fanatics": "2026-12-27"}
 NOW = S.ts("2026-12-29T01:00:00Z")  # Monday Dec 28, 8 PM Eastern
-D25, D26, D27, D28 = (f"2026-12-{d}T00:30:00Z" for d in (26, 27, 28, 29))  # 7:30 PM Eastern on Dec 25 to 28
+D12, D25, D26, D27, D28 = (f"2026-12-{d}T00:30:00Z" for d in (13, 26, 27, 28, 29))  # 7:30 PM Eastern on Dec 12 and 25 to 28
 
 
 def listed(**markets):
@@ -41,112 +41,138 @@ def flag(i, market, pick, commence, result="", profit="", clv="", **kw):
                 clv=clv, result=result, profit=profit, link="https://sportsbook.fanduel.com/x", **kw)
 
 
-STALE = [flag(1, "player_rebounds", "Under", D25, "win", 1.1, 4.0),    # the day before rebounds joined the list: not alerted
+STALE = [flag(1, "player_rebounds", "Under", D25, "win", 1.1, 4.0),    # the day before rebounds joined the list: fits now
          flag(2, "player_rebounds", "Under", D26, "win", 1.1, 4.0),
-         flag(3, "player_rebounds", "Over", D27, "loss", -1, -2.0),    # Overs still alerted on Dec 27
-         flag(4, "player_rebounds", "Over", D28),                      # off since Dec 28
+         flag(3, "player_rebounds", "Over", D27, "loss", -1, -2.0),    # sent on Dec 27, off since: not any more
+         flag(4, "player_rebounds", "Over", D28),
          flag(5, "player_rebounds", "Under", D28, clv=9.0),            # started 30 minutes ago
          flag(6, "player_points", "Under", "2026-12-29T03:00:00Z", clv=50.0),  # not started: its CLV still moves
          flag(7, "player_points", "Under", D27, "void", 0, 30.0),      # sat: no CLV
          flag(8, "player_points", "Under", D27, "push", 0, 1.0),
          flag(9, "player_threes", "Under", D27, "win", 1.1, 9.0),      # its market isn't on the list
-         flag(10, "h2h", "Utah Jazz", D27, "win", 1.1, 9.0)]
+         flag(10, "h2h", "Utah Jazz", D27, "win", 1.1, 9.0),
+         flag(11, "player_rebounds", "Under", D12, "win", 1.1, 4.0)]   # before the first day the tab counts
 S.save_log({r["id"]: r for r in STALE})
 
 
-def prop(i, tip, side="Under", stat="PTS", book="fanduel", result="won", pl=1.1, edge="0.05", up="1", game="26DEC27LACMIA"):
+def prop(i, tip, side="Under", stat="PTS", book="fanduel", result="won", pl=1.1, edge="0.05", up="1", game="26DEC27LACMIA", am=110):
     return dict({c: "" for c in N.COLS}, logged_at=S.iso(S.ts(tip) + 1200), game=game, tip=tip, min_in=20, player=f"L{i}",
-                stat=stat, side=side, line="20.5", book=book, american=110, decimal=2.1, kalshi_fair=0.55, edge=0.155,
+                stat=stat, side=side, line="20.5", book=book, american=am, decimal=2.1, kalshi_fair=0.55, edge=0.155,
                 still_offered=up, edge_5m=edge, result=result, pl=pl)
 
 
-N.save_rows([prop(1, D27), prop(2, D27, result="lost", pl=-1, up="0", edge="-0.01"), prop(3, D27, side="Over"),
-             prop(4, D27, book="fanatics"), prop(5, D26, side="Over", up="", edge="-"),   # both off from Dec 27, not before
-             prop(6, D27, stat="AST"), prop(7, D28, result="", pl="", edge="", up="", game="26DEC28LACMIA")])
-N.save_rows([prop(4, D27, book="draftkings", result="lost", pl=-1, up="")], N.second_csv())   # alerted at a second book
+N.save_rows([prop("a", D27), prop("b", D27, result="lost", pl=-1, up="1", edge="-0.01"), prop("c", D27, side="Over"),
+             prop("d", D27, book="fanatics"), prop("e", D26, side="Over", up="", edge="-"),   # both sent before Dec 27
+             prop("f", D27, stat="AST"), prop("g", D28, result="", pl="", edge="", up="", game="26DEC28LACMIA"),
+             prop("h", D25, am=30000, pl=300), prop("i", D25, book="fanatics", game="26DEC25LACMIA")])  # h: dead, over +900
+N.save_rows([prop("d", D27, book="draftkings", result="lost", pl=-1, up="")], N.second_csv())   # alerted at a second book
 fav = dict({c: "" for c in F.COLS}, logged_at=S.iso(S.ts(D27) + 1200), event="KXNBAGAME-26DEC27LACMIA", tip=D27, min_in=20,
            team="MIA", book="draftkings", american=-120, decimal=1.8333, kalshi_fair=0.62, edge=0.137, still_offered="1",
            edge_5m=0.08, result="won", pl=0.8333)
-F.save_rows([fav, dict(fav, tip=D25, team="LAC")])                     # the second one: before its market joined
+F.save_rows([fav, dict(fav, tip=D25, team="LAC", still_offered="0"), dict(fav, book="fanatics", team="UTA")])
+# what the next price update said, and the bet that the Fanatics play of Dec 25 hid (nba_live_replay.py); the Unders test's own
+# answer, for the plays it follows, goes first
+K = lambda who, log="log", game="26DEC27LACMIA": f"{log}|{game}|{N.norm('L' + who)}|PTS"
+R.save({"found": {K("a"): "gone", K("b"): "worse", K("d", "second"): "none"},
+        "hidden": {K("i", game="26DEC25LACMIA"): dict(prop("i", D25, game="26DEC25LACMIA", am=120, pl=1.2), found="up"),
+                   K("j", game="26DEC25LACMIA"): None}})
+with open(U.path(), "w", encoding="utf-8", newline="") as f:
+    w = csv.DictWriter(f, U.COLS)
+    w.writeheader()
+    w.writerow(dict({c: "" for c in U.COLS}, game="26DEC27LACMIA", player="La", stat="PTS", found="up"))
 
 v = T.view(NOW)
 json.dumps(v, allow_nan=False)
-assert v["errors"] == [] and v["day"] == "2026-12-28" and v["since"] == "2026-12-21", v
+assert v["errors"] == [] and v["day"] == "2026-12-28", v
+assert v["starts"] == ["2026-12-13", "2026-12-20", "2026-12-28"] and v["rules"] == "2026-12-28", v["starts"]
 who = lambda v, k=None: sorted(r["pick"] for r in v["rows"] if k in (None, r["kind"]))
-assert who(v, "pre") == ["P2 Under 7.5 Rebounds", "P3 Over 7.5 Rebounds", "P5 Under 7.5 Rebounds", "P6 Under 7.5 Points",
+W = lambda v, start="2026-12-13": v["by"][start]["views"]
+assert who(v, "pre") == ["P1 Under 7.5 Rebounds", "P2 Under 7.5 Rebounds", "P5 Under 7.5 Rebounds", "P6 Under 7.5 Points",
                          "P7 Under 7.5 Points", "P8 Under 7.5 Points"], who(v, "pre")
-assert who(v, "live") == ["L1 Under 20.5 points", "L2 Under 20.5 points", "L4 Under 20.5 points", "L5 Over 20.5 points",
-                          "L7 Under 20.5 points", "MIA ML"], who(v, "live")
-assert [r["book"] for r in v["rows"] if r["pick"].startswith("L4")] == ["DraftKings"]    # not the Fanatics one
+assert who(v, "props") == [f"L{x} Under 20.5 points" for x in "abdgi"] and who(v, "fav") == ["LAC ML", "MIA ML"], who(v)
+row = lambda pick, v=v: next(r for r in v["rows"] if r["pick"].startswith(pick))
+assert (row("Ld")["book"], row("Li")["book"], row("Li")["price"]) == ("DraftKings", "FanDuel", 120)    # not the Fanatics ones
 assert [r["at"] for r in v["rows"]] == sorted((r["at"] for r in v["rows"]), reverse=True)
 
-pre, live, both = v["views"]["pre"], v["views"]["live"], v["views"]["all"]
-assert (pre["n"], pre["graded"], pre["record"], pre["units"], pre["open"], pre["void"]) == (6, 3, "1-1-1", 0.1, 2, 1), pre
-assert pre["with_clv"] == 4 and pre["clv"] == 3.0 and pre["beat"] == 75, pre    # 4, -2, 9 and 1: no void, no game to come
-assert (live["n"], live["graded"], live["record"], live["units"], live["open"]) == (6, 5, "3-2", 1.03, 1), live
-assert live["clv"] == 4.25 and live["with_clv"] == 4, live                      # 5, -1, 5 and 8
-assert (live["up"]["n"], live["up"]["told"], live["up"]["record"], live["up"]["units"]) == (2, 3, "2-0", 1.93), live["up"]
-assert pre["up"] is None and both["n"] == v["logged"] == len(v["rows"]) == 12
-assert both["graded"] == 8 and both["units"] == 1.13 and both["record"] == "4-3-1" and both["roi"] == 14.2, both
-assert both["clv"] is None and both["with_clv"] == 0          # two different measures: never averaged together
-assert round(sum(both["curve"]), 2) == both["units"] and len(both["curve"]) == both["graded"]
-assert both["roi_lo"] < both["roi"] < both["roi_hi"] and T.band([]) == (None, None)
-assert (both["today"]["n"], both["today"]["open"], both["today"]["label"]) == (3, 3, "Mon Dec 28"), both["today"]
+pre, props, favs, every = (W(v)[k] for k in ("pre", "props", "fav", "all"))
+assert (pre["n"], pre["graded"], pre["record"], pre["units"], pre["open"], pre["void"]) == (6, 3, "2-0-1", 2.2, 2, 1), pre
+assert pre["with_clv"] == 4 and pre["clv"] == 4.5 and pre["beat"] == 100, pre    # 4, 4, 9 and 1: no void, no game to come
+assert (props["n"], props["graded"], props["record"], props["units"], props["open"]) == (5, 4, "2-2", 0.3, 1), props
+assert props["clv"] == 3.5 and props["with_clv"] == 4, props                     # 5, -1, 5 and 5
+assert (favs["n"], favs["record"], favs["units"], favs["clv"]) == (2, "2-0", 1.67, 8.0), favs
+assert every["n"] == v["logged"] == len(v["rows"]) == 13 and every["graded"] == 9 and every["record"] == "6-2-1", every
+assert every["units"] == 4.17 and every["roi"] == 46.3, every
+assert every["clv"] is None and every["with_clv"] == 0 and every["up"] is None   # different measures: never put together
+assert round(sum(every["curve"]), 2) == every["units"] and len(every["curve"]) == every["graded"]
+assert every["roi_lo"] < every["roi"] < every["roi_hi"] and T.band([]) == (None, None)
+assert (every["today"]["n"], every["today"]["open"], every["today"]["label"]) == (3, 3, "Mon Dec 28"), every["today"]
 
-# one row a market on the list, with what is off in it
-M = {(m["tracker"], m["market"]): m for m in v["markets"]}
-assert set(M) == set(LIST) and [m["kind"] for m in v["markets"]] == ["pre", "pre", "live", "live"], v["markets"]
-assert M[("Stale lines", "NBA Rebounds")]["since"] == "2026-12-26" and M[("Stale lines", "NBA Rebounds")]["n"] == 3
-assert M[("Stale lines", "NBA Rebounds")]["sides_off"] == [{"side": "Over", "since": "2026-12-28"}]
-assert M[("Stale lines", "NBA Points")]["sides_off"] == []
-assert M[(N.TRACKER, "In-game points")]["sides_off"] == [{"side": "Over", "since": "2026-12-27"}]
-assert M[(F.TRACKER, F.MARKET)]["sides_off"] == [] and v["books_off"] == [{"book": "Fanatics", "since": "2026-12-27"}]
-assert sum(m["n"] for m in v["markets"]) == both["n"]
+# still up: a prop at the book's next price update (the log's own flag is no help), a favourite at the next check
+assert (props["up"]["n"], props["up"]["told"], props["up"]["record"], props["up"]["units"]) == (2, 3, "2-0", 2.3), props["up"]
+assert (favs["up"]["n"], favs["up"]["told"], favs["up"]["units"]) == (1, 2, 0.83) and pre["up"] is None, favs["up"]
+assert [row(f"L{x}")["up"] for x in "abdgi"] == [True, False, None, None, True] and row("LAC")["up"] is False
+
+# what was really sent, by the rules of the day: not before its market joined the list, never a bet nothing logged
+assert sorted(r["pick"][:2] for r in v["rows"] if not r["sent"]) == ["LA", "Li", "P1"] and every["sent"] == 10, every["sent"]
+
+# the later starts: the same plays, fewer days. "2026-12-28", the last change of a rule, is what tests them
+assert W(v, "2026-12-20") == W(v) and [W(v, "2026-12-28")[k]["n"] for k in ("all", "pre", "props", "fav")] == [3, 2, 1, 0]
+assert W(v, "2026-12-28")["fav"]["roi"] is None and W(v, "2026-12-28")["fav"]["up"] is None
+
+# one row a market that alerts, with the side that is off in it
+M = {m["market"]: m for m in v["by"]["2026-12-13"]["markets"]}
+assert [(m["kind"], m["market"], m["n"]) for m in v["by"]["2026-12-13"]["markets"]] == [
+    ("pre", "NBA Points", 3), ("pre", "NBA Rebounds", 3), ("props", "In-game points", 5), ("fav", F.MARKET, 2)], M
+assert {k: m["sides_off"] for k, m in M.items()} == {"NBA Points": [], "NBA Rebounds": ["Over"], "In-game points": ["Over"], F.MARKET: []}
+assert v["books_off"] == [{"book": "Fanatics", "since": "2026-12-27"}] and v["sides_off"] == C.sides_off()
 
 # a bet slip link only while the game hasn't started; "playable to" as on the alert
-row = lambda pick: next(r for r in v["rows"] if r["pick"].startswith(pick))
-assert row("P6")["link"].startswith("https://") and row("P5")["link"] == "" == row("L7")["link"]
-assert row("P6")["to"] == S.playable(0.5, "prop") and row("L1")["to"] == A.playable(0.55, N.EDGE) and row("L1")["edge"] == 15.5
-assert row("L1")["matchup"] == "LAC @ MIA" == row("MIA")["matchup"] and row("L1")["up"] is True and row("L7")["up"] is None
+assert row("P6")["link"].startswith("https://") and row("P5")["link"] == "" == row("Lg")["link"]
+assert row("P6")["to"] == S.playable(0.5, "prop") and row("La")["to"] == A.playable(0.55, N.EDGE) and row("La")["edge"] == 15.5
+assert row("La")["matchup"] == "LAC @ MIA" == row("MIA")["matchup"]
 
-# the same plays as the live channel's own messages count, and as the stale lines' graphic when it is set to alerted only
-assert live["n"] == sum(D.was_alerted(p, C.added()) for p in D.plays() if p["day"])
-import results_card as R
-from datetime import date
-R.STALE_ALERTED_ONLY, R.card, seen = True, lambda name, day, ps, *a: seen.append(ps), []
-R.stale({r["id"]: r for r in STALE}, date(2026, 12, 27))
-assert len(seen[0]) == 3 == sum(r["day"] == "2026-12-27" and r["kind"] == "pre" for r in v["rows"]), seen
+# the rule is the alerts' own: what the tab leaves out is what the live channel would not send today
+sent, A.webhook = [], lambda: "x"
+S.post = lambda url, p, *a, **k: sent.append(p) or True
+for r in N.load_rows():
+    A.send(N.TRACKER, [dict(r, pick=r["player"], matchup="", market_name=N.market_name(r["stat"]), bar=N.EDGE, link="")], lambda *a: None)
+assert len(sent) == 4 and {r["player"] for r in N.load_rows() if A.alerts_now(
+    N.TRACKER, N.market_name(r["stat"]), r["side"], r["book"], C.alerting())} == {"La", "Lb", "Lg", "Lh"}, len(sent)
 
-# a change to the rules shows here by itself: a market added to the list, a side turned off
-listed(more={("Stale lines", "NBA 3s made"): "2026-12-27"})
-assert "P9 Under 7.5 3s made" in who(T.view(NOW)) and T.view(NOW)["views"]["pre"]["n"] == 7
-S.SIDES_OFF[("NBA Rebounds", "Under")] = "2026-12-26"
-assert not [p for p in who(T.view(NOW)) if "Under 7.5 Rebounds" in p]
-del S.SIDES_OFF[("NBA Rebounds", "Under")]
-S.SIDES_OFF.update({("NBA Points", s): "2026-12-28" for s in ("Over", "Under")})  # both sides off: the earlier alerts stay
+# a change to the rules shows here by itself, for every past play: a market added to the list, a side turned off
+listed(more={("Stale lines", "NBA 3s made"): "2026-12-28"})
 o = T.view(NOW)
-m = next(m for m in o["markets"] if m["market"] == "NBA Points")
-assert [x["side"] for x in m["sides_off"]] == ["Over", "Under"] and m["n"] == 2
-assert [p for p in who(o, "pre") if "Points" in p] == ["P7 Under 7.5 Points", "P8 Under 7.5 Points"], who(o, "pre")
+assert "P9 Under 7.5 3s made" in who(o) and W(o)["pre"]["n"] == 7 and row("P9", o)["sent"] is False
+S.SIDES_OFF.update({("NBA Points", s): "2026-12-29" for s in ("Over", "Under")})  # both sides: the market has no row left
+o = T.view(NOW)
+assert not [p for p in who(o, "pre") if "Points" in p] and "NBA Points" not in {m["market"] for m in o["by"]["2026-12-20"]["markets"]}
+assert o["rules"] == "2026-12-29" and o["starts"] == ["2026-12-13", "2026-12-20", "2026-12-29"], o["starts"]
 S.SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28"}
-A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")] = "2026-12-28"  # one live market's other side: its earlier alerts stay too
+A.SIDES_OFF[(N.TRACKER, "In-game points", "Under")] = "2026-12-28"
+assert who(T.view(NOW), "props") == []
+A.SIDES_OFF, A.BOOKS_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}, {}  # Fanatics back on: its plays, not the same bets twice
 o = T.view(NOW)
-m = next(m for m in o["markets"] if m["market"] == "In-game points")
-assert m["sides_off"] == [{"side": "Over", "since": "2026-12-27"}, {"side": "Under", "since": "2026-12-28"}] and m["n"] == 4, m
-assert who(o, "live") == [p for p in who(v, "live") if not p.startswith("L7")] and o["sides_off"] == C.sides_off(), who(o, "live")
-A.SIDES_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}
+assert who(o, "props") == who(v, "props") and {row(x, o)["book"] for x in ("Ld", "Li")} == {"Fanatics"}, who(o, "props")
+A.BOOKS_OFF = {"fanatics": "2026-12-27"}
 listed()
+assert T.view(NOW) == v
+
+# before anything was looked up (the first minute after a start): the plays are there, the rest can't be told yet
+os.rename(R.path(), R.path() + ".x"), os.rename(U.path(), U.path() + ".x")
+o = T.view(NOW)
+assert o["errors"] == [] and who(o, "props") == [p for p in who(v, "props") if not p.startswith("Li")] and W(o)["props"]["up"] is None
+os.rename(R.path() + ".x", R.path()), os.rename(U.path() + ".x", U.path())
 
 # the list is cut at ROWS, newest first; the figures still count every play
 T.ROWS = 4
 c = T.view(NOW)
-assert len(c["rows"]) == 4 and c["logged"] == 12 and c["views"] == v["views"] and c["rows"] == v["rows"][:4]
+assert len(c["rows"]) == 4 and c["logged"] == 13 and c["by"] == v["by"] and c["rows"] == v["rows"][:4]
 T.ROWS = 3000
 
 # a log that can't be read is named and the rest still shows; an unreadable alert list is an error, never "every play"
 keep, D.plays = D.plays, lambda: 1 / 0
 b = T.view(NOW)
-assert b["errors"] == ["Live plays: ZeroDivisionError: division by zero"] and b["views"]["all"]["n"] == b["views"]["pre"]["n"] == 6
+assert b["errors"] == ["Live plays: ZeroDivisionError: division by zero"] and W(b)["all"]["n"] == W(b)["pre"]["n"] == 6
 D.plays = keep
 os.remove(C.ALERTS)
 try:
@@ -159,6 +185,7 @@ except OSError:
 page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()
 tab = page[page.index("function alerted(){"):page.index("/* Kalshi: helpers for the new-series")]
 assert set(re.findall(r"\br\.([a-z_]+)", tab)) <= set(v["rows"][0]), set(re.findall(r"\br\.([a-z_]+)", tab)) - set(v["rows"][0])
-assert set(re.findall(r"\bm\.([a-z_]+)", tab)) <= set(v["markets"][0]), set(re.findall(r"\bm\.([a-z_]+)", tab)) - set(v["markets"][0])
+one = set(v["by"]["2026-12-13"]["markets"][0]) | {"name", "sub"}   # those two are the page's own
+assert set(re.findall(r"\bm\.([a-z_]+)", tab)) <= one, set(re.findall(r"\bm\.([a-z_]+)", tab)) - one
 assert "scratch" not in page.lower()
 print("alerted ok")
