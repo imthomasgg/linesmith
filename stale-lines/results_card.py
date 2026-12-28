@@ -4,15 +4,17 @@ for Dec 26 (Claude Design canvas "Linesmith daily results"), in the Linesmith br
 bottom, no "paper" on the image (he took it off; the message it goes with says paper in its footer).
 
 live(plays, day) gets the plays nba_live_daily.py alerted (Thomas: "Only alerted plays"), so it shows the record of the
-message it goes with; stale(rows, day) gets the scanner's log from stale_lines.daily() and counts every logged play, as that
-message does, or only the alerted markets' with STALE_ALERTED_ONLY. Both return (png, note): the image or None, and a
-sentence for the message or None. No image without a graded play, or while over MAX_OPEN of the day's plays have no result
-yet; up to that, the image says how many are missing. attach() adds it to a message and never stops the message itself.
+message it goes with; stale(rows, day) gets the scanner's log from stale_lines.daily() and counts only the plays that were
+sent to Discord (Thomas, 2026-12-28), by the record of the alerts themselves (lateness.taken()), so a later change of the
+alert rules changes no past day. The message beside it still counts every logged play, so it gets a sentence with the
+graphic's own record. Both return (png, note): the image or None, and a sentence for the message or None. No image without
+a graded play, or while over MAX_OPEN of the day's plays have no result yet; up to that, the image says how many are
+missing. attach() adds it to a message and never stops the message itself.
 Pure drawing with Pillow (pinned in requirements.txt already) and the files in card_assets/: no network, no log is changed."""
 import io, json, os
 
 ASSETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "card_assets")  # logo; font subsets (OFL.txt), their kerning
-STALE_ALERTED_ONLY = False  # True: the stale lines graphic counts only plays in the markets on the Discord alert list, on a side that isn't off
+STALE_ALERTED_ONLY = True  # the stale lines graphic: only the plays sent to Discord (True) or every logged play, as in the message
 MAX_OPEN = 0.2  # most of a day's plays that may still be ungraded for the image to go out
 ROWS = 5  # market rows, the "still up" row not counted
 
@@ -54,11 +56,11 @@ def count(ps):
             "beat": 100 * sum(c > 0 for c in clv) / len(clv) if clv else None, "open": sum(not p["result"] for p in ps)}
 
 
-def missing(t):
+def missing(t, plays="play"):
     """Why a day with plays gets no image, or None when it does."""
     if t["open"] > MAX_OPEN * t["n"]:
-        return f"No graphic today: {t['open']} of {t['n']} plays aren't graded yet."
-    return None if t["graded"] else "No graphic today: every play was void."
+        return f"No graphic today: {t['open']} of {t['n']} {plays}s aren't graded yet."
+    return None if t["graded"] else f"No graphic today: every {plays} was void."
 
 
 def market_rows(groups):
@@ -119,30 +121,30 @@ def live(ps, day):
 def stale(rows, day):
     """The stale lines' graphic. rows: the scanner's log ({id: row}); day: the dashboard's day, as in daily_payload()."""
     import stale_lines as S
-    added = None
+    rs, plays = [r for r in rows.values() if S.bet_day(S.ts(r["commence"])) == day], "play"
+    if not rs:
+        return None, None
     if STALE_ALERTED_ONLY:
-        import clv
-        added = clv.added()
+        import lateness
+        sent, plays = lateness.taken(), "alerted play"
+        rs = [r for r in rs if r["id"] in sent]
+        if not rs:
+            return None, "No graphic today: none of these plays was alerted."
     ps, groups = [], {}
-    for r in rows.values():
-        name = S.market_name(r)
-        if S.bet_day(S.ts(r["commence"])) != day or added is not None and not S.was_alerted(r, added):
-            continue
+    for r in rs:
         p = {"result": r.get("result") or "", "pl": r.get("profit"), "clv": S.play_clv(r), "game": r["event_id"],
-             "at": (r["commence"], r["first_seen"]), "market": name}
+             "at": (r["commence"], r["first_seen"]), "market": S.market_name(r)}
         ps.append(p)
         groups.setdefault(sport_group(r), []).append(p)
-    if not ps:
-        return None, None
     t = count(ps)
     if missing(t):
-        return None, missing(t)
+        return None, missing(t, plays)
     few = len(groups) < 4 and "NBA props" in groups
     if few:  # few sports: the NBA props by market, one row more
         for p in groups.pop("NBA props"):
             groups.setdefault(p["market"], []).append(p)
-    note = added is not None and f"The graphic counts only the {t['n']} alerted: {t['record']}, {t['units']:+.2f}u."
-    return card("Stale lines", day, ps, fold(groups, ROWS + few), "BEAT CLOSE"), note or None
+    note = f"The graphic counts only the {t['n']} alerted: {t['record']}, {t['units']:+.2f}u." if STALE_ALERTED_ONLY else None
+    return card("Stale lines", day, ps, fold(groups, ROWS + few), "BEAT CLOSE"), note
 
 
 def sport_group(r):

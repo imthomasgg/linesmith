@@ -16,7 +16,8 @@ Lateness = how long the edge had been there when the alert went out:
 A push feed would remove the poll wait and most of the fair price age, so these numbers say what one could buy.
 
 One row per alerted play in tracking/stale_lateness.csv, written by stale_lines.alert() once Discord has answered.
-view() feeds /api/stale under "lateness" (Stale lines, Live board)."""
+view() feeds /api/stale under "lateness" (Stale lines, Live board); taken() is the record of what was sent, for the daily
+results graphic (results_card.py)."""
 import csv, os, threading, time
 
 import stale_lines as S
@@ -68,6 +69,12 @@ def load():
         return []
     with open(p, newline="", encoding="utf-8") as f:
         return list(csv.DictReader(f))
+
+
+def taken():
+    """The ids of the plays Discord took an alert for, since the record began (2026-12-18): what was really sent, whatever
+    the alert rules say today."""
+    return {r["id"] for r in load() if r["sent"] == "1"}
 
 
 def _f(v):
