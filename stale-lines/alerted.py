@@ -12,7 +12,8 @@ Which plays: the alerts' own rules, never a copy of them, so a change there show
 
 1 unit a play at the logged price. CLV: a stale line's against the sharp close, once the game has started; a live play's
 against Kalshi's fair 5 minutes later. The two measure different things, so they are never averaged together. The 95% range
-on the ROI counts the plays of one game once (nba_live_props.roi_band).
+on the ROI counts the plays of one game once (nba_live_props.roi_band). A live price can be gone before anyone gets to it,
+so the live plays still up at the next check, about a minute later, have a record of their own (`up`).
 view() feeds /api/alerted; only the dashboard runs this file."""
 import os, sys, time
 
@@ -89,9 +90,11 @@ def record(ps, now):
     g = sorted((p for p in ps if p["result"] in ("win", "loss", "push")), key=lambda p: (p["commence"], p["at"]))
     lo, hi = band(ps)
     told = [p for p in ps if p["up"] is not None]
+    up = [p for p in told if p["up"]]
+    up_lo, up_hi = band(up)
     return dict(total(ps), roi_lo=lo, roi_hi=hi, curve=[round(p["pl"] or 0, 4) for p in g],
                 today=dict(total([p for p in ps if p["day"] == day.isoformat()]), label=f"{day:%a %b} {day.day}"),
-                up=dict(total([p for p in told if p["up"]]), told=len(told)) if told else None)
+                up=dict(total(up), told=len(told), roi_lo=up_lo, roi_hi=up_hi) if told else None)
 
 
 def view(now=None):
