@@ -84,6 +84,10 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
   day), with two exceptions (pulled()): a game's off alternate ladder is still pulled while that game has a logged
   play on the same market (its main line moved off our number: the close comes from the ladder), and NFL moneylines
   are pulled while the Kalshi paper bot is running (bot_live(); paused by its kill file since 2026-12-17).
+  Twenty more since 2026-12-28 (Thomas: "stop logging/remove every market with a negative ROI currently, regardless of
+  how many plays it has"): every market with a negative ROI on the CLV tab that day, in four sports and five soccer
+  leagues (listed with their records at OFF_MARKETS). A one-time cut, not a rule: nothing drops a market by itself. A pull
+  with no market left isn't made: those leagues, and the NHL's game lines, all three of which are off.
 - Daily results (Thomas, 2026-12-15; to the alerts channel since 2026-12-21): one Discord message at 9 AM Eastern with
   yesterday's plays, record, units and CLV (daily()), and since 2026-12-28 their graphic (results_card.py).
 view() feeds /api/stale."""
@@ -196,9 +200,32 @@ PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("N
 # logged, alerted or shown on the board. Plays logged in them before are moved out of the log into OFF_CSV (Thomas:
 # "remove those plays from the log and history"; kept there, not deleted). Not pulled since 2026-12-21 (Thomas: "Stop
 # pulling them"), except where something still reads them (pulled()): a game's alternate ladder while it has a logged
-# play on that market (the close), NFL moneylines while the Kalshi paper bot runs.
+# play on that market (the close), the main sports' game lines while the Kalshi paper bot runs.
+# The second group: every market with a negative ROI on the CLV tab on 2026-12-28 (Thomas: "regardless of how many plays
+# it has"), each with its graded plays, ROI and average CLV that day. All had under 100 plays, so any of them can be bad
+# luck, and several beat the close: only Thomas brings one back, and its plays are in OFF_CSV.
 OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"), ("NBA", "alternate_spreads"),
-               ("NFL", "h2h"), ("NFL", "alternate_totals"), ("NHL", "alternate_team_totals")}
+               ("NFL", "h2h"), ("NFL", "alternate_totals"), ("NHL", "alternate_team_totals"),
+               ("NFL", "player_receptions"),         # 63, -2.8%, +5.2%
+               ("NFL", "alternate_spreads"),         # 11, -13.0%, +1.7%
+               ("NFL", "player_pass_tds"),           # 8, -42.3%, +3.9%
+               ("NFL", "alternate_team_totals"),     # 7, -37.7%, +0.2%
+               ("NFL", "player_reception_yds"),      # 3, -33.7%, -3.4%
+               ("NFL", "player_rush_yds"),           # 1, -100.0%, +3.3%
+               ("NHL", "alternate_spreads"),         # 38, -3.4%, +2.1%
+               ("NHL", "player_shots_on_goal"),      # 23, -19.6%, +2.9%
+               ("NHL", "spreads"),                   # 7, -22.1%, +1.2%
+               ("NHL", "h2h"),                       # 5, -17.2%, +2.6%
+               ("NHL", "totals"),                    # 5, -17.0%, +3.6%
+               ("NHL", "alternate_totals"),          # 2, -26.5%, +2.5%
+               ("NBA", "alternate_totals"),          # 26, -5.0%, +1.1%
+               ("NCAAF", "h2h"),                     # 6, -42.3%, -2.0%
+               ("NCAAF", "alternate_team_totals"),   # 4, -100.0%, -4.2%
+               ("EFL Champ", "h2h"),                 # 4, -61.1%, -0.4%
+               ("EPL", "h2h"),                       # 3, -34.9%, +3.2%
+               ("Serie A", "h2h"),                   # 2, -100.0%, +11.5%
+               ("Bundesliga", "h2h"),                # 1, -100.0%, +5.4%
+               ("La Liga 2", "h2h")}                 # 1, -100.0%, -11.9%
 # Sides without Discord alerts, whatever the alert list says: (market as the CLV tab names it, pick) -> the first day of
 # games without them. Still logged, graded and on the board. Thomas's calls only (2026-12-28), never the nightly
 # self-audit's: it adds markets to the alert list, which can't bring a side back. A market with both sides here stays on
@@ -1377,21 +1404,23 @@ def poll(rows=None, now=None):
         if got is not None:  # the fast loop pulled and logged these a moment ago
             scanned += got
             continue
-        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(pulled(sport, GAME_MARKETS)), oddsFormat="american",
-                  includeLinks="true")
+        want = pulled(sport, GAME_MARKETS)
+        if not want:  # all three switched off (the NHL's, 2026-12-28)
+            continue
+        evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(want), oddsFormat="american", includeLinks="true")
         if evs is None:
             errors.append(f"{sport} game lines"); continue
         scan(evs, sport, sk)
     if MORE_SPORTS:
         for sk, (sport, mkts) in more_sports(now).items():
-            if not more_due(sk, now):
+            want = pulled(sport, mkts)
+            if not want or not more_due(sk, now):
                 continue
             got = cached(("game", sk), now)
             if got is not None:
                 scanned += got
                 continue
-            evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(pulled(sport, mkts)), oddsFormat="american",
-                      includeLinks="true")
+            evs = get(f"{sk}/odds", bookmakers=books, markets=",".join(want), oddsFormat="american", includeLinks="true")
             if evs is None:
                 errors.append(f"{sport} game lines"); continue
             scan(evs, sport, sk)
@@ -1408,7 +1437,7 @@ def poll(rows=None, now=None):
             if got is not None:
                 scanned += got
                 continue
-            ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(cfg["markets"]),
+            ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(pulled(cfg["sport"], cfg["markets"])),
                      oddsFormat="american", includeLinks="true")
             if not ev:  # no answer, or an empty one ({}), which used to end the whole poll (self-audit 2026-12-27)
                 errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
@@ -1468,6 +1497,8 @@ def fast_jobs(now, logged=()):
     [(key, sport label, kind, seconds between pulls, pull())]. logged: (event id, market) of the logged plays."""
     jobs = []
     for sk, sport in SPORTS.items():
+        if not pulled(sport, GAME_MARKETS):  # all three switched off (the NHL's, 2026-12-28)
+            continue
         starts = [ts(x[0]["commence_time"]) for x in (FAST_CACHE.get(("game", sk)) or (0, []))[1]]
         jobs.append((("game", sk), sport, "game", game_every(starts, now),
                      lambda sk=sk, sport=sport: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
@@ -1481,12 +1512,12 @@ def fast_jobs(now, logged=()):
             if hot(ts(e["commence_time"]), now):
                 jobs.append((("prop", e["id"]), cfg["sport"], "prop", PROP_EVERY.get(sk, HOT_EVERY),
                              lambda sk=sk, e=e, cfg=cfg: get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks,
-                                                             markets=",".join(cfg["markets"]), oddsFormat="american",
-                                                             includeLinks="true")))
+                                                             markets=",".join(pulled(cfg["sport"], cfg["markets"])),
+                                                             oddsFormat="american", includeLinks="true")))
     if MORE_SPORTS:  # leagues the 5-minute poll found with a game soon (its events lists, refreshed every MORE_CHECK)
         more = {**MORE, **tennis_labels(TENNIS["keys"])}
         for sk, (sport, mkts) in more.items():
-            if any(hot(t, now) for t in (MORE_EVENTS.get(sk) or (0, None))[1] or []):
+            if pulled(sport, mkts) and any(hot(t, now) for t in (MORE_EVENTS.get(sk) or (0, None))[1] or []):
                 jobs.append((("game", sk), sport, "game", HOT_EVERY,
                              lambda sk=sk, sport=sport, mkts=mkts: get(f"{sk}/odds", bookmakers=",".join(FAST_BOOKS),
                                                                        markets=",".join(pulled(sport, mkts)),
@@ -1505,8 +1536,8 @@ def alt_capped():
 
 
 def bot_live():
-    """True while the Kalshi paper bot trades after each poll (KALSHI_BOT on, no kill switch): it prices NFL
-    moneylines, so they are pulled then. Can't tell: True (pull as before)."""
+    """True while the Kalshi paper bot trades after each poll (KALSHI_BOT on, no kill switch): it prices the main sports'
+    game lines, so the switched-off ones are pulled then. Can't tell: True (pull as before)."""
     if not KALSHI_BOT:
         return False
     try:
@@ -1519,24 +1550,28 @@ def bot_live():
 def pulled(sport, markets, logged=(), event_id=None):
     """The markets of one pull, without the switched-off ones (OFF_MARKETS; Thomas, 2026-12-21: "Stop pulling them").
     Kept: an off alternate ladder of a game with a logged play on that market or its main line (`logged`: (event id,
-    market) pairs; the close of a main-line play whose number the sharp moved off comes from the ladder), and NFL
-    moneylines while the Kalshi paper bot runs (bot_live())."""
+    market) pairs; the close of a main-line play whose number the sharp moved off comes from the ladder), and the main
+    sports' game lines while the Kalshi paper bot runs (bot_live(); it pulls the extra sports itself). Empty when nothing
+    is left: the caller then makes no pull."""
     keep = lambda m: (event_id is not None and ((event_id, m) in logged or (event_id, ALT_MAIN.get(m, m)) in logged)) \
-        or (m == "h2h" and bot_live())
+        or (m in GAME_MARKETS and sport in SPORTS.values() and bot_live())
     return [m for m in markets if (sport, m) not in OFF_MARKETS or keep(m)]
 
 
 def alt_jobs(now, logged=()):
     """Alternate lines and team totals (Thomas, 2026-12-18): one per-event pull for each game within ALT_HOURS whose
     main lines Pinnacle and a target book quote in the latest game-line pull (no Pinnacle main line: no fair price
-    for its alternates either, so no credits spent on it). The switched-off markets are left out (pulled())."""
+    for its alternates either, so no credits spent on it). The switched-off markets are left out (pulled()). A sport whose
+    main lines are all off (the NHL's, 2026-12-28) has no such pull to go by: every game on its free events list."""
     jobs, hot_ok = [], not alt_capped()
     for sk in ALT_SPORTS:
         sport = SPORTS.get(sk) or MORE.get(sk, (sk,))[0]
-        for ev, q in (GAMES.get(sk) or (0, []))[1]:
+        mains = pulled(sport, GAME_MARKETS)
+        for ev, q in (GAMES.get(sk) or (0, []))[1] if mains else [(e, {}) for e in (EVENTS.get(sk) or (0, []))[1] or []]:
             start = ts(ev["commence_time"])
-            if not (now < start <= now + ALT_HOURS * 3600) or not q.get(GAME_SHARP) \
-                    or not any(q.get(b) for b in FAST_TARGETS):
+            if not (now < start <= now + ALT_HOURS * 3600):
+                continue
+            if mains and (not q.get(GAME_SHARP) or not any(q.get(b) for b in FAST_TARGETS)):
                 continue
             every = HOT_EVERY if hot_ok and start - now <= ALT_HOT_HOURS * 3600 else ALT_EVERY
             mkts = ",".join(pulled(sport, ALT_MARKETS, logged, ev["id"]))

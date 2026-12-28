@@ -8,6 +8,7 @@ import stale_lines as S
 tmp = tempfile.mkdtemp()
 S.TRACK = tmp
 S.SHADOW_PIN = False
+S.OFF_MARKETS = set()  # how it works, whichever markets Thomas has switched off (those: test_off_markets.py)
 S.LOG_CSV, S.BOARD, S.LOG, S.KELLY, S.OTHER_CSV, S.DISAGREE_CSV, S.CREDITS = (
     os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "k.json", "o.csv", "d.csv", "c.json"))
 NOW = S.ts("2026-12-18T22:00:00Z")  # 5 PM ET

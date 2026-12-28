@@ -13,6 +13,7 @@ LP.CSV = os.path.join(tmp, "lp.csv")
 S.LOG_CSV, S.BOARD, S.LOG, S.OTHER_CSV, S.DISAGREE_CSV = (os.path.join(tmp, f) for f in ("f.csv", "b.json", "l.log", "o.csv", "d.csv"))
 F.CSV = os.path.join(tmp, "lf.csv")
 P.PAPER = tmp
+S.OFF_MARKETS = set()  # how it works, whichever markets Thomas has switched off (those: test_off_markets.py)
 NOW = S.ts("2026-12-17T20:00:00Z")
 PAST, LATER = "2026-12-16T00:00:00Z", "2026-12-18T00:00:00Z"
 
