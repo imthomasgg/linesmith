@@ -1,6 +1,6 @@
 """Offline test: a broken entry in the odds feed or in Kalshi's listing can't stop the two NBA live logs or their Discord alerts, and the credits
 a poll spent are counted even when it fails later on (self-audit 2026-12-24)."""
-import copy, json, os, sys, tempfile
+import copy, json, os, sys, tempfile, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import nba_live_fav as F
 import nba_live_props as N
@@ -108,6 +108,34 @@ for when in (5, "soon", ["x"]):
     ml[0]["markets"][0]["last_update"] = pts[0]["markets"][0]["last_update"] = when
     assert run(F, ml=[dict(GOOD, bookmakers=ml)]) == [] and run(N, props=dict(GOOD, bookmakers=pts)) == [], when
     assert F.load_state()["last_ok"] == N.load_state()["last_ok"] == NOW
+# nor one whose time is well ahead of ours (self-audit 2026-12-29): it used to count as read this second. A time that lost its
+# zone is one: the server reads it as New York time, 5 hours ahead. A clock a little ahead is still "now". The log says it once
+# an hour a book.
+def stamped(books, when):
+    out = copy.deepcopy(books)
+    out[0]["last_update"] = out[0]["markets"][0]["last_update"] = when
+    return out
+
+
+real_logs, props_log = (F.log, N.log), []
+F.log, N.log = logged.append, props_log.append
+zone = os.environ.get("TZ")
+os.environ["TZ"] = "America/New_York"; time.tzset()
+for ahead, plays in ((0, 1), (30, 1), (600, 1), (601, 0), (5 * 3600, 0), (10 ** 9, 0), ("no zone", 0)):
+    when = F.iso(NOW - 10).rstrip("Z") if ahead == "no zone" else F.iso(NOW + ahead)
+    logged.clear(); props_log.clear(); F.AHEAD_SAID.clear()
+    f, n = run(F, ml=[dict(GOOD, bookmakers=stamped(ML, when))]), run(N, props=dict(GOOD, bookmakers=stamped(PTS, when)))
+    assert len(f) == len(n) == plays and all(r["quote_age_s"] == "0" for r in f + n), (ahead, f, n)
+    for said in (logged, props_log):                    # each in its own log
+        assert sum("cannot be right" in x and x.startswith("fanduel") for x in said) == (not plays), (ahead, said)
+    assert F.load_state()["last_ok"] == N.load_state()["last_ok"] == NOW, ahead
+b = {"key": "novig", "last_update": F.iso(NOW + 9000)}
+logged.clear(); F.AHEAD_SAID.clear()
+assert [F.quote_age({}, b, NOW + s) for s in (0, 60, 3599, 3600)] == [None] * 4 and len(logged) == 2, logged
+assert F.quote_age({}, dict(b, key=None), NOW) is None and F.quote_age({}, {"last_update": F.iso(NOW - 900)}, NOW) == 900
+os.environ.pop("TZ") if zone is None else os.environ.update(TZ=zone)
+time.tzset()
+F.log, N.log = real_logs
 for odd in (None, [], "x", {"bookmakers": 5}):          # None: one game's page is gone, say, just after it ended
     assert run(N, props=odd) == [] and N.load_state()["last_ok"] == NOW, odd
 

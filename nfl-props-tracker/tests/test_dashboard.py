@@ -45,6 +45,36 @@ assert v["props3"]["variants"][0]["summary"]["z"] is None
 sys.modules["alerted"] = types.SimpleNamespace(view=lambda: {"rows": [], "summary": {"clv": 1.25, "open": 0}, "ok": True})
 assert strict(get("/api/alerted")) == {"rows": [], "summary": {"clv": 1.25, "open": 0}, "ok": True}
 
+# another website open in a browser on the tailnet gets nothing from the data addresses, and sets nothing running (/api would
+# load pandas for good); the page itself, its own requests, a typed address, health.py and curl are as before (2026-12-29)
+def never():
+    raise AssertionError("worked for another site")
+kept, kept_data = sys.modules["alerted"], D.data
+sys.modules["alerted"], D.data = types.SimpleNamespace(view=never), never
+for path in ("/api", "/api?x=1", "/api/alerted", "/api/state", "/api/gone"):
+    for site in ("cross-site", "Cross-Site "):
+        h, body = raw_get(path, Sec_Fetch_Site=site)
+        assert " 403 " in h.splitlines()[0] and json.loads(body) == {"error": "not for other sites"}, (path, site, h)
+sys.modules["alerted"], D.data = kept, kept_data
+for site in ("same-origin", "none", "same-site"):
+    h, body = raw_get("/api/alerted", Sec_Fetch_Site=site)
+    assert " 200 " in h.splitlines()[0] and json.loads(body)["ok"] is True, (site, h)
+for path in ("/", "/m", "/#nba"):
+    h, body = raw_get(path, Sec_Fetch_Site="cross-site")          # a link from Discord
+    assert " 200 " in h.splitlines()[0] and b"<!doctype html" in body[:200].lower(), (path, h)
+
+# an error that quotes the address it asked keeps the key out of the page and the journal (2026-12-29)
+import tennis
+assert D.no_key is tennis.no_key
+for said in ("InvalidURL: https://x/v4/odds?regions=us&apiKey=s3cret&markets=h2h", "failed 'https://x?apiKey=s3cret'", 'a "?apiKey=s3cret" b',
+             "https://x?apiKey=s3cret (Caused by y)\nhttps://x?apiKey=s3cret"):
+    assert "s3cret" not in D.no_key(said) and "apiKey=***" in D.no_key(said), said
+assert D.no_key("InvalidURL: https://x?apiKey=s3cret&markets=h2h") == "InvalidURL: https://x?apiKey=***&markets=h2h"
+assert D.no_key(ValueError("plain")) == "plain"
+for m in (D, tennis):
+    src = open(m.__file__, encoding="utf-8").read()
+    assert "print_exc(" not in src and not re.search(r'STATE\["(last_)?error"\] = f"', src), m.__name__
+
 # a view that raises still answers with its error, as JSON
 def boom():
     raise RuntimeError("csv locked")
@@ -150,6 +180,19 @@ console.log(JSON.stringify(out));"""
     got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
     assert got == ["A&amp;M &lt;b&gt; &#39;x&#39; &quot;q&quot;", "", "3", "", "", "https://a.b/c?d=1&e=2",
                    '{"&lt;k&gt;":["a&amp;b",1,null,{"x":"&lt;img src=x onerror=alert(1)&gt;"}],"n":2.5,"t":true,"s":"plain"}'], got
+    # times: one shared formatter gives what a new one per cell gave, blanks and nonsense included, and the Logged tab's search
+    # is drawn once typing pauses (2026-12-29)
+    i, j = page.index("let WD,MD;"), page.index("const tm=")
+    js = page[i:j] + "let LQ='',LN=0,drawn=[];const logd=()=>drawn.push(LQ);\n" + re.search(r"^let LQT;.*$", page, re.M).group() + r"""
+const old=(s,o)=>s?new Date(s).toLocaleString([],{...o,hour:'numeric',minute:'2-digit'}):'–';
+const t=['2026-12-29T00:05:00Z','2026-07-04T16:30:00Z','2026-12-31T23:59:59-05:00',1767000000000,'','soon',null,undefined,0];
+const same=()=>t.every(s=>wd(s)===old(s,{weekday:'short'})&&md(s)===old(s,{month:'short',day:'numeric'}));
+const out=[same(),wd(''),md('soon')];
+process.env.TZ='Asia/Tokyo';fmts();out.push(same());
+'lebron'.split('').forEach((c,i,a)=>logq(a.slice(0,i+1).join('')));out.push(drawn.length,LQ);
+setTimeout(()=>{out.push(drawn);console.log(JSON.stringify(out))},400);"""
+    got = json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, timeout=60, check=True).stdout)
+    assert got == [True, "–", "Invalid Date", True, 0, "lebron", ["lebron"]], got
 else:
     print("node not installed: the page helpers were checked by text only")
 print("dashboard tests passed")

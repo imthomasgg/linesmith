@@ -142,7 +142,8 @@ SB = {"events": [{"id": "401", "status": {"type": {"completed": True}},
                                                     {"homeAway": "away", "team": {"displayName": "Away"}}]}]}]}
 SUM = {"boxscore": {"players": [{"statistics": [{"labels": ["MIN", "PTS", "REB", "AST", "3PT"], "athletes": [
     {"athlete": {"displayName": "A Player"}, "stats": ["33", "21", "4", "6", "3-8"]},
-    {"athlete": {"displayName": "B Bench"}, "stats": [], "didNotPlay": True}]}]}]}}
+    {"athlete": {"displayName": "B Bench"}, "stats": [], "didNotPlay": True}]}]},
+    {"statistics": [{"labels": ["MIN", "PTS"], "athletes": [{"athlete": {"displayName": "Other Team"}, "stats": ["20", "8"]}]}]}]}}
 espn_calls = []
 
 
@@ -278,7 +279,8 @@ NHLSUM = {"boxscore": {"players": [{"statistics": [
     {"labels": ["BS", "HT", "+/-", "TOI", "G", "YTDG", "A", "S", "SM", "SOG"], "athletes": [
         {"athlete": {"displayName": "Morgan Skater"}, "stats": ["2", "1", "-1", "17:43", "1", "11", "1", "4", "2", "0"]}]},
     {"labels": ["GA", "SA", "SV", "SV%", "TOI"], "athletes": [
-        {"athlete": {"displayName": "Mike Goalie"}, "stats": ["4", "36", "32", ".889", "59:43"]}]}]}]}}
+        {"athlete": {"displayName": "Mike Goalie"}, "stats": ["4", "36", "32", ".889", "59:43"]}]}]},
+    {"statistics": [{"labels": ["G", "A", "S"], "athletes": [{"athlete": {"displayName": "Other Team"}, "stats": ["0", "1", "2"]}]}]}]}}
 NHLSB = {"events": [{"id": "77", "status": {"type": {"completed": True}},
                      "competitions": [{"competitors": [{"homeAway": "home", "team": {"displayName": "Carolina Hurricanes"}},
                                                        {"homeAway": "away", "team": {"displayName": "Boston Bruins"}}]}]}]}
@@ -302,7 +304,9 @@ NFLSUM = {"boxscore": {"players": [{"statistics": [
      "athletes": [{"athlete": {"displayName": "Joe Passer"}, "stats": ["3", "12"]},
                   {"athlete": {"displayName": "Rb Runner"}, "stats": ["18", "77"]}]},
     {"name": "receiving", "labels": ["REC", "YDS"], "keys": ["receptions", "receivingYards"],
-     "athletes": [{"athlete": {"displayName": "Rb Runner"}, "stats": ["3", "21"]}]}]}]}}
+     "athletes": [{"athlete": {"displayName": "Rb Runner"}, "stats": ["3", "21"]}]}]},
+    {"statistics": [{"name": "rushing", "labels": ["CAR"], "keys": ["rushingAttempts"], "athletes": [
+        {"athlete": {"displayName": "Other Team"}, "stats": ["5"]}]}]}]}}
 NFLSB = {"events": [{"id": "88", "status": {"type": {"completed": True}},
                      "competitions": [{"competitors": [{"homeAway": "home", "team": {"displayName": "Los Angeles Chargers"}},
                                                        {"homeAway": "away", "team": {"displayName": "Denver Broncos"}}]}]}]}

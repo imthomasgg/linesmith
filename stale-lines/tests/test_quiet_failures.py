@@ -388,7 +388,8 @@ team = lambda ha, i, name: {"homeAway": ha, "team": {"id": i, "displayName": nam
 GAME = {"events": [{"id": "55", "status": {"type": {"completed": True}}, "competitions": [{"competitors": [
     team("home", "29", "Carolina Panthers"), team("away", "4", "Cincinnati Bengals")]}]}]}
 BOX = {"boxscore": {"players": [{"statistics": [{"name": "receiving", "labels": ["REC"], "keys": ["receptions"], "athletes": [
-    {"athlete": {"displayName": "Raheim Sanders"}, "stats": ["2"]}]}]}]}}
+    {"athlete": {"displayName": "Raheim Sanders"}, "stats": ["2"]}]}]}, {"statistics": [{"name": "receiving", "labels": ["REC"],
+        "keys": ["receptions"], "athletes": [{"athlete": {"displayName": "Other Team"}, "stats": ["1"]}]}]}]}}
 S.espn = lambda path, league="basketball/nba": GAME if path.startswith("/scoreboard") else BOX
 entry = lambda pid, last, valid: {"playerId": pid, "valid": valid, "didNotPlay": False, "displayName": last, "athlete": {
     "$ref": f"http://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/2026/athletes/{pid}?lang=en&region=us"}}
@@ -434,7 +435,20 @@ ROSTER = keep
 assert F.grade(rows, late) == 2 and [rows[k]["result"] for k in "ac"] == ["win", "void"]
 asked.clear()
 assert F.grade(rows, late + 60) == 0 and not asked
-BOX = {"boxscore": {"players": []}}                                                # final, box score not up yet
+FULL, BOX = BOX, {"boxscore": {"players": []}}                                     # final, box score not up yet
 rows = {"e": prow("e", "Raheim Sanders", "player_receptions", "Over", 1.5, 100)}
 assert F.grade(rows, t) == 0 and rows["e"]["result"] == ""
+# one team's half up only (self-audit 2026-12-29): the other team's players would look as if they sat out, or had 0, and be
+# graded so for good. The plays wait, are graded once both halves are up, and don't wait for ever.
+one, other = FULL["boxscore"]["players"]
+empty = {"statistics": [{"name": "receiving", "labels": ["REC"], "keys": ["receptions"], "athletes": []}]}
+sat = {"statistics": [{"labels": ["REC"], "athletes": [{"athlete": {"displayName": "X"}, "stats": [], "didNotPlay": True}]}]}
+for half in ([one], [other], [one, empty], [empty, one], [one, sat], [one, {}]):
+    BOX = {"boxscore": {"players": half}}
+    assert F.grade(rows, t) == 0 and rows["e"]["result"] == "", half
+BOX = {"boxscore": {"players": [other, one]}}
+assert F.grade(rows, t) == 1 and rows["e"]["result"] == "win"
+rows = {"e": prow("e", "Raheim Sanders", "player_receptions", "Over", 1.5, 100)}
+BOX = {"boxscore": {"players": [one]}}
+assert F.grade(rows, S.ts(T0) + S.GIVE_UP + 60) == 1 and rows["e"]["result"] == "no result"
 print("quiet failures OK")

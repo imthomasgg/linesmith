@@ -143,7 +143,8 @@ box = {"events": [{"id": "9", "status": {"type": {"completed": True}}, "competit
     {"homeAway": "home", "team": {"displayName": "Home"}}, {"homeAway": "away", "team": {"displayName": "Away"}}]}]}]}
 stats = {"boxscore": {"players": [{"statistics": [{"labels": ["MIN", "PTS", "REB", "AST"], "athletes": [
     {"athlete": {"displayName": "A"}, "stats": ["30", "21", "5", "4"]},
-    {"athlete": {"displayName": "B"}, "stats": [], "didNotPlay": True}]}]}]}}
+    {"athlete": {"displayName": "B"}, "stats": [], "didNotPlay": True}]}]}, {"statistics": [{"labels": ["MIN", "PTS"], "athletes": [
+        {"athlete": {"displayName": "Other Team"}, "stats": ["20", "8"]}]}]}]}}
 S.espn = lambda path, league="basketball/nba": box if path.startswith("/scoreboard") else stats
 P._t["grade"] = 0
 P.step(rows, S.ts(START) + 4 * 3600)

@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from tennis import no_key
 pd = T = None
 
 def nfl():
@@ -48,8 +49,8 @@ def worker(every, hours):
             T.scan(hours, sc)
             STATE["last_scan"], STATE["last_error"] = datetime.now().strftime("%I:%M %p"), None
         except BaseException as e:  # also catch sys.exit() (e.g. missing ODDS_API_KEY) so the status shows it
-            STATE["last_error"] = f"{type(e).__name__}: {e}"
-            traceback.print_exc()
+            STATE["last_error"] = no_key(f"{type(e).__name__}: {e}")
+            print(no_key(traceback.format_exc()), file=sys.stderr)
         STATE["scanning"] = False
         STATE["next_scan"] = datetime.fromtimestamp(time.time() + every * 60).strftime("%I:%M %p")
         time.sleep(every * 60)
@@ -61,7 +62,7 @@ def grader(every_min=5):
         try:
             T.grade(quiet=True)
         except Exception:
-            traceback.print_exc()
+            print(no_key(traceback.format_exc()), file=sys.stderr)
         time.sleep(every_min * 60)
 
 def data():
@@ -179,6 +180,13 @@ def _gzip_ok(accept):
 
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
+        # Another website open in a browser on the tailnet can't read an answer, but asking alone cost: /api loads pandas
+        # and the old NFL model for good (160 MB), in the process that sends the live alerts. A link to the page itself,
+        # from Discord say, still opens (self-audit 2026-12-29)
+        if self.path.startswith("/api") and (self.headers.get("Sec-Fetch-Site") or "").strip().lower() == "cross-site":
+            self.send_response(403); self.send_header("Content-Type", "application/json"); self.end_headers()
+            self.wfile.write(b'{"error":"not for other sites"}')
+            return
         if self.path.startswith("/api/tennis_results"):
             import tennis
             try:

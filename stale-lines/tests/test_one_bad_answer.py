@@ -45,7 +45,9 @@ for bad in (final("bad", "abc", "90"), final("bad", None, "90"), final("bad", "n
     assert rows["a"]["profit"] == ""
 
 STATS = {"boxscore": {"players": [{"team": {"id": "1"}, "statistics": [{"labels": ["MIN", "PTS"], "athletes": [
-    {"athlete": {"displayName": "Star Guard"}, "stats": ["30", "25"]}]}]}]}}
+    {"athlete": {"displayName": "Star Guard"}, "stats": ["30", "25"]}]}]},
+    {"team": {"id": "2"}, "statistics": [{"labels": ["MIN", "PTS"], "athletes": [
+        {"athlete": {"displayName": "Other Team"}, "stats": ["20", "8"]}]}]}]}}
 BROKEN = {"boxscore": {"players": [{"team": {"id": "1"}, "statistics": [{"labels": ["MIN"], "athletes": [
     {"athlete": {}, "stats": ["30"]}]}]}]}}
 DONE = {"type": {"completed": True}}

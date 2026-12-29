@@ -1058,14 +1058,17 @@ def took_field(name, away, home, commence):
 
 def box(away, home, commence, league="basketball/nba"):
     """{normalized player: {stat label: value}} from ESPN once the game is final; None if not final or not found.
-    A player listed as not playing gets {} (void)."""
+    A player listed as not playing gets {} (void). None too until both teams have a player with stats: with one half up,
+    everyone on the other team would look as if they sat out, and a void is never looked at again (self-audit 2026-12-29)."""
     e = espn_game(away, home, commence, league)
     if e:
         s = espn(f"/summary?event={e['id']}", league)
         if not s:
             return None
-        out = {}
+        out, sides = {}, 0
         for team in s.get("boxscore", {}).get("players", []):
+            sides += any(a.get("stats") and not a.get("didNotPlay")
+                         for st in team.get("statistics", []) for a in st.get("athletes", []))
             for st in team.get("statistics", []):
                 lab = [str(x).upper() for x in (st.get("labels") or st.get("names") or [])]
                 for a in st.get("athletes", []):
@@ -1092,7 +1095,7 @@ def box(away, home, commence, league="basketball/nba"):
                                   if a in d and b in d})
                     if "rushing.rushingYards" in d or "receiving.receivingYards" in d:  # NFL rush + rec yards
                         d["RUSHREC"] = d.get("rushing.rushingYards", 0.0) + d.get("receiving.receivingYards", 0.0)
-        return out or None  # final, but the box score isn't up yet: not "nobody played"
+        return out if sides > 1 else None  # final, but the box score isn't all up yet: not "nobody played"
     return None
 
 
