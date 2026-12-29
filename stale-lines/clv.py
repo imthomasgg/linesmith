@@ -325,8 +325,14 @@ def view(now=None):
         k = (r["tracker"], r["market"])
         r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
                        "on" if k in listed else "ready" if k in ready_now else "off")
+    try:  # the paper log (Thomas, 2026-12-29): beside the markets, in no total, and never up for alerts
+        import paper_props
+        paper = paper_props.view(now)
+    except Exception as e:
+        paper = []
+        errors.append(f"Paper log: {type(e).__name__}: {e}")
     import stale_lines as S
-    return {"flag_n": FLAG_N, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off, "books_off": boff,
+    return {"flag_n": FLAG_N, "paper": paper, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off, "books_off": boff,
             "markets": rows, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
             "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE, "alerts": al}

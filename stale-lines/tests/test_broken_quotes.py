@@ -106,7 +106,7 @@ S.box = lambda *a, **k: {"good player": {"AST": 3.0}, "odd market": {"AST": 5.0}
 play = lambda i, **kw: dict({"id": i, "kind": "prop", "event_id": i, "sport": "NBA", "sport_key": "", "commence": S.iso(now),
                              "game": "Utah Jazz @ Boston Celtics", "market": "player_assists", "player": "Good Player",
                              "pick": "Under", "point": "6.5", "price": "120", "result": ""}, **kw)
-rows = {"a": play("a", market="player_points_assists", player="Odd Market"), "b": play("b")}
+rows = {"a": play("a", market="player_blocks", player="Odd Market"), "b": play("b")}
 assert S.grade(rows, now + 4 * 3600) == 1 and rows["b"]["result"] == "win" and rows["a"]["result"] == ""
 assert S.grade(rows, now + S.GIVE_UP + 60) == 1 and rows["a"]["result"] == "no result"
 

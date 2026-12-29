@@ -32,7 +32,7 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 Runs as two threads (start()) in the alert scanner's own service (scanner.py, linesmith-scanner; inside the
 dashboard until 2026-12-18, where every dashboard restart stopped the alerts): the 5-minute poll (game lines all day, props for events that
 start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
-3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (6 books; 10 or fewer = 1 region).
+3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (8 books; 10 or fewer = 1 region).
 - Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
   the same confirmation sources. 9 books = 1 region: 3 credits a sport a call.
 - Faster polling (Thomas, 2026-12-17): the fast loop runs in its own thread, so the 5-minute poll (props, the Kalshi bot)
@@ -91,7 +91,7 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
 - Daily results (Thomas, 2026-12-15; to the alerts channel since 2026-12-21): one Discord message at 9 AM Eastern with
   yesterday's plays, record, units and CLV (daily()), and since 2026-12-28 their graphic (results_card.py).
 view() feeds /api/stale."""
-import csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
+import collections, csv, gzip, json, math, os, re, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request, zlib
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -128,7 +128,9 @@ PROP_MARKETS = ["player_threes", "player_assists", "player_points", "player_rebo
 PROPS = {
     "basketball_nba": {"sport": "NBA", "markets": PROP_MARKETS, "espn": "basketball/nba",
                        "stat": {"player_threes": "3PT", "player_assists": "AST", "player_points": "PTS",
-                                "player_rebounds": "REB"}},
+                                "player_rebounds": "REB",  # and the combos of the paper log (paper_props.py)
+                                "player_points_assists": "PTS+AST", "player_points_rebounds": "PTS+REB",
+                                "player_rebounds_assists": "REB+AST"}},
     "icehockey_nhl": {"sport": "NHL", "espn": "hockey/nhl",
                       "markets": ["player_shots_on_goal", "player_points", "player_assists", "player_total_saves",
                                   "player_blocked_shots"],
@@ -183,6 +185,13 @@ FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM + GAME_WATCH))  # at most 10 = 1 region
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
+# Paper only (Thomas, 2026-12-29; paper_props.py): these books ride in every prop pull, 8 books in all, so still one region
+# and no extra credits. Never flagged, alerted or logged here: what was pulled goes in the queue PAPER, for that file's
+# own thread. ESPN BET is theScore Bet now; the Odds API kept the key.
+PAPER_BOOKS = ["betrivers", "espnbet"]
+PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS))  # at most 10 = 1 region
+PAPER_PROPS = True
+PAPER = collections.deque(maxlen=500)  # (event, sport, quotes, pulled at); the oldest drop out if nothing takes them
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
 # ours once the sharp has moved off our number. NBA: the median over 2024-25 and 2025-26 player-seasons, games of 20+
 # minutes (hoopR box scores): points are overdispersed, the count stats nearly Poisson. NFL: the median over
@@ -191,6 +200,9 @@ PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 # so pulled goalies count); full games alone give about 1.6.
 PROP_DISP = {("NBA", "player_points"): 2.7, ("NBA", "player_rebounds"): 1.2, ("NBA", "player_assists"): 1.15,
              ("NBA", "player_threes"): 1.1,
+             # the combos (paper_props.py): 212 player-seasons of 2026-27 so far, scaled to the two-season figures above
+             ("NBA", "player_points_assists"): 2.5, ("NBA", "player_points_rebounds"): 2.6,
+             ("NBA", "player_rebounds_assists"): 1.35,
              ("NFL", "player_pass_yds"): 24.0, ("NFL", "player_pass_attempts"): 2.5, ("NFL", "player_pass_completions"): 1.8,
              ("NFL", "player_pass_tds"): 1.0, ("NFL", "player_rush_yds"): 18.0, ("NFL", "player_reception_yds"): 20.0,
              ("NFL", "player_receptions"): 1.1, ("NFL", "player_rush_reception_yds"): 20.0,
@@ -257,7 +269,7 @@ EVERY, PROPS_HOURS = 300, 8.0  # props: from 8 h before tip (Thomas, 2026-12-14)
 GRADE_EVERY, GRADE_AFTER, GIVE_UP = 1800, 2.5 * 3600, 4 * 86400  # grade checks; wait after start; stop trying after
 ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
 NAMES = {"pinnacle": "Pinnacle", "betfair_ex_eu": "Betfair", "novig": "Novig", "fanduel": "FanDuel",
-         "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "ESPN BET",
+         "draftkings": "DraftKings", "betmgm": "BetMGM", "williamhill_us": "Caesars", "espnbet": "theScore Bet",
          "fanatics": "Fanatics", "hardrockbet": "Hard Rock", "betrivers": "BetRivers", "ballybet": "Bally Bet",
          "betparx": "betPARX", "fliff": "Fliff", "circasports": "Circa",
          "polymarket": "Polymarket"}
@@ -352,7 +364,7 @@ def get(path, **params):
                 if (r.headers.get("Content-Encoding") or "").lower() == "gzip":
                     raw = gzip.decompress(raw)
                 got = usable(json.loads(raw), path)
-                if got is not None and path.endswith("/odds"):
+                if got is not None and path.endswith("/odds") and not getattr(_TL, "paper", False):
                     STATUS["last_feed"] = iso(time.time())
                 return got
         except urllib.error.HTTPError as e:
@@ -508,8 +520,9 @@ def quote_time(m, b):
     return 0
 
 
-def quotes(ev, kind):
-    """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point)."""
+def quotes(ev, kind, markets=MKT):
+    """{book: {key: (price, updated_ts)}} plus each book's moneyline names. key = (market, player, name, point).
+    markets: the ones to read, any other is left out."""
     out, links, pages = {}, {}, {}
     for b in dicts(ev.get("bookmakers")):  # an entry of the wrong shape is skipped (self-audit 2026-12-23): one null
         if not plain(b.get("key")):         # bookmaker or market used to end the whole poll, like a broken game did
@@ -518,7 +531,7 @@ def quotes(ev, kind):
         if b.get("link"):
             pages[b["key"]] = b["link"]
         for m in dicts(b.get("markets")):
-            if not plain(m.get("key")) or m["key"] not in MKT:  # also a market nobody asked for: a play on a prop that
+            if not plain(m.get("key")) or m["key"] not in markets:  # also a market nobody asked for: a play on a prop that
                 continue                                       # grade() has no stat for ended the grading (2026-12-28)
             # a broken quote (a price of 0 or under 100 either way, a point or price that isn't a number, no name, a
             # time that won't read) is skipped: one such quote from any book used to stop the scan of its whole
@@ -732,11 +745,11 @@ def old_source(book, now):
         log(f"{NAMES.get(book, book)}'s prices are over {CONFIRM_MAX_AGE // 60} min old: not used as a second source until they move")
 
 
-def scan_event(ev, kind, now, targets=None, conf=None, base=None):
+def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None):
     """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more.
     base: the same game's main-line quotes; the sharp and confirmation books' main lines are added where this pull
-    doesn't quote them (alternate lines at a main number)."""
-    q = quotes(ev, kind)
+    doesn't quote them (alternate lines at a main number). q: this event's quotes, if they have been read already."""
+    q = quotes(ev, kind) if q is None else q
     sharp = PROP_SHARP if kind == "prop" else GAME_SHARP
     conf = conf or (PROP_CONFIRM if kind == "prop" else GAME_CONFIRM)
     watch = [] if kind == "prop" else [b for b in GAME_WATCH if b not in conf]  # shown, not counted (agree())
@@ -1074,6 +1087,9 @@ def box(away, home, commence, league="basketball/nba"):
                                 pass
                     if "PTS" not in d and "G" in d and "A" in d:  # NHL: points = goals + assists
                         d["PTS"] = d["G"] + d["A"]
+                    if league == "basketball/nba":  # the combos
+                        d.update({f"{a}+{b}": d[a] + d[b] for a, b in (("PTS", "AST"), ("PTS", "REB"), ("REB", "AST"))
+                                  if a in d and b in d})
                     if "rushing.rushingYards" in d or "receiving.receivingYards" in d:  # NFL rush + rec yards
                         d["RUSHREC"] = d.get("rushing.rushingYards", 0.0) + d.get("receiving.receivingYards", 0.0)
         return out or None  # final, but the box score isn't up yet: not "nobody played"
@@ -1455,7 +1471,7 @@ def poll(rows=None, now=None):
             if evs is None:
                 errors.append(f"{sport} game lines"); continue
             scan(evs, sport, sk)
-    pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
+    pbooks = ",".join(PROP_BOOKS)
     for sk, cfg in PROPS.items():
         events = events_list(sk, now)  # free
         if events is None:
@@ -1479,6 +1495,7 @@ def poll(rows=None, now=None):
             with LOCK:
                 board += record(rows, ev, cfg["sport"], "prop", flags, q, t)
             scanned.append((ev, cfg["sport"], "prop", q))
+            PAPER.append((ev, cfg["sport"], q, t))
     try:
         with LOCK:
             save_log(rows)
@@ -1537,7 +1554,7 @@ def fast_jobs(now, logged=()):
                                                     oddsFormat="american", includeLinks="true")))
     if not FAST or saver():
         return jobs
-    pbooks = ",".join(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM))
+    pbooks = ",".join(PROP_BOOKS)
     for sk, cfg in PROPS.items():
         for e in (EVENTS.get(sk) or (0, []))[1] or []:  # read every 5 minutes by poll() (fast_poll if it stops)
             if hot(ts(e["commence_time"]), now):
@@ -1660,6 +1677,8 @@ def fast_poll(rows=None, now=None):
                                     key[1] if kind == "game" else ev.get("sport_key", "") if kind == "alt" else "",
                                     feed=kind)
             got.append((ev, sport, kind, q))
+            if kind == "prop":
+                PAPER.append((ev, sport, q, t))
         with LOCK:
             FAST_CACHE[key], FAST_BOARD[key] = (t, got), flags_all
             if kind == "game":
@@ -2044,6 +2063,12 @@ def start():
     threading.Thread(target=loop, args=(rows,), daemon=True, name="stale_lines").start()
     if FAST:
         threading.Thread(target=fast_loop, args=(rows,), daemon=True, name="stale_lines_fast").start()
+    if PAPER_PROPS:
+        try:  # its own thread, log and pulls (paper only, see paper_props.py)
+            import paper_props
+            paper_props.start()
+        except Exception:
+            log("paper props not started: " + traceback.format_exc().replace("\n", " | "))
 
 
 # ---------------------------------------------------------------- dashboard
