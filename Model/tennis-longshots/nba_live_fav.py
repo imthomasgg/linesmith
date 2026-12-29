@@ -100,13 +100,26 @@ def nick(name):
     return (str(name).split() or [""])[-1].lower()
 
 
-def quote_age(m, b, now):
-    """Seconds since a book's price was read: the market's last_update, else the book's. None when there is none or it
-    isn't a time: such a quote is never fresh enough for the rule."""
+AHEAD, AHEAD_SAID = 600, {}  # quote_age(): seconds ahead a price's time may be; (log, book) -> when it was last named
+
+
+def quote_age(m, b, now, say=None):
+    """Seconds since a book's price was read: the market's last_update, else the book's. None when there is none, it isn't
+    a time, or it is more than AHEAD seconds from now: such a quote is never fresh enough for the rule. A time ahead of ours
+    used to count as read this second (one that lost its zone lands 5 hours ahead on the server), so a dead price could be
+    logged and alerted (self-audit 2026-12-29; the scanner's quote_time() does the same). The log (`say`: the caller's own)
+    says so once an hour a book."""
     try:
-        return max(0, int(now - ts(m.get("last_update") or b.get("last_update"))))
+        age = int(now - ts(m.get("last_update") or b.get("last_update")))
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
+    if age >= -AHEAD:
+        return max(0, age)
+    say, book = say or log, b.get("key")
+    if now - AHEAD_SAID.get((say, book), -1e18) >= 3600:
+        AHEAD_SAID[say, book] = now
+        say(f"{book}'s live prices carry a time that cannot be right: none of them counts as fresh")
+    return None
 
 
 def american(v):

@@ -248,7 +248,7 @@ def parse_book(e, now):
             if not S.plain(m.get("key")) or m["key"] not in STATS:
                 continue
             stat = STATS[m["key"]][1]
-            age = F.quote_age(m, b, now)
+            age = F.quote_age(m, b, now, log)
             for o in S.dicts(m.get("outcomes")):
                 side, name, line, px = o.get("name"), o.get("description"), _num(o.get("point")), F.american(o.get("price"))
                 if side not in ("Over", "Under") or not name or not S.plain(name) or line is None or px is None \

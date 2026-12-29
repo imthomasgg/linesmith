@@ -400,7 +400,7 @@ async function refresh(force){
  if(!refresh.warm){refresh.warm=1;setTimeout(()=>Promise.all(Object.keys(EP).filter(k=>!(k in D)&&k!=='slog').map(get)).then(chrome),1200)}}
 function spin(){['rf1','rf2'].forEach(i=>{const b=document.getElementById(i);if(b)b.classList.toggle('spin',busy>0)})}
 let tick=0;setInterval(()=>{tick++;if(!document.hidden&&(R.sub==='board'||tick%3===0))refresh()},20000);  // the Live board every 20 s (the scanner's own pace), the rest every 60 s
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){fmts();refresh()}});
 
 /* ---------------------------------------------------------------- formatting */
 const $=id=>document.getElementById(id);
@@ -418,8 +418,11 @@ const p0=v=>E(v)?'–':Math.round(+v*100)+'%';
 const usd=v=>E(v)?'–':`<span class="${cls(v)}">${+v<0?'−':+v>0?'+':''}$${Math.abs(+v).toFixed(2)}</span>`;
 const money=v=>E(v)?'–':'$'+(+v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
 const dec2am=v=>E(v)?'–':(v>=2?'+'+Math.round((v-1)*100):'-'+Math.round(100/(v-1)));
-const wd=s=>s?new Date(s).toLocaleString([],{weekday:'short',hour:'numeric',minute:'2-digit'}):'–';
-const md=s=>s?new Date(s).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'–';
+// One formatter for all cells: toLocaleString builds a new one per call, most of what drawing a long list cost. Built again
+// when the page comes back into view, in case the phone changed time zone meanwhile.
+let WD,MD;const fmts=()=>{const f=o=>new Intl.DateTimeFormat([],o),t={hour:'numeric',minute:'2-digit'};WD=f({weekday:'short',...t});MD=f({month:'short',day:'numeric',...t})};fmts();
+const dt=(f,s)=>{if(!s)return '–';const d=new Date(s);return isNaN(d)?'Invalid Date':f.format(d)};
+const wd=s=>dt(WD,s),md=s=>dt(MD,s);
 const tm=s=>new Date(s).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
 const ago=s=>{if(!s)return '–';const m=Math.round((Date.now()-new Date(s))/60000);return m<1?'just now':m<60?m+'m ago':m<1440?Math.round(m/60)+'h ago':Math.round(m/1440)+'d ago'};
 const BK={fanduel:'FanDuel',draftkings:'DraftKings',fanatics:'Fanatics'};
@@ -652,7 +655,13 @@ function late(L){
   +about(`Every alert logs three times. <b>Fair price age</b>: how long before our check the data feed last saw the fair-price book (Pinnacle for game lines, FanDuel for props). <b>Poll wait</b>: how long since we last checked that game; the line went stale somewhere in that gap. <b>Alert time</b>: from the check to Discord accepting the message.<br><b>Lateness</b> is how long the edge had already been there when the alert went out. At least: fair price age plus alert time. At most: that plus the whole poll wait. Typical: that plus half the poll wait. <b>Book price age</b> is how old our view of the flagged price was; an old one means the price may already be gone.<br>Not counted: how long the feed takes to notice a book's new price, which can't be measured from here. A push feed would remove the poll wait and most of the fair price age, so those two numbers are what it could buy.`,'How lateness is measured')}
 
 let LQ='',LS='All',LN=150,LT=localStorage.ls_top==='1';
-function logq(v){LQ=v;LN=150;render()}
+let LQT;function logq(v){LQ=v;LN=150;clearTimeout(LQT);LQT=setTimeout(logd,150)}  // drawn once typing pauses, not at every key
+// What the search changes: the count and all below the bar. The box itself stays, so the caret and the phone's keyboard do too
+function logd(){const box=$('lq');if(!box)return;
+ const t=document.createElement('div');try{t.innerHTML=log()}catch(e){return render()}
+ const bar=box.closest('.bar'),nb=t.querySelector('.bar');if(!nb)return render();
+ bar.lastElementChild.replaceWith(nb.lastElementChild);while(bar.nextSibling)bar.nextSibling.remove();
+ while(nb.nextSibling)bar.parentNode.append(nb.nextSibling)}
 function logs(v){LS=v;LN=150;render()}
 /* Top plays filter (Thomas, 2026-12-21): EV at the first flag of v.top.min_ev (5%)+ only, with its own paper results from v.top.since; the chart is the whole month, as for all plays */
 function logt(on){LT=!!on;localStorage.ls_top=LT?'1':'0';LN=150;render()}
