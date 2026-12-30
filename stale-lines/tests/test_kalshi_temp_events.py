@@ -146,4 +146,42 @@ assert v["settled_days"] == 1 and "EGLL|high" in v["bias"] and v["state"]["last_
 now += T.DROP_AFTER + 1
 T.price_events(now)
 assert EV not in T.load_events()["events"]
+
+# one entry of Kalshi's that won't read (self-audit 2026-12-30) is left out, with a line in the log; the other cities are
+# priced as before. It used to stop every price, each cycle, for as long as Kalshi listed it.
+said = []
+S.log = said.append
+for tk, m in MK.items():
+    m.update(status="active", result="", expiration_value="")
+good = {"event_ticker": EV, "title": "London high Dec 19", "markets": list(MK.values())}
+part = lambda **kw: [{k: v for k, v in dict(m, **kw).items() if v != "gone"} for m in MK.values()]
+broken = {"no ticker": part(ticker="gone"), "null ticker": part(ticker=None), "a list": part(ticker=["a"]), "half an emoji": part(ticker="T\ud83d"), "close time": part(close_time="TBD"), "null market": [None], "text": "x", "number": 5}
+listed = []
+T.kget = lambda path: {"events": listed if "KXLOWCRJTT" in path else [good]} if path.startswith("/events?") else {
+    "markets": [None, "x", {}, {"ticker": None}, {"ticker": ["a"]}] + kget(path)["markets"]}
+T.series_list = lambda: ["KXLOWCRJTT", "KXHIGHCEGLL"]               # the broken one is read first
+for why, ms in broken.items():
+    listed[:] = [None, "x", {}, {"event_ticker": ["a"], "markets": []}, {"event_ticker": "KXLOWCRJTT-ODD", "title": "odd", "markets": ms}]
+    os.remove(T.EVENTS_FILE); said.clear()
+    st = T.price_events(T0 - 5 * H)
+    assert st["events"] == st["priced"] == 1 and set(T.load_events()["events"]) == {EV} and event()["fair"]["probs"], (why, st)
+    assert st["unparsed"] == 1 and len(said) == 1 and "'KXLOWCRJTT-ODD' left out" in said[0], (why, st, said)
+MK[B11]["status"] = ["active"]                                     # a status that isn't text
+os.remove(T.EVENTS_FILE)
+assert T.price_events(T0 - 5 * H)["priced"] == 1
+MK[B11]["status"] = "active"
+# "nan" or "inf" as a settled value: the day teaches nothing, and the next cycle prices as before
+for odd in ("nan", "inf", "-Infinity", float("nan"), 10 ** 400, "n/a"):
+    os.remove(T.EVENTS_FILE)
+    before = json.dumps(T.load_cal())
+    T.save_events({"events": {EV: {"series": "KXHIGHCEGLL", "station": "EGLL", "kind": "high", "unit": "C", "t0": T0, "t1": T1,
+                                   "close": T1 - 60, "bands": [[tk, *b] for tk, b in zip(MK, [(None, 5), (6, 6), (7, 8), (9, 10), (11, 12), (13, None)])],
+                                   "mu0": 11.0, "closed": True}}, "discovered": T1 + 2 * H})
+    for tk, m in MK.items():
+        m.update(status="finalized", result="yes" if tk == B11 else "no", expiration_value=odd)
+    T.price_events(T1 + 2 * H)
+    assert event()["done"] and event()["official"] is None and json.dumps(T.load_cal()) == before, odd
+    T.learned(T.load_cal())
+    assert T.price_events(T1 + 2 * H + 600)["last_run"] == iso(T1 + 2 * H + 600), odd
+assert [T.num(v) for v in ("1.5", "", None, "x", "nan", float("inf"), 10 ** 400)] == [1.5, 0, 0, 0, 0, 0, 0] and T.num("nan", None) is None
 print("kalshi_temp events ok")

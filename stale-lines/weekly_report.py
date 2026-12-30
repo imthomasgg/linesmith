@@ -20,7 +20,7 @@ Runs as one thread inside the dashboard (start()). By hand:
   python weekly_report.py --preview [--week 2026-12-14]   print the message (JSON), send nothing
   python weekly_report.py --send [--week 2026-12-14]      post it now (doesn't touch the weekly schedule)"""
 import json, math, os, sys, threading, time, traceback, urllib.request
-from datetime import date, datetime, timedelta
+from datetime import date, timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
@@ -35,17 +35,10 @@ WEEKLY_FILE = os.path.expanduser("~/.config/linesmith/weekly_webhook")  # never 
 MARKET_MIN = 3     # plays with a close in the week for a market to be ranked
 DROP_N = 100       # plays with a close before a market's all-time CLV is called (Thomas: "about 100 plays")
 FOOTER = {"text": "linesmith · weekly report · paper"}
-BLUE = 0x5B8CFF
 
 
 def log(s):
     S.log("weekly report: " + s)
-
-
-def et_midnight(d):
-    """Unix time of midnight Eastern at the start of date d."""
-    from zoneinfo import ZoneInfo
-    return datetime(d.year, d.month, d.day, tzinfo=ZoneInfo("America/New_York")).timestamp()
 
 
 def last_week(now):
