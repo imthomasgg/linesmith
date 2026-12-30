@@ -15,6 +15,11 @@ Flag only: nothing is switched off automatically (Thomas decides). view() feeds 
 switched off (stale_lines.OFF_MARKETS; on 2026-12-28 the twenty with a negative ROI here) have no row and count in no
 total: their plays are in stale_lines.OFF_CSV.
 
+By side (Thomas, 2026-12-30): a market with Overs and Unders is listed as two rows, one a side, each with its own CLV,
+units, ROI and status (by_side()). So each side is flagged on its own plays, and a market whose two sides are only losing
+together is still flagged, as a whole (losing()). Moneylines and spreads have no Over or Under and stay one row. The rows
+in view()'s "markets" stay whole, with the sides inside ("sides"): the alert rules below count both sides together.
+
 Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
 play in all three, so the ROI is the total units over the total graded plays.
 
@@ -45,6 +50,7 @@ ALERT_TRACKERS = ("Stale lines",) + LIVE_TRACKERS  # the trackers that send Disc
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
 ORDER = {"losing": 0, "ahead": 1, "beating": 2, "early": 3}
+SIDES = ("Over", "Under")  # a market with these is listed by side (Thomas, 2026-12-30)
 
 
 def _f(v):
@@ -74,12 +80,35 @@ def stats(xs):
 
 
 def market(tracker, name, plays, tab, close):
-    """One scorecard row. plays: [(CLV in % or None, profit in units or None while not graded)]. Units are kept to 6
-    places (the page shows 2) so that combined() adds up to the same total as each tracker's own tab."""
-    g = [p for _, p in plays if p is not None]
-    return {"tracker": tracker, "market": name, "tab": tab, "close": close, "plays": len(plays),
-            "graded": len(g), "units": round(sum(g), 6), "roi": round(100 * sum(g) / len(g), 1) if g else None,
-            "clv": stats([c for c, _ in plays])}
+    """One scorecard row. plays: [(CLV in % or None, profit in units or None while not graded, the side taken if any)].
+    Units are kept to 6 places (the page shows 2) so that combined() adds up to the same total as each tracker's own tab.
+    sides: the same numbers for the Overs and for the Unders, both always there once one has a play, plus the plays with
+    no side on them, if any, so the sides add up to the row. Empty in a market without Overs and Unders."""
+    def nums(ps):
+        g = [p[1] for p in ps if p[1] is not None]
+        return {"plays": len(ps), "graded": len(g), "units": round(sum(g), 6),
+                "roi": round(100 * sum(g) / len(g), 1) if g else None, "clv": stats([p[0] for p in ps])}
+    by = {s: [] for s in SIDES + (None,)}
+    for p in plays:
+        by[p[2] if len(p) > 2 and p[2] in SIDES else None].append(p)
+    two = any(by[s] for s in SIDES)
+    return {"tracker": tracker, "market": name, "tab": tab, "close": close, **nums(plays),
+            "sides": [dict(side=s, **nums(ps)) for s, ps in by.items() if s or ps] if two else []}
+
+
+def by_side(row):
+    """A row as the CLV tab lists it: one row a side, or the row itself in a market without Overs and Unders."""
+    return [dict(row, **s, sides=[]) for s in row["sides"]] or [row]
+
+
+def losing(rows):
+    """What is flagged as losing to the close: each side on its own plays, and a market as a whole when only its two sides
+    together are (each still under FLAG_N, say)."""
+    out = []
+    for r in rows:
+        out += ([x for x in by_side(r) if x["clv"]["status"] == "losing"]
+                or ([r] if r["clv"]["status"] == "losing" else []))
+    return out
 
 
 def _path(p):
@@ -96,7 +125,7 @@ def stale(now):
             continue
         k = (S.market_name(r), r["kind"])
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(k, []).append((S.play_clv(r), p))
+        groups.setdefault(k, []).append((S.play_clv(r), p, r["pick"]))
     return [market("Stale lines", name, v, "stale/log",
                    "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (name, kind), v in groups.items()]
 
@@ -111,7 +140,8 @@ def threes(now):
                 rows = list(csv.DictReader(f))
         except OSError:
             continue
-        plays = [(None if _f(r.get("clv")) is None else 100 * _f(r["clv"]), _f(r.get("pnl_best"))) for r in rows]
+        plays = [(None if _f(r.get("clv")) is None else 100 * _f(r["clv"]), _f(r.get("pnl_best")), r.get("side"))
+                 for r in rows]
         if plays:
             out.append(market("NBA 3PT model", f"3s, {label.lower()}", plays, "nba/threes", "no-vig close"))
     return out
@@ -132,7 +162,7 @@ def liveprops(now):
     for r in L.load_rows():
         by.setdefault(r.get("stat") or "", []).append(
             (None if _f(r.get("edge_5m")) is None or r.get("result") == "void" else 100 * _f(r["edge_5m"]),
-             _f(r.get("pl")) if r.get("result") in ("won", "lost") else None))
+             _f(r.get("pl")) if r.get("result") in ("won", "lost") else None, r.get("side")))
     return [market(L.TRACKER, L.market_name(s), plays, "nba/lprops", "Kalshi fair 5 min later")
             for s, plays in by.items()]
 
@@ -180,7 +210,7 @@ SOURCES = (("Stale lines", stale), ("NBA 3PT model", threes),
 
 
 def scorecard(now=None):
-    """Every market of every tracker, losing markets first, then the most plays with a close."""
+    """Every market of every tracker, losing markets (a side of them is enough) first, then the most plays with a close."""
     now = now or time.time()
     rows, errors = [], []
     for name, fn in SOURCES:
@@ -188,7 +218,7 @@ def scorecard(now=None):
             rows += fn(now)
         except Exception as e:  # one broken tracker must not hide the others
             errors.append(f"{name}: {type(e).__name__}: {e}")
-    rows.sort(key=lambda r: (r["clv"]["status"] != "losing", -r["clv"]["n"], r["tracker"], r["market"]))
+    rows.sort(key=lambda r: (not losing([r]), -r["clv"]["n"], r["tracker"], r["market"]))
     return rows, errors
 
 
@@ -302,7 +332,9 @@ def books_off():
 def view(now=None):
     now = now or time.time()
     rows, errors = scorecard(now)
-    count = {s: sum(r["clv"]["status"] == s for r in rows) for s in ORDER}
+    flagged = losing(rows)
+    count = {s: sum(x["clv"]["status"] == s for r in rows for x in by_side(r)) for s in ORDER}  # as listed, by side
+    count["losing"] = len(flagged)
     try:
         pm = polymarket(now)
     except Exception as e:
@@ -325,6 +357,9 @@ def view(now=None):
         k = (r["tracker"], r["market"])
         r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
                        "on" if k in listed else "ready" if k in ready_now else "off")
+        for s in r["sides"]:  # a side Thomas turned off is off, whatever its market is
+            gone = any(o["tracker"] == k[0] and o["market"] in (None, k[1]) and o["side"] in (None, s["side"]) for o in off)
+            s["alerts"] = "off" if r["alerts"] and gone else r["alerts"]
     try:  # the paper log (Thomas, 2026-12-29): beside the markets, in no total, and never up for alerts
         import paper_props
         paper = paper_props.view(now)
@@ -333,7 +368,7 @@ def view(now=None):
         errors.append(f"Paper log: {type(e).__name__}: {e}")
     import stale_lines as S
     return {"flag_n": FLAG_N, "paper": paper, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off, "books_off": boff,
-            "markets": rows, "count": count, "errors": errors,
+            "markets": rows, "losing": flagged, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
             "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE, "alerts": al}
 
@@ -349,7 +384,7 @@ if __name__ == "__main__":
         d = (d.get("alerts") or d) if isinstance(d, dict) else {}
         print(json.dumps(add_alerts(d.get("add") or [], arg("--to")), indent=2))
     else:
-        for r in scorecard()[0]:
-            c = r["clv"]
+        for r in [x for m in scorecard()[0] for x in by_side(m)]:
+            c, name = r["clv"], r["market"] + (f" {r['side']}s" if r.get("side") else "")
             mean = "" if c["mean"] is None else f"{c['mean']:+.2f}%"
-            print(f"{r['tracker']:20} {r['market']:28} {c['n']:5} {mean:>8} {c['status']}")
+            print(f"{r['tracker']:20} {name:28} {c['n']:5} {mean:>8} {c['status']}")

@@ -50,6 +50,7 @@ for k in range(30):
 i += 1; r = flag(i, "NBA", "player_points", "prop", -9.0, commence=LATER); rows[r["id"]] = r
 i += 1; r = flag(i, "NBA", "player_points", "prop", 50.0, result="void", profit=0.0); rows[r["id"]] = r  # sat: no CLV
 S.save_log(rows)
+first = rows
 
 # ---- NBA 3s: CLV stored as a fraction; the calibration version has no file yet
 with open(os.path.join(tmp, P.VARIANTS[0][3]), "w", newline="", encoding="utf-8") as f:
@@ -107,7 +108,72 @@ assert C.combined([])["roi"] is None and C.combined([])["units"] == 0
 odd = [C.market("Stale lines", f"m{k}", [(None, 10 / 11)], "stale/log", "") for k in range(7)]
 assert C.combined(odd)["units"] == round(70 / 11, 2) == 6.36, C.combined(odd)
 
+# ---- by side (Thomas, 2026-12-30): a market with Overs and Unders is listed as two rows, each on its own plays
+def mk(name, plays):
+    return C.market("Stale lines", name, plays, "stale/log", "")
+
+
+m = mk("NBA Points", [(2.0, 1.0, "Over")] * 120 + [(-1.0, -1.0, "Under")] * 100 + [(None, None, "Under")])
+o, u = C.by_side(m)
+assert (o["side"], o["plays"], o["graded"], o["units"], o["roi"], o["clv"]["mean"], o["clv"]["status"]) == (
+    "Over", 120, 120, 120.0, 100.0, 2.0, "beating"), o
+assert (u["side"], u["plays"], u["graded"], u["units"], u["clv"]["n"], u["clv"]["status"]) == ("Under", 101, 100, -100.0, 100, "losing"), u
+assert o["market"] == u["market"] == "NBA Points" and o["tab"] == "stale/log" and o["sides"] == []
+assert m["plays"] == 221 and m["units"] == 20.0 and m["clv"]["status"] == "beating"  # the whole market, for the alert rules
+assert [x["side"] for x in C.losing([m])] == ["Under"]                    # a losing side is flagged in a market that isn't
+one = mk("NHL Saves", [(1.0, None, "Under")])                             # no Over yet: both sides are listed all the same
+assert [(x["side"], x["plays"], x["clv"]["mean"], x["roi"]) for x in C.by_side(one)] == [("Over", 0, None, None), ("Under", 1, 1.0, None)]
+ml = mk("NBA Moneyline", [(-1.0, 1.0, "Home")] * 60 + [(-1.0, 1.0)] * 60)  # no Overs and Unders: one row, as before
+assert ml["sides"] == [] and C.by_side(ml) == [ml] == C.losing([ml])
+both = mk("NBA Total", [(-1.0, None, "Over")] * 60 + [(-1.0, None, "Under")] * 60)  # losing only when put together
+assert [x["clv"]["status"] for x in C.by_side(both)] == ["early", "early"] and C.losing([both]) == [both]
+odd = mk("NBA Assists", [(1.0, 1.0, "Over"), (1.0, 1.0, "")])              # a play with no side on it isn't lost
+assert [(x["side"], x["plays"]) for x in C.by_side(odd)] == [("Over", 1), ("Under", 0), (None, 1)]
+
+# view(): the sides come from each log's own column, add up to their market, and a side that is off alerts nothing
+rows, i = {}, 2000
+for pick, n, c, res, pl in (("Over", 100, 1.0, "win", 0.9), ("Under", 105, -0.5, "loss", -1)):
+    for k in range(n):
+        i += 1; r = dict(flag(i, "NBA", "player_points", "prop", c, result=res, profit=pl), pick=pick); rows[r["id"]] = r
+i += 1; r = flag(i, "NBA", "h2h", "game", 1.0); rows[r["id"]] = r
+S.save_log(rows)
+with open(LP.CSV, "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=LP.COLS); w.writeheader()
+    w.writerows([{"stat": "PTS", "side": "Over", "edge_5m": 0.05, "result": "won", "pl": 1.1},
+                 {"stat": "PTS", "side": "Under", "edge_5m": 0.02, "result": "lost", "pl": -1.0}])
+with open(os.path.join(tmp, P.VARIANTS[0][3]), "w", newline="", encoding="utf-8") as f:
+    w = csv.DictWriter(f, fieldnames=["date", "side", "clv", "pnl_best"]); w.writeheader()
+    w.writerows([{"date": "2026-12-12", "side": "Over", "clv": 0.04, "pnl_best": 1.2}])
+C.ALERTS = os.path.join(tmp, "alerts.json")
+with open(C.ALERTS, "w") as f:
+    json.dump({"markets": [{"tracker": "Stale lines", "market": "NBA Points", "added": "2026-12-15"}]}, f)
+S.SIDES_OFF = {("NBA Points", "Over"): "2026-12-16"}
+v = C.view(now=NOW)
+json.dumps(v)
+assert not v["errors"], v["errors"]
+T = {(r["market"], x.get("side")): x for r in v["markets"] for x in C.by_side(r)}
+assert set(T) == {("NBA Points", "Over"), ("NBA Points", "Under"), ("NBA Moneyline", None), ("In-game moneyline", None),
+                  ("In-game points", "Over"), ("In-game points", "Under"), ("3s, 25% model blend", "Over"),
+                  ("3s, 25% model blend", "Under")}, set(T)
+assert (T["NBA Points", "Over"]["clv"]["mean"], T["NBA Points", "Under"]["clv"]["mean"]) == (1.0, -0.5)
+assert (T["In-game points", "Over"]["units"], T["In-game points", "Under"]["units"]) == (1.1, -1.0)
+assert T["3s, 25% model blend", "Over"]["clv"]["mean"] == 4.0 and T["3s, 25% model blend", "Under"]["plays"] == 0
+for r in v["markets"]:
+    x = C.by_side(r)
+    assert sum(s["plays"] for s in x) == r["plays"] and sum(s["clv"]["n"] for s in x) == r["clv"]["n"], r
+    assert round(sum(s["units"] for s in x), 6) == r["units"], r
+whole = v["markets"][0]
+assert whole["market"] == "NBA Points" and whole["clv"]["n"] == 205 and whole["alerts"] == "on", whole  # a losing side leads
+assert (T["NBA Points", "Over"]["alerts"], T["NBA Points", "Under"]["alerts"]) == ("off", "on")
+assert T["In-game points", "Over"]["alerts"] == "off" and T["3s, 25% model blend", "Over"]["alerts"] is None
+assert [(x["market"], x["side"]) for x in v["losing"]] == [("NBA Points", "Under")] and v["alerts"]["losing"] == []
+assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": 6}, v["count"]
+assert v["with_close"] == 205 + 1 + 1 + 2 + 1
+page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()
+assert "M=W.flatMap(bySide)" in page and "(v.paper||[]).flatMap(bySide)" in page and "L=v.losing||[]" in page
+
 # the stale-lines tab carries the same CLV status per market
+S.save_log(first)
 sv = S.view(now=NOW)
 bm = {(x["sport"], x["market"]): x for x in sv["by_market"]}
 assert sv["by_market"][0]["market"] == "Moneyline" and bm[("NHL", "Moneyline")]["clv"]["status"] == "losing", sv["by_market"]
@@ -121,6 +187,6 @@ assert S.signal(vd)["clv"]["n"] == 2
 # one broken tracker doesn't hide the others
 F.load_rows = lambda: 1 / 0
 v = C.view(now=NOW)
-assert len(v["errors"]) == 1 and v["errors"][0].startswith("NBA live favourites") and len(v["markets"]) == len(M) - 1, v["errors"]
+assert len(v["errors"]) == 1 and v["errors"][0].startswith("NBA live favourites") and len(v["markets"]) == 5, v["errors"]
 assert v["combined"]["missing"] == ["NBA live favourites"] and v["combined"]["units"] == 6.1, v["combined"]  # named, not hidden
 print("ALL OK")
