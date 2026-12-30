@@ -93,7 +93,7 @@ lp = M[("NBA live props", "In-game points")]
 assert lp["plays"] == 2 and lp["clv"]["n"] == 1 and lp["clv"]["mean"] == 5.0 and lp["graded"] == 2 and lp["units"] == 0.1, lp
 assert lp["tab"] == "nba/lprops" and M[("NBA live props", "In-game rebounds")]["clv"]["n"] == 0
 assert not any(m["tracker"] == "NBA spread fade" for m in v["markets"])  # removed (Thomas, 2026-12-18)
-assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": len(v["markets"]) - 2}, v["count"]
+assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": sum(len(C.by_side(m)) for m in v["markets"]) - 2}, v["count"]
 assert v["with_close"] == 120 + 110 + 30 + 2 + 1 + 1 and v["flag_n"] == 100
 
 # combined P/L (Thomas, 2026-12-21): stale lines + live favourites + live props, 1u a play, so ROI = units / graded;
@@ -123,19 +123,38 @@ assert m["plays"] == 221 and m["units"] == 20.0 and m["clv"]["status"] == "beati
 assert [x["side"] for x in C.losing([m])] == ["Under"]                    # a losing side is flagged in a market that isn't
 one = mk("NHL Saves", [(1.0, None, "Under")])                             # no Over yet: both sides are listed all the same
 assert [(x["side"], x["plays"], x["clv"]["mean"], x["roi"]) for x in C.by_side(one)] == [("Over", 0, None, None), ("Under", 1, 1.0, None)]
-ml = mk("NBA Moneyline", [(-1.0, 1.0, "Home")] * 60 + [(-1.0, 1.0)] * 60)  # no Overs and Unders: one row, as before
+ml = mk("In-game moneyline", [(-1.0, 1.0, "Home")] * 60 + [(-1.0, 1.0)] * 60)  # no sides (the live favourites): one row
 assert ml["sides"] == [] and C.by_side(ml) == [ml] == C.losing([ml])
 both = mk("NBA Total", [(-1.0, None, "Over")] * 60 + [(-1.0, None, "Under")] * 60)  # losing only when put together
 assert [x["clv"]["status"] for x in C.by_side(both)] == ["early", "early"] and C.losing([both]) == [both]
 odd = mk("NBA Assists", [(1.0, 1.0, "Over"), (1.0, 1.0, "")])              # a play with no side on it isn't lost
 assert [(x["side"], x["plays"]) for x in C.by_side(odd)] == [("Over", 1), ("Under", 0), (None, 1)]
 
+# moneylines and spreads: favourites and underdogs (Thomas, 2026-12-30)
+def ts(market="h2h", kind="game", **k):
+    return C.team_side(dict(flag(1, "NBA", market, kind, 1.0), **k))
+
+
+assert [ts("spreads", point=p, fair=f) for p, f in (("-3.5", 0.4), ("3.5", 0.6), (-1.5, ""), (7, ""))] == [
+    "Favourite", "Underdog", "Favourite", "Underdog"]                      # by the number, whatever the price
+assert [ts("alternate_spreads", point=p, fair=0.5) for p in ("-10.5", "2.5")] == ["Favourite", "Underdog"]
+assert [ts("spreads", point=p, fair=f) for p, f in (("0.0", 0.52), (0, 0.48))] == ["Favourite", "Underdog"]  # pick'em
+assert [ts(fair=f) for f in ("0.5", 0.62, 0.499, "")] == ["Favourite", "Favourite", "Underdog", None]
+soccer = {"sport": "Eredivisie", "sport_key": "soccer_netherlands_eredivisie"}
+assert [ts(fair=f, **soccer) for f in (0.45, 0.37, 0.36)] == ["Favourite", "Favourite", "Underdog"]
+assert ts(fair=0.28, pick="Draw", **soccer) == "Draw"
+assert ts("totals", pick="Over") is None and ts("player_points", "prop") is None  # not on a team
+m = mk("NBA Moneyline", [(1.0, 1.0, "Underdog")] * 3)
+assert [(x["side"], x["plays"]) for x in C.by_side(m)] == [("Favourite", 0), ("Underdog", 3)]  # no draw row where none is
+m = mk("Eredivisie Moneyline", [(1.0, 1.0, "Draw"), (1.0, 1.0, "Favourite")])
+assert [(x["side"], x["plays"]) for x in C.by_side(m)] == [("Favourite", 1), ("Underdog", 0), ("Draw", 1)]
+
 # view(): the sides come from each log's own column, add up to their market, and a side that is off alerts nothing
 rows, i = {}, 2000
 for pick, n, c, res, pl in (("Over", 100, 1.0, "win", 0.9), ("Under", 105, -0.5, "loss", -1)):
     for k in range(n):
         i += 1; r = dict(flag(i, "NBA", "player_points", "prop", c, result=res, profit=pl), pick=pick); rows[r["id"]] = r
-i += 1; r = flag(i, "NBA", "h2h", "game", 1.0); rows[r["id"]] = r
+i += 1; r = dict(flag(i, "NBA", "h2h", "game", 1.0), fair=0.3); rows[r["id"]] = r
 S.save_log(rows)
 with open(LP.CSV, "w", newline="", encoding="utf-8") as f:
     w = csv.DictWriter(f, fieldnames=LP.COLS); w.writeheader()
@@ -152,7 +171,8 @@ v = C.view(now=NOW)
 json.dumps(v)
 assert not v["errors"], v["errors"]
 T = {(r["market"], x.get("side")): x for r in v["markets"] for x in C.by_side(r)}
-assert set(T) == {("NBA Points", "Over"), ("NBA Points", "Under"), ("NBA Moneyline", None), ("In-game moneyline", None),
+assert set(T) == {("NBA Points", "Over"), ("NBA Points", "Under"), ("NBA Moneyline", "Favourite"),
+                  ("NBA Moneyline", "Underdog"), ("In-game moneyline", None),
                   ("In-game points", "Over"), ("In-game points", "Under"), ("3s, 25% model blend", "Over"),
                   ("3s, 25% model blend", "Under")}, set(T)
 assert (T["NBA Points", "Over"]["clv"]["mean"], T["NBA Points", "Under"]["clv"]["mean"]) == (1.0, -0.5)
@@ -167,7 +187,8 @@ assert whole["market"] == "NBA Points" and whole["clv"]["n"] == 205 and whole["a
 assert (T["NBA Points", "Over"]["alerts"], T["NBA Points", "Under"]["alerts"]) == ("off", "on")
 assert T["In-game points", "Over"]["alerts"] == "off" and T["3s, 25% model blend", "Over"]["alerts"] is None
 assert [(x["market"], x["side"]) for x in v["losing"]] == [("NBA Points", "Under")] and v["alerts"]["losing"] == []
-assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": 6}, v["count"]
+assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": 7}, v["count"]
+assert T["NBA Moneyline", "Underdog"]["plays"] == 1 and T["NBA Moneyline", "Favourite"]["plays"] == 0
 assert v["with_close"] == 205 + 1 + 1 + 2 + 1
 page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()
 assert "M=W.flatMap(bySide)" in page and "(v.paper||[]).flatMap(bySide)" in page and "L=v.losing||[]" in page

@@ -17,8 +17,10 @@ total: their plays are in stale_lines.OFF_CSV.
 
 By side (Thomas, 2026-12-30): a market with Overs and Unders is listed as two rows, one a side, each with its own CLV,
 units, ROI and status (by_side()). So each side is flagged on its own plays, and a market whose two sides are only losing
-together is still flagged, as a whole (losing()). Moneylines and spreads have no Over or Under and stay one row. The rows
-in view()'s "markets" stay whole, with the sides inside ("sides"): the alert rules below count both sides together.
+together is still flagged, as a whole (losing()). Moneylines and spreads are split into Favourites and Underdogs the same
+way (team_side()), with a soccer market's Draws on a row of their own once it has one; the live favourites are favourites
+by their rule and stay one row. The rows in view()'s "markets" stay whole, with the sides inside ("sides"): the alert
+rules below count both sides together.
 
 Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
 play in all three, so the ROI is the total units over the total graded plays.
@@ -50,7 +52,9 @@ ALERT_TRACKERS = ("Stale lines",) + LIVE_TRACKERS  # the trackers that send Disc
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
 ORDER = {"losing": 0, "ahead": 1, "beating": 2, "early": 3}
-SIDES = ("Over", "Under")  # a market with these is listed by side (Thomas, 2026-12-30)
+# a market with plays on one of these is listed by side (Thomas, 2026-12-30); "Draw" has a row only once it has a play
+SIDES = (("Over", "Under"), ("Favourite", "Underdog", "Draw"))
+SOCCER_EVEN = 0.37  # a team's fair chance in an even soccer game: half of what a typical draw (26%) leaves
 
 
 def _f(v):
@@ -82,22 +86,23 @@ def stats(xs):
 def market(tracker, name, plays, tab, close):
     """One scorecard row. plays: [(CLV in % or None, profit in units or None while not graded, the side taken if any)].
     Units are kept to 6 places (the page shows 2) so that combined() adds up to the same total as each tracker's own tab.
-    sides: the same numbers for the Overs and for the Unders, both always there once one has a play, plus the plays with
-    no side on them, if any, so the sides add up to the row. Empty in a market without Overs and Unders."""
+    sides: the same numbers for each side (SIDES), both always there once one has a play, plus the plays with no side on
+    them, if any, so the sides add up to the row. Empty in a market without sides."""
     def nums(ps):
         g = [p[1] for p in ps if p[1] is not None]
         return {"plays": len(ps), "graded": len(g), "units": round(sum(g), 6),
                 "roi": round(100 * sum(g) / len(g), 1) if g else None, "clv": stats([p[0] for p in ps])}
-    by = {s: [] for s in SIDES + (None,)}
+    by, known = {}, {s for g in SIDES for s in g}
     for p in plays:
-        by[p[2] if len(p) > 2 and p[2] in SIDES else None].append(p)
-    two = any(by[s] for s in SIDES)
+        by.setdefault(p[2] if len(p) > 2 and p[2] in known else None, []).append(p)
+    order = [s for g in SIDES if by.keys() & set(g) for s in g if s != "Draw" or s in by]
+    order += [None] if order and None in by else []
     return {"tracker": tracker, "market": name, "tab": tab, "close": close, **nums(plays),
-            "sides": [dict(side=s, **nums(ps)) for s, ps in by.items() if s or ps] if two else []}
+            "sides": [dict(side=s, **nums(by.get(s, []))) for s in order]}
 
 
 def by_side(row):
-    """A row as the CLV tab lists it: one row a side, or the row itself in a market without Overs and Unders."""
+    """A row as the CLV tab lists it: one row a side, or the row itself in a market without sides."""
     return [dict(row, **s, sides=[]) for s in row["sides"]] or [row]
 
 
@@ -116,6 +121,22 @@ def _path(p):
         sys.path.insert(0, p)
 
 
+def team_side(r):
+    """The side of a stale-line play on a team: a spread by its number (laying points or getting them, on an alternate line
+    too), a moneyline or a pick'em by the sharp book's fair chance when the play was logged. The log has no price for the
+    other team, so in soccer, where a favourite can be under 50%, the line is SOCCER_EVEN: a rough one, but it can only be
+    wrong in a nearly even game. None for a play that isn't on a team."""
+    if r["kind"] != "game" or r["pick"] in SIDES[0]:
+        return None
+    if r["pick"] == "Draw":
+        return "Draw"
+    pt, f = _f(r.get("point")), _f(r.get("fair"))
+    if pt:
+        return "Favourite" if pt < 0 else "Underdog"
+    even = SOCCER_EVEN if (r.get("sport_key") or "").startswith("soccer") else 0.5
+    return None if f is None else "Favourite" if f >= even else "Underdog"
+
+
 # ---------------------------------------------------------------- sources
 def stale(now):
     import stale_lines as S
@@ -125,7 +146,7 @@ def stale(now):
             continue
         k = (S.market_name(r), r["kind"])
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(k, []).append((S.play_clv(r), p, r["pick"]))
+        groups.setdefault(k, []).append((S.play_clv(r), p, team_side(r) or r["pick"]))
     return [market("Stale lines", name, v, "stale/log",
                    "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (name, kind), v in groups.items()]
 
@@ -367,7 +388,7 @@ def view(now=None):
         paper = []
         errors.append(f"Paper log: {type(e).__name__}: {e}")
     import stale_lines as S
-    return {"flag_n": FLAG_N, "paper": paper, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off, "books_off": boff,
+    return {"flag_n": FLAG_N, "soccer_even": SOCCER_EVEN, "paper": paper, "live_trackers": list(LIVE_TRACKERS), "live_channel": lc, "sides_off": off, "books_off": boff,
             "markets": rows, "losing": flagged, "count": count, "errors": errors,
             "with_close": sum(r["clv"]["n"] for r in rows), "plays": sum(r["plays"] for r in rows),
             "combined": combined(rows, errors), "polymarket": pm, "polymarket_since": S.WATCH_SINCE, "alerts": al}
