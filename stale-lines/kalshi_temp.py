@@ -54,7 +54,7 @@ STATIONS = {"EBBR": (50.9014, 4.4844, "Brussels"), "EDDB": (52.3667, 13.5033, "B
 PACE = {"kalshi": 1.0, "om": 1.0, "aw": 1.5}  # seconds between calls, per site
 FC_EVERY, FC_MAX_AGE = 1800, 6 * 3600
 OBS_EVERY, OBS_FULL_EVERY, OBS_HOURS, OBS_KEEP = 240, 6 * 3600, 36, 60 * 3600
-OBS_BATCH, OBS_ROWS = 3, 400  # the METAR feed answers 400 rows at most: 3 stations x 36 h fits
+OBS_BATCH = 3  # stations a call: the METAR feed answers 400 rows at most, 3 stations x 36 h fits
 OBS_GRACE, OBS_MAX_AGE, GAP_MAX = 2 * 3600, 100 * 60, 3.1 * 3600
 NOWCAST_WINDOW, FADE = 2 * 3600, 6 * 3600.0
 # base sigma (degrees C) of what is still to come, by hours until the forecast extreme: calibration, REPORT.md
@@ -110,10 +110,13 @@ def kget(path):
 
 
 def num(v, d=0.0):
+    """v as a number, or d when it isn't a finite one: a settled value of "nan" in the learning file would stop every
+    later price, each cycle, until someone took it out by hand (self-audit 2026-12-30)."""
     try:
-        return float(v) if v not in ("", None) else d
-    except (TypeError, ValueError):
+        x = float(v) if v not in ("", None) else d
+    except (TypeError, ValueError, OverflowError):
         return d
+    return x if x is None or math.isfinite(x) else d
 
 
 def markets(tickers):
@@ -121,29 +124,14 @@ def markets(tickers):
     out, tk = {}, sorted(set(tickers))
     for i in range(0, len(tk), 50):
         d = kget("/markets?limit=100&tickers=" + ",".join(urllib.parse.quote(t) for t in tk[i:i + 50]))
-        for m in (d or {}).get("markets") or []:
-            out[m["ticker"]] = m
+        out.update((m["ticker"], m) for m in S.dicts((d or {}).get("markets")) if isinstance(m.get("ticker"), str))
     return out
 
 
 def open_events(series):
     """Open events of a series with their markets, or None if the listing can't be read."""
     d = kget(f"/events?series_ticker={urllib.parse.quote(series)}&status=open&with_nested_markets=true&limit=200")
-    return None if d is None else d.get("events") or []
-
-
-def trades_since(ticker, t_from, t_to):
-    out, cur = [], ""
-    for _ in range(20):
-        d = kget(f"/markets/trades?ticker={urllib.parse.quote(ticker)}&limit=1000&min_ts={int(t_from)}"
-                 f"&max_ts={int(t_to) + 1}" + (f"&cursor={urllib.parse.quote(cur)}" if cur else ""))
-        if d is None:
-            return None
-        out += d.get("trades") or []
-        cur = d.get("cursor")
-        if not cur or not d.get("trades"):
-            break
-    return out
+    return None if d is None else S.dicts(d.get("events"))
 
 
 def book(ticker):
@@ -285,6 +273,8 @@ def parse_event(ms):
         b = band(m)
         if b is None:
             return None
+        if not S.plain(m["ticker"]):
+            raise ValueError("a market's ticker isn't text")
         bands.append((m["ticker"], b[0], b[1]))
     bands.sort(key=lambda b: (b[1] is not None, b[1] or 0))
     if bands[0][1] is not None or bands[-1][2] is not None or any(b[2] is None for b in bands[:-1]) \
@@ -525,7 +515,9 @@ def save_events(st):
 
 
 def discover(st, now):
-    """Open events of every series into st["events"]; an event that doesn't parse as a ladder is counted, not used."""
+    """Open events of every series into st["events"]; an event that doesn't parse as a ladder is counted, not used. One
+    that won't read at all is left out the same way, with a line in the log: it used to stop the pricing of every city,
+    each cycle, for as long as Kalshi listed it (self-audit 2026-12-30)."""
     bad = 0
     for s in series_list():
         evs = open_events(s)
@@ -533,9 +525,13 @@ def discover(st, now):
             continue
         for x in evs:
             et = x.get("event_ticker")
-            if not et or et in st["events"]:
+            if not et or not isinstance(et, str) or et in st["events"]:
                 continue
-            e = parse_event(x.get("markets"))
+            try:
+                e = parse_event(x.get("markets"))
+            except Exception as ex:
+                e = None
+                S.log(f"kalshi temp: event {str(et)[:60]!r} left out, {type(ex).__name__}: {str(ex)[:200]}")
             if not e or e["unit"] != "C":
                 bad += 1
                 continue
@@ -593,7 +589,7 @@ def price_events(now):
     skips, priced = {}, 0
     for et, e in sorted(live.items(), key=lambda x: (x[1]["close"], x[0])):
         tks = [b[0] for b in e["bands"]]
-        if now >= e["close"] or any((mk.get(tk) or {}).get("status") in CLOSED for tk in tks):
+        if now >= e["close"] or any(str((mk.get(tk) or {}).get("status")) in CLOSED for tk in tks):
             e["closed"] = True
             continue
         f = fair({"station": e["station"], "kind": e["kind"], "unit": e["unit"], "t0": e["t0"], "t1": e["t1"],

@@ -101,4 +101,21 @@ def scores(path, **p):
 S.get = scores
 assert S.grade(g, now=S.ts("2026-12-20T12:00:00Z")) == 5
 assert [g[k].get("result") for k in "abcdef"] == ["loss", "win", "win", "win", None, "win"], g
+
+# a total needs both teams' scores, like every other bet (self-audit 2026-12-30): one team's points would grade every Over
+# a loss, for good. The play waits, is graded once both are there, and doesn't wait for ever.
+NCAAF = "americanfootball_ncaaf"
+two = [{"name": "Home U", "score": "31"}, {"name": "Away St", "score": "20"}]
+t = dict(base, sport="NCAAF", sport_key=NCAAF, event_id="c1", player="", point="44.5", price="-110")
+tot = lambda: {k: dict(t, id=k, market=m, pick=p) for k, m, p in (("o", "totals", "Over"), ("u", "totals", "Under"),
+                                                                 ("a", "alternate_totals", "Under"))}
+rows, noon = tot(), S.ts("2026-12-20T12:00:00Z")
+for sc in (two[:1], two[1:], [two[0], two[0]], [], None):
+    S.get = lambda path, **p: [{"id": "c1", "completed": True, "scores": sc}]
+    assert S.grade(rows, now=noon) == 0 and not any(r.get("result") for r in rows.values()), (sc, rows)
+S.get = lambda path, **p: [{"id": "c1", "completed": True, "scores": two}]
+assert S.grade(rows, now=noon) == 3 and [(rows[k]["result"], rows[k]["actual"]) for k in "oua"] == [
+    ("win", 51.0), ("loss", 51.0), ("loss", 51.0)], rows
+S.get, rows = lambda path, **p: [{"id": "c1", "completed": True, "scores": two[:1]}], tot()
+assert S.grade(rows, now=S.ts(t["commence"]) + S.GIVE_UP + 60) == 3 and {r["result"] for r in rows.values()} == {"no result"}
 print("ok")

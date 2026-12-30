@@ -1148,7 +1148,7 @@ def grade(rows, now=None, sport_scores=None):
                                                      and min(sc.values()) < max(sc.values())):
                     sc = {}  # not a set score (or a retirement): no result rather than a guess
                 if r["market"] in ("totals", "alternate_totals"):
-                    actual = sum(sc.values()) if sc else None
+                    actual = sum(sc.values()) if len(sc) == 2 else None  # one team's score is no total
                 elif r["market"] in TEAM_MARKETS:
                     actual = sc.get(r["player"]) if len(sc) == 2 else None
                 elif r["pick"] == "Draw" and len(sc) == 2:

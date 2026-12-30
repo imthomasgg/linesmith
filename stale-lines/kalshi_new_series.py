@@ -188,12 +188,12 @@ def check_markets(r, now):
     d = T.kget(f"/markets?limit=200&series_ticker={urllib.parse.quote(r['ticker'])}")
     if d is None:
         return False
-    ms = d.get("markets") or []
+    ms = S.dicts(d.get("markets"))
     live = [m for m in ms if m.get("status") == "active"]
     opens = sorted(m["open_time"] for m in ms if m.get("open_time"))
-    r.update(markets=len(ms), open_markets=len(live), first_open=opens[0] if opens else "", checked_at=S.iso(now))
     if r.get("model") == "ladder check" and live and not r.get("ladder"):
         r["ladder"] = ladder_check(r["ticker"])
+    r.update(markets=len(ms), open_markets=len(live), first_open=tidy(opens[0]) if opens else "", checked_at=S.iso(now))
     return True
 
 
@@ -203,7 +203,7 @@ def ladder_check(series):
     evs = T.open_events(series) or []
     out, gap = [], False
     for e in evs[:20]:
-        ms = [m for m in e.get("markets") or [] if m.get("status") == "active"]
+        ms = [m for m in S.dicts(e.get("markets")) if m.get("status") == "active"]
         if not e.get("mutually_exclusive") or len(ms) < 2:
             continue
         asks = sum(num(m.get("yes_ask_dollars")) or 1.0 for m in ms)
@@ -262,7 +262,11 @@ def watch(now):
         due = not r.get("checked_at") or (not num(r.get("open_markets")) and age < RECHECK_DAYS * 86400
                                            and now - S.ts(r["checked_at"]) >= 86400)
         if due and num(r.get("lead")) and n < MARKET_CHECKS:
-            n += check_markets(r, now)
+            try:
+                n += check_markets(r, now)
+            except Exception as e:  # its markets won't read: asked again at the next watch, and the other new series are
+                n += 1              # still found and saved (self-audit 2026-12-30)
+                S.log(f"kalshi new series: the markets of {r['ticker']} won't read, {type(e).__name__}: {str(e)[:200]}")
     st.update(seen=sorted(seen), contracts=sorted(contracts), last_watch=now)
     if first:
         st["baseline"] = S.iso(now)

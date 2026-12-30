@@ -183,6 +183,35 @@ assert "KXBADCAT" not in W.load_state()["seen"]             # looked at again ne
 del SERIES_ALL[-len(bad):]
 W.save(keep)
 
+# a new series whose own markets won't read (self-audit 2026-12-30): it and the one next to it are still found and saved, and
+# its markets are asked for again an hour later. It used to end the watch before the save, every hour.
+real_log, said = S.log, []
+S.log = said.append
+pair = [ser("KXZNULL", "Null markets", "Economics", "daily", "Z1.pdf"), ser("KXAGOOD", "Good one", "Economics", "daily", "Z2.pdf")]
+fine = [{"status": "active", "open_time": "2026-12-19T20:30:00Z"}]
+MARKETS["KXAGOOD"] = fine
+SERIES_ALL += pair
+for ms, evs in (([None, "x"] + fine, [None]), (fine, [{"mutually_exclusive": True, "markets": [None, "x"]}])):  # odd entries: skipped
+    MARKETS["KXZNULL"], EVENTS["KXZNULL"] = ms, evs
+    assert W.check_markets(dict(ticker="KXZNULL", model="ladder check"), NOW[0]) is True, ms
+d = dict(ticker="KXZNULL", model="")                        # half an emoji in a time: kept out of the log, which couldn't be saved
+MARKETS["KXZNULL"] = [{"status": "active", "open_time": "2026\ud83d"}]
+assert W.check_markets(d, NOW[0]) and d["first_open"] == "2026"
+MARKETS["KXZNULL"] = [{"status": "active", "open_time": 5}] + fine                                              # won't read
+NOW[0] += 3600
+W.run()
+got = W.load()
+assert set(got) - set(keep) == {"KXZNULL", "KXAGOOD"} and W.STATE["error"] is None, (set(got) - set(keep), W.STATE)
+assert got["KXAGOOD"]["checked_at"] and not got["KXZNULL"]["checked_at"] and {"KXZNULL", "KXAGOOD"} <= set(W.load_state()["seen"])
+assert [x for x in said if "the markets of KXZNULL won't read" in x], said
+MARKETS["KXZNULL"] = fine
+NOW[0] += 3600
+W.run()
+assert W.load()["KXZNULL"]["checked_at"] == iso(NOW[0]) and W.load()["KXZNULL"]["markets"] == "1"
+S.log = real_log
+del SERIES_ALL[-2:]
+W.save(keep)
+
 
 def boom(now):
     raise ValueError("watch down")
