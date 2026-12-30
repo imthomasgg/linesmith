@@ -179,20 +179,25 @@ def start():
 # ---------------------------------------------------------------- the CLV tab
 def view(now=None):
     """One row per paper book and per combo, shaped like clv.market(), for games that have started. extra: the plays the
-    main log never had, so ones the recommended books didn't show. A combo row counts a play once, at the first book."""
+    main log never had, so ones the recommended books didn't show. A combo row counts a play once, at the first book.
+    The page lists each row by side (clv.by_side()); the bar is still judged on both sides together."""
     import clv
     now = now or time.time()
     done = sorted((r for r in load().values() if S.ts(r["commence"]) <= now), key=lambda r: r["first_seen"])
     ours = {S.play(r) for r in S.load_log().values()}
     pl = lambda r: clv._f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
 
-    def row(name, rs, extra=None):
-        return dict(clv.market("Paper", name, [(S.play_clv(r), pl(r)) for r in rs], "clv", "FanDuel devigged"), extra=extra)
+    def row(name, rs, book=False):
+        new = lambda rs: sum(S.play(r) not in ours for r in rs) if book else None
+        m = dict(clv.market("Paper", name, [(S.play_clv(r), pl(r), r["pick"]) for r in rs], "clv", "FanDuel devigged"),
+                 extra=new(rs))
+        for s in m["sides"]:
+            s["extra"] = new([r for r in rs if r["pick"] == s["side"]])
+        return m
 
     out = []
     for b in S.PAPER_BOOKS:
-        rs = [r for r in done if r["book"] == b and r["market"] not in COMBO_NAMES]
-        out.append(row(S.NAMES.get(b, b), rs, sum(S.play(r) not in ours for r in rs)))
+        out.append(row(S.NAMES.get(b, b), [r for r in done if r["book"] == b and r["market"] not in COMBO_NAMES], True))
     for m, name in COMBO_NAMES.items():
         first = {}
         for r in done:

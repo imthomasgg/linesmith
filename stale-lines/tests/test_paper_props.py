@@ -160,6 +160,10 @@ v = {r["market"]: r for r in P.view(S.ts(START) + 5 * 3600)}
 assert list(v) == ["BetRivers", "theScore Bet", "NBA Pts+Ast", "NBA Pts+Reb", "NBA Reb+Ast"], list(v)
 assert v["BetRivers"]["plays"] == 2 and v["BetRivers"]["extra"] == 1         # B was at DraftKings too, in the main log
 assert v["BetRivers"]["clv"]["n"] == 1 and v["BetRivers"]["graded"] == 1     # the void counts in neither
+two = {s["side"]: (s["plays"], s["extra"]) for s in v["BetRivers"]["sides"]}  # the page lists each side (2026-12-30)
+assert set(two) == {"Over", "Under"} and sum(p for p, _ in two.values()) == 2 and sum(x for _, x in two.values()) == 1, two
+assert {s["extra"] for s in v["NBA Pts+Ast"]["sides"]} == {None}
+assert all(sum(s["plays"] for s in r["sides"]) == r["plays"] for r in v.values()), v
 assert v["NBA Pts+Ast"]["plays"] == 1 and v["NBA Pts+Ast"]["extra"] is None  # two books, one play
 full = C.view(S.ts(START) + 5 * 3600)
 assert len(full["paper"]) == 5 and not any("Paper log" in e for e in full["errors"]), full["errors"]
