@@ -78,9 +78,9 @@ clock = time.time
 
 
 # ---------------------------------------------------------------- public data (read-only GETs)
-def fetch(url, lane, timeout=40):
+def fetch(url, lane, timeout=40, back=3):
     """One GET, JSON back, None if it can't be read. Calls to one site keep PACE seconds apart across threads;
-    429 and 5xx are tried again."""
+    429 and 5xx are tried again, after back, 2 x back, ... seconds."""
     for i in range(4):
         with _PLOCK:
             slot = max(time.time(), _LAST.get(lane, 0.0) + PACE[lane])
@@ -96,7 +96,7 @@ def fetch(url, lane, timeout=40):
                 return json.loads(gzip.decompress(b) if (r.headers.get("Content-Encoding") or "").lower() == "gzip" else b)
         except urllib.error.HTTPError as e:
             if e.code == 429 or e.code >= 500:
-                time.sleep(3 * (i + 1)); continue
+                time.sleep(back * (i + 1)); continue
             if e.code != 404:
                 S.log(f"kalshi temp HTTP {e.code} {url.split('?')[0]}")
             return None
