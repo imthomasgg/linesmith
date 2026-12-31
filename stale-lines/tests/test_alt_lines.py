@@ -171,6 +171,16 @@ assert abs(float(one[r_h["id"]]["clv"]) - round(100 * (f * S.dec(110) - 1), 2)) 
 # ------------------------------------------------ budget: capped pace, short of credits
 S.STATUS.update(credits_month=S.ALT_CAP + 1, credits_window_h=S.ALT_CAP_HOURS)
 assert {j[3] for j in S.alt_jobs(NOW)} == {300}  # every 5 min only
+was = S.ALT_UNCAPPED  # the night Thomas asked for every minute whatever the pace: the last hour's 60 s again, then the cap
+assert was == ("2026-12-31T17:00:00Z", "2027-01-01T08:00:00Z")  # Dec 31, noon to 3 AM Eastern
+S.ALT_UNCAPPED = (S.iso(NOW - 60), S.iso(NOW + 60))
+assert {j[3] for j in S.alt_jobs(NOW)} == {60, 300} and S.alt_capped()
+S.STATUS["credits_left"] = S.CREDIT_FLOOR - 1
+assert not [j for j in S.fast_jobs(NOW) if j[0][0] == "alt"]  # still off when the key runs short
+S.STATUS["credits_left"] = None
+S.ALT_UNCAPPED = (S.iso(NOW - 60), S.iso(NOW))
+assert {j[3] for j in S.alt_jobs(NOW)} == {300}
+S.ALT_UNCAPPED = was
 S.STATUS.update(credits_month=10_329_943, credits_window_h=4.8)  # a one-off pull in a short window: not a pace yet
 assert {j[3] for j in S.alt_jobs(NOW)} == {60, 300}
 S.STATUS.update(credits_month=None, credits_window_h=None)

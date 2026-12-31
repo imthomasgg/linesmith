@@ -310,6 +310,9 @@ TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the 
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
 ALT_CAP_HOURS = 12   # ... once the pace is measured over at least this long (the credit floor still applies before)
+# ... except on the night of Dec 31, until 3 AM Eastern (Thomas, 2026-12-31: "Make alt lines refresh every minute tonight"):
+# two one-off backtests that night (309k credits) made the pace, and they are out of its 24 hours by then
+ALT_UNCAPPED = ("2026-12-31T17:00:00Z", "2027-01-01T08:00:00Z")
 _TL = threading.local()  # credits used by this thread's current poll; quick: the fast loop's thread (QUICK)
 CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] samples, account-wide
 METER = {"samples": None}
@@ -1626,7 +1629,7 @@ def alt_jobs(now, logged=()):
     main lines Pinnacle and a target book quote in the latest game-line pull (no Pinnacle main line: no fair price
     for its alternates either, so no credits spent on it). The switched-off markets are left out (pulled()). A sport whose
     main lines are all off (the NHL's, 2026-12-28) has no such pull to go by: every game on its free events list."""
-    jobs, hot_ok = [], not alt_capped()
+    jobs, hot_ok = [], ts(ALT_UNCAPPED[0]) <= now < ts(ALT_UNCAPPED[1]) or not alt_capped()
     for sk in ALT_SPORTS:
         sport = SPORTS.get(sk) or MORE.get(sk, (sk,))[0]
         mains = pulled(sport, GAME_MARKETS)
