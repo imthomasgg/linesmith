@@ -39,7 +39,8 @@ props = game(bk("fanduel", [ou(PTS, "A", 20.5, -110, -110), ou(PTS, "B", 10.5, -
              bk("novig", [ou(PTS, "A", 20.5, -102, -102), ou(PTS, "B", 10.5, -102, -102)]),
              bk("draftkings", [ou(PTS, "A", 20.5, -115, -105), ou(PTS, "B", 10.5, 110, -140)]),
              bk("betrivers", [ou(PTS, "A", 20.5, 115, -145), ou(PTS, "B", 10.5, 108, -140),
-                              ou(PTS, "C", 5.5, 120, -150)]),           # C: no second source, never a play
+                              ou(PTS, "C", 5.5, 120, -150)], NOW - 900),  # C: no second source, never a play. The feed reads
+             # BetRivers slowly: 15 minutes old is fine here, and no alert or main-log play at the four books (Thomas, 2026-12-30)
              bk("espnbet", [ou(PTS, "A", 20.5, 112, -140)]))
 combos = game(bk("fanduel", [ou(PA, "A", 25.5, -110, -110), ou("player_double_double", "A", 0.5, -110, -110)]),
               bk("novig", [ou(PA, "A", 25.5, -102, -102)]),
