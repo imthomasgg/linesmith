@@ -310,7 +310,8 @@ TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the 
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
 ALT_CAP_HOURS = 12   # ... once the pace is measured over at least this long (the credit floor still applies before)
-# ... except on the night of Dec 31, until 3 AM Eastern (Thomas, 2026-12-31: "Make alt lines refresh every minute tonight"):
+# ... except on the night of Dec 31, until 3 AM Eastern (Thomas, 2026-12-31: "Make alt lines refresh every minute tonight",
+# and for the paper log's NBA combos, which the same cap pauses: "Lift the pause"):
 # two one-off backtests that night (309k credits) made the pace, and they are out of its 24 hours by then
 ALT_UNCAPPED = ("2026-12-31T17:00:00Z", "2027-01-01T08:00:00Z")
 _TL = threading.local()  # credits used by this thread's current poll; quick: the fast loop's thread (QUICK)
@@ -1593,10 +1594,12 @@ def fast_jobs(now, logged=()):
     return jobs
 
 
-def alt_capped():
+def alt_capped(now=None):
     """True when the measured pace (every process on the key) is above ALT_CAP credits a month, measured over at least
     ALT_CAP_HOURS (a few hours that hold a one-off research pull read as a month's pace: 2026-12-17, 47.8k credits in
-    one hour of a 4.8-hour window read as 10.3M a month against a usual 3.6-5.9k an hour)."""
+    one hour of a 4.8-hour window read as 10.3M a month against a usual 3.6-5.9k an hour). Not within ALT_UNCAPPED."""
+    if ts(ALT_UNCAPPED[0]) <= (now or time.time()) < ts(ALT_UNCAPPED[1]):
+        return False
     m, h = STATUS.get("credits_month"), STATUS.get("credits_window_h")
     return m is not None and h is not None and h >= ALT_CAP_HOURS and m > ALT_CAP
 
@@ -1629,7 +1632,7 @@ def alt_jobs(now, logged=()):
     main lines Pinnacle and a target book quote in the latest game-line pull (no Pinnacle main line: no fair price
     for its alternates either, so no credits spent on it). The switched-off markets are left out (pulled()). A sport whose
     main lines are all off (the NHL's, 2026-12-28) has no such pull to go by: every game on its free events list."""
-    jobs, hot_ok = [], ts(ALT_UNCAPPED[0]) <= now < ts(ALT_UNCAPPED[1]) or not alt_capped()
+    jobs, hot_ok = [], not alt_capped(now)
     for sk in ALT_SPORTS:
         sport = SPORTS.get(sk) or MORE.get(sk, (sk,))[0]
         mains = pulled(sport, GAME_MARKETS)
