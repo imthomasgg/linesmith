@@ -130,6 +130,15 @@ for low in (dict(credits_left=S.CREDIT_FLOOR - 1), dict(credits_month=S.ALT_CAP 
     P.step(rows, NOW + 700)
     assert not calls and not S.PAPER, low                                    # the free half carries on
     S.STATUS.update(old)
+# but not on the night Thomas lifted that pause (Dec 31), as long as the key isn't running short
+was, S.ALT_UNCAPPED = S.ALT_UNCAPPED, (S.iso(NOW + 600), S.iso(NOW + 800))
+for left, at, pulls in ((None, 700, 1), (S.CREDIT_FLOOR - 1, 700, 0), (None, 800, 0)):
+    old = dict(S.STATUS); S.STATUS.update(credits_month=S.ALT_CAP + 1, credits_window_h=24, credits_left=left)
+    P.LAST.clear(); calls.clear()
+    P.step(rows, NOW + at)
+    assert len(calls) == pulls, (left, at, calls)
+    S.STATUS.update(old)
+S.ALT_UNCAPPED = was
 
 # ---------------------------------------------------------------- one event that won't read costs only itself
 S.PAPER.append(({"id": "bad"}, "NBA", {}, NOW + 800))

@@ -101,7 +101,7 @@ def see(rows, ev, sport, q, now, targets):
 
 def paused(now):
     """True while the combos aren't pulled: few credits left, or the key's measured pace is over ALT_CAP. Logged hourly."""
-    if not (S.saver() or S.alt_capped()):
+    if not (S.saver() or S.alt_capped(now)):
         return False
     if now - _t["paused"] >= 3600:
         _t["paused"] = now
