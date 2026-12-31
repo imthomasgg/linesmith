@@ -72,6 +72,13 @@ was, box = box, os.path.join(tmp, "backups2")
 os.mkdir(box)
 JAN1 = S.ts("2027-01-01T14:00:00Z")
 backup("2026-12-31", JAN1 - 28.75 * 3600, {LOGFILE: os.urandom(90000)})
+other = os.path.join(S.SCANS, "2026-12-30.jsonl.gz")                 # that archive had the scans in it: no copies apart yet
+open(other, "wb").write(b"s")
+os.utime(other, (JAN1 - 40 * 3600, JAN1 - 40 * 3600))
+assert S.backup_problem(JAN1 - 86400, box) is None
+backup("2027-01-01", JAN1 - 4.75 * 3600, good)
+assert S.backup_problem(JAN1, box) == "Last night's backup missed the saved live scans of 2026-12-30."
+os.remove(other)
 backup("2027-01-01", JAN1 - 4.75 * 3600, good)
 assert S.backup_problem(JAN1, box) is None
 backup("2027-01-02", JAN1 + 19.25 * 3600, {LOGFILE: os.urandom(5000)})

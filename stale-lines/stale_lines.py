@@ -1911,6 +1911,7 @@ def daily_payload(rows, day):
 
 BACKUPS = "/var/backups/linesmith"  # the nightly copy of the tracking data (deploy/backup.sh, 4:15 AM Eastern)
 SCANS = os.path.join(os.path.dirname(HERE), "Model", "tennis-longshots", "tracking", "nba_live_props_polls")  # copied apart
+LAST_WITH_SCANS = "tracking-2026-12-31.tgz"  # still held them, so it needs no copies apart, and the next is rightly far smaller
 BACKUP_MAX_AGE = 24 * 3600  # checked from 9 AM to noon: last night's is under 8 h old, the one before over 28 h
 
 
@@ -1934,8 +1935,7 @@ def backup_problem(now, folder=None, server=None):
         st = os.stat(path)
         if now - st.st_mtime > BACKUP_MAX_AGE:
             return f"No backup was made last night. The newest is from {et(st.st_mtime):%a %b %-d}."
-        # (the copy of Dec 31 was the last with the live scans in it, so the next one is rightly far smaller)
-        if len(have) > 1 and have[-2] != "tracking-2026-12-31.tgz" and st.st_size < size(os.path.join(folder, have[-2])) / 2:
+        if len(have) > 1 and have[-2] != LAST_WITH_SCANS and st.st_size < size(os.path.join(folder, have[-2])) / 2:
             return "Last night's backup is less than half the size of the one before."
         with gzip.open(path) as z:
             with tarfile.open(fileobj=z, mode="r|") as t:
@@ -1947,7 +1947,7 @@ def backup_problem(now, folder=None, server=None):
     if not sizes.get("stale-lines/tracking/stale_flags.csv"):
         return "Last night's backup doesn't have the play log in it."
     try:
-        for n in sorted(os.listdir(SCANS)) if os.path.isdir(SCANS) else []:
+        for n in sorted(os.listdir(SCANS)) if os.path.isdir(SCANS) and have[-1] != LAST_WITH_SCANS else []:
             p = os.path.join(SCANS, n)
             if n.endswith(".jsonl.gz") and os.path.getmtime(p) < st.st_mtime and size(os.path.join(folder, "live-scans", n)) < size(p):
                 return f"Last night's backup missed the saved live scans of {n[:10]}."
