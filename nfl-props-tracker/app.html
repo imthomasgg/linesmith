@@ -372,9 +372,9 @@ const IC={
 const ROUTES={
  nba:{label:'NBA',subs:[['threes','3PT model'],['live','Live favourites'],['lprops','Live props']]},
  stale:{label:'Stale Lines',subs:[['board','Live board'],['log','Logged'],['alerted','Alerted']]},
- kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series']]},
+ kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series'],['krew','Rewards']]},
  clv:{label:'CLV',subs:[['clv','By market']]}};
-const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',alerted:'Plays under today\'s rules',knew:'New series watch',clv:'Closing-line value by market'};
+const SUBTITLE={threes:'3-pointer model',live:'Live favourites',lprops:'Live player props',board:'Live board',log:'Logged stale lines',alerted:'Plays under today\'s rules',knew:'New series watch',krew:'Market making for rewards',clv:'Closing-line value by market'};
 let R=parseRoute();
 function parseRoute(){
  const h=(location.hash||'').replace('#','').split('/');
@@ -389,8 +389,8 @@ addEventListener('hashchange',()=>{R=parseRoute();chrome();render();refresh()});
 
 /* ---------------------------------------------------------------- data */
 /* the stale-line answer comes in two sizes: `stale` without the list of logged plays (97% of it), `slog` with it, for the Logged tab only */
-const EP={nba:'/api/nba',stale:'/api/stale?recent=0',slog:'/api/stale',kn:'/api/kalshi_new',alerted:'/api/alerted',clv:'/api/clv'};
-const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['slog'],knew:['kn'],alerted:['alerted'],clv:['clv']};
+const EP={nba:'/api/nba',stale:'/api/stale?recent=0',slog:'/api/stale',kn:'/api/kalshi_new',kr:'/api/kalshi_rewards',alerted:'/api/alerted',clv:'/api/clv'};
+const NEED={threes:['nba'],live:['nba'],lprops:['nba'],board:['stale'],log:['slog'],knew:['kn'],krew:['kr'],alerted:['alerted'],clv:['clv']};
 const D={},ERR={},AT={};let busy=0;
 async function get(k){try{const r=await fetch(EP[k],{cache:'no-store'});D[k]=safe(await r.json());ERR[k]=null;AT[k]=Date.now();if(k==='slog')D.stale=D.slog}catch(e){ERR[k]=String(e)}}
 async function refresh(force){
@@ -477,7 +477,7 @@ function meter(label,note,x,vd,target,showN){
 
 /* ---------------------------------------------------------------- chrome: nav, status */
 function counts(){const s=D.stale,n=D.nba;return{
- board:s&&s.board?s.board.length:null,log:s?s.logged:null,knew:D.kn&&D.kn.leads_week!=null?D.kn.leads_week:null,
+ board:s&&s.board?s.board.length:null,log:s?s.logged:null,knew:D.kn&&D.kn.leads_week!=null?D.kn.leads_week:null,krew:D.kr&&D.kr.quotes?D.kr.quotes.length:null,
  live:n&&n.open!=null?n.open:null,lprops:n&&n.live_props&&n.live_props.open!=null?n.live_props.open:null,alerted:D.alerted&&D.alerted.by?D.alerted.by[D.alerted.starts[0]].views.all.open:null,threes:null,
  clv:D.clv&&D.clv.count?D.clv.count.losing:null}}
 function chrome(){
@@ -497,6 +497,7 @@ function chrome(){
  $('sys').innerHTML=`<div class="cap" style="margin-bottom:2px">Systems</div>`+
   row('Stale scanner',s?(s.running?'on':'off'):'',s&&s.status?ago(s.status.last_poll):'–')+
   row('New-series watch',D.kn&&D.kn.state?(fresh(D.kn.state.last_run)?'on':'idle'):'',D.kn&&D.kn.state?ago(D.kn.state.last_run):'–')+
+  row('Kalshi rewards',D.kr&&D.kr.state?(fresh(D.kr.state.last_run)?'on':'idle'):'',D.kr&&D.kr.state?ago(D.kr.state.last_run):'–')+
   row('Live favourites',n?(n.running?'on':'off'):'',n?(n.running?'running':'stopped'):'–')+
   row('Live props',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'on':'off'):'',n&&n.live_props&&!n.live_props.error?(n.live_props.running?'running':'stopped'):'–')+
   row('3PT nightly',p&&!p.error?(p.running?'on':'idle'):'',p&&p.status&&p.status.finished?ago(p.status.finished):'–')+
@@ -518,7 +519,7 @@ function render(keep){
  try{el.innerHTML=VIEWS[R.sub]()}catch(e){el.innerHTML=empty('This view hit an error: '+esc(e.message));console.error(e)}
  if(keep){const d=q('details'),t=q('.tbl');if(d.length===op.length)d.forEach((x,i)=>{if(op[i])x.open=true});if(t.length===sc.length)t.forEach((x,i)=>{[x.scrollTop,x.scrollLeft]=sc[i]})}
  if(fid&&$(fid)&&$(fid)!==ae){const n=$(fid);n.focus();if(sel!=null&&n.setSelectionRange)n.setSelectionRange(sel,sel)}}
-const VIEWS={threes,live,lprops,board,log,knew,alerted,clv:clvv};
+const VIEWS={threes,live,lprops,board,log,knew,krew,alerted,clv:clvv};
 
 /* NBA: 3-pointers main lines */
 let P3V=localStorage.p3v||'blend25';
@@ -777,6 +778,36 @@ function knew(){
  return head+kbar(V,'trades')+kpis(K)
   +about(`Every hour this compares Kalshi's full series list with what it has already seen. A new series is logged with its settlement source and contract. It is flagged as a <b>lead</b> when it is not sports and either recurs (daily, weekly, hourly, monthly) or uses a contract Kalshi has not used before. Leads get a quick price check: temperature series go through the weather model (three public forecast models plus the airport's own readings, re-priced every ${R2.price_min||10} minutes, learning each station's bias from every settled day), other ladders get a sum-of-prices check, and the rest are leads to read by hand. <b>Paper taker rule:</b> on model-priced markets, when Kalshi's ask is ${ct(R2.take_edge)} or more under the model after the ${Math.round((R2.taker_fee||.07)*100)}% taker fee, it logs a paper buy of up to ${R2.qty||5} contracts at the price shown on the order book, once per market and side, held to settlement. New leads go out in one Discord digest a day, only on days that have one.<br>${kabout(V,'trades')}`)
   +`<h2>Leads <span class="cnt">${leads.length}</span></h2>`+ltab+other+`<h2>Paper entries <span class="cnt">${TK.length}</span> ${vbadge(V.state||'running')}</h2>`+takes+sizes}
+
+/* Kalshi: paper market making for the liquidity rewards (kalshi_rewards) */
+function krew(){
+ const v=D.kr;if(!v)return empty('Could not load the rewards test.');if(v.error)return empty(esc(v.error));
+ const V=v.verdict||{},T=v.totals||{},O=v.open||{},F=v.fills||{},st=v.state||{},Q=v.quotes||[],EV=v.events||[],RW=v.rows||[],Y=v.rules||{},CD=v.by_day||[],BC=v.by_category||[];
+ const d0=x=>E(x)?'–':'$'+Math.round(+x).toLocaleString(),px=x=>E(x)?'–':(+(100*x).toFixed(1))+'¢',rt=x=>E(x)?'–':usd(x)+' <span class="mute" style="font-size:.6em">a day</span>';
+ const run=/^running|^waiting/.test(V.state||'running'),band=E(V.lo)?'no 95% range yet':`95% range ${usd(V.lo)} to ${usd(V.hi)}`;
+ const head=lede(paper('Paper only · no real orders'),`<span>Rewarded Kalshi markets closing within ${Y.horizon_h||48} hours</span>`,st.last_run?`<span>Checked ${ago(st.last_run)}</span>`:'<span>Starting</span>',
+  v.status&&v.status!=='running'?`<span class="err">${esc(v.status)}</span>`:'',st.waiting?`<span class="mute">still reading ${st.waiting.toLocaleString()} closing times</span>`:'',st.error?`<span class="err">${esc(st.error)}</span>`:'');
+ const bar=`<div class="lede" style="margin-top:-6px">${vbadge(V.state||'running')}<span>A pass needs $${V.need_rate||3} or more a day per $1,000 at work, the whole 95% range above zero, ${V.need_n||40}+ settled events, and a profit that would survive one more $${V.spare||500} loss, at the final check on ${kday(V.checkpoint)}.</span></div>`
+  +((V.checks||[]).length?`<div class="note">Checks so far: ${V.checks.map(c=>`<b>${kday(c.date)}</b> ${esc(c.result)} <span class="mute">(${usd(c.net)} over ${c.n} events, z ${kz(c.z)})</span>`).join(' · ')}</div>`:'');
+ const K=[['Net so far',usd(T.settled_net),'rewards plus settled fills'],['Rewards earned',usd(T.rewards),`at this rate ${d0(v.earning_day)} a day`],['Trading result',usd(T.pnl),`${F.settled||0} of ${F.n||0} fills settled`],
+  ['Open positions',usd(O.value),O.fills?`${O.fills} fills, ${money(O.cost)} paid${O.unmarked?` · ${O.unmarked} without a price now`:''}`:'none'],
+  ['Per $1,000 at work',rt(V.rate),band],['Settled events',`${V.n||0} <span class="mute" style="font-size:.6em">/ ${V.need_n||40} min</span>`,V.n?`${V.losers} lost money · worst ${usd(V.worst)}`:'an event is one bet'],
+  ['Fills an hour later',cpc(F.after_1h),F.marked?`a contract against what we paid · ${F.marked} fills`:'no fills that old yet'],
+  run?['Next check',kday(V.next_check),`${V.next_check===V.checkpoint?'the final check':'interim · final '+kday(V.checkpoint)} · ${V.days_left??'–'} days`]:['Verdict',kday((V.checks||[]).slice(-1)[0]?.date||V.checkpoint),'decided']];
+ const mt=r=>`<div style="white-space:normal;min-width:200px;max-width:340px"><b>${esc(r.title||r.event)}</b><span class="t2">${esc(r.ticker||r.event)}</span></div>`;
+ const side=r=>`<b>${(r.side||'').toUpperCase()}</b>`,res=r=>r.result?badge(r.result,resCls(r.result)):badge('open','open');
+ const days=table([['Day',r=>`<b>${kday(r.day)}</b>`],['Rewards',r=>usd(r.rewards),'n'],['Settled fills',r=>usd(r.pnl),'n'],['Net',r=>usd(r.net),'n'],['Money at work',r=>d0(r.cap),'n','average over the day'],['Markets',r=>r.markets,'n']],CD,{empty:'The first day is still running.',h:'420px'});
+ const cats=table([['Category',r=>`<b>${esc(r.category||'Other')}</b>`],['Events',r=>r.events,'n'],['Rewards',r=>usd(r.rewards),'n'],['Contracts filled',r=>r.contracts.toLocaleString(),'n'],['Settled fills',r=>usd(r.pnl),'n'],['Net',r=>usd(r.net),'n'],['Open fills',r=>r.open,'n']],BC,{empty:'Nothing yet.'});
+ const qt=wide()?table([['Market',mt],['Bid',side],['Price',r=>px(r.price),'n'],['Contracts',r=>r.left,'n'],['Ahead of us',r=>r.ahead.toLocaleString(),'n','contracts in the queue before ours'],['Reward a day',r=>money(r.earn),'n'],['Closes',r=>`<span class="num mute">${md(r.close)}</span>`]],Q,{empty:'No bids resting right now.',h:'520px'})
+  :Q.length?`<div class="slips">${Q.slice(0,80).map(r=>slip({c:'open',meta:'closes '+md(r.close),who:`${(r.side||'').toUpperCase()} · ${esc(r.title)}`,px:px(r.price),sub:[`${r.left} contracts · ${r.ahead.toLocaleString()} ahead of us`],chips:[chip(money(r.earn)+' a day','g')]})).join('')}</div>`:empty('No bids resting right now.');
+ const ft=wide()?table([['Filled',r=>`<span class="num mute">${md(r.first_fill_at)}</span>`],['Market',mt],['Side',side],['Paid',r=>px(r.price),'n'],['Contracts',r=>`${Math.round(+r.filled)} <span class="mute">of ${+r.qty}</span>`,'n'],['Price an hour later',r=>E(r.mid_1h)?'–':px(r.side==='yes'?+r.mid_1h:1-r.mid_1h),'n'],['Result',res],['P/L',r=>r.result?usd(r.profit):'–','n']],RW,{empty:'No fills yet. One is logged when a real trade would have reached our bid.',h:'520px'})
+  :RW.length?`<div class="slips">${RW.slice(0,120).map(r=>slip({c:r.result?resCls(r.result):'open',meta:md(r.first_fill_at),badge:res(r),who:`${(r.side||'').toUpperCase()} · ${esc(r.title)}`,px:px(r.price),sub:[`${Math.round(+r.filled)} of ${+r.qty} contracts`],chips:[r.result?chipv('P/L $',(+r.profit).toFixed(2)):'',E(r.mid_1h)?'':chip('an hour later '+px(r.side==='yes'?+r.mid_1h:1-r.mid_1h))]})).join('')}</div>`:empty('No fills yet. One is logged when a real trade would have reached our bid.');
+ const et=wide()?table([['Event',r=>`<div style="white-space:normal;min-width:180px;max-width:320px"><b>${esc(r.title||r.event)}</b><span class="t2">${esc(r.event)}</span></div>`],['Category',r=>esc(r.category)],['Rewards',r=>usd(r.rewards),'n'],['Contracts filled',r=>Math.round(r.contracts).toLocaleString(),'n'],['Settled fills',r=>usd(r.pnl),'n'],['Net',r=>usd(r.net),'n'],['Status',r=>r.done?badge('over',''):badge(r.over?'waiting for results':'live','open')]],EV,{empty:'Nothing yet.',h:'520px'})
+  :EV.length?`<div class="list">${EV.slice(0,80).map(r=>`<div class="li"><div class="l"><b>${esc(r.title||r.event)}</b><div>${esc(r.category)} · ${r.done?'over':r.over?'waiting for results':'live'}</div><div>${Math.round(r.contracts).toLocaleString()} contracts filled</div></div><div class="r"><b>${usd(r.net)}</b><div>rewards ${money(r.rewards)}</div></div></div>`).join('')}</div>`:empty('Nothing yet.');
+ return head+bar+kpis(K)
+  +about(`Kalshi pays traders to keep limit orders on some markets. This pretends to rest bids of ${Y.qty||500} contracts on those that close within ${Y.horizon_h||48} hours and works out what they would have earned and lost.<br><b>Bids</b>: at the lowest price that still earns the full reward, only where the reward is at least ${((Y.min_rate||.005)*100).toFixed(1)}% a day of what the bid could lose. Politics, elections, economics, science and technology, and entertainment.<br><b>Rewards</b>: our share of the live order book by Kalshi's published scoring, every ${Y.every_s||30} seconds. Other traders would react to real bids, so the true share could be lower.<br><b>Fills</b>: real trades that would have reached our bid, after everyone ahead of us in the queue. They are held until Kalshi settles the market.<br><b>Protection</b>: an event's bids come off for ${Y.cooldown_min||30} minutes when its price jumps, one side of the book empties or a bid takes 100 contracts at once. Economic markets have no bids around release times, and no market has any in its last hour.<br><b>Limits</b>: ${d0(Y.event_cap)} at most on one event, a paper bankroll of ${d0(Y.bankroll)}, and the test stops at a ${d0(Y.stop)} loss.<br><b>Verdict</b>: rewards are small and steady while losses are rare and large, so a month without a bad event can look safer than it is. That is why a pass has to survive one more full loss.`)
+  +`<h2>By day</h2>`+days+`<h2>By category</h2>`+cats+`<h2>Resting bids <span class="cnt">${Q.length}</span></h2>`+(Q.length?`<div class="note">${d0(v.resting_cost)} in bids, earning about ${money(v.earning_day)} a day. The most they and the open positions could lose together is ${d0(v.worst_case)}.</div>`:'')+qt
+  +`<h2>Fills <span class="cnt">${F.n||0}</span></h2>`+ft+`<h2>Events <span class="cnt">${EV.length}</span></h2>`+et}
 
 /* CLV: every market of every tracker against the close (clv.py). Flag only: nothing is switched off automatically.
    A market is listed as two rows, one a side: Overs and Unders, or favourites and underdogs (Thomas, 2026-12-30; clv.by_side()). */

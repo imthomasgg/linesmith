@@ -264,6 +264,15 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 v = {"error": f"{type(e).__name__}: {e}"}
             body, ctype = _json(v), "application/json"
+        elif self.path.startswith("/api/kalshi_rewards"):
+            try:  # paper market making for Kalshi's liquidity rewards (Thomas, 2026-12-31): paper only
+                if STALE not in sys.path:
+                    sys.path.insert(0, STALE)
+                import kalshi_rewards
+                v = kalshi_rewards.view()
+            except Exception as e:
+                v = {"error": f"{type(e).__name__}: {e}"}
+            body, ctype = _json(v), "application/json"
         elif self.path.startswith("/api/kalshi"):
             try:
                 import tennis
@@ -358,6 +367,12 @@ if __name__ == "__main__":
             import kalshi_new_series; kalshi_new_series.start()
         except Exception as e:
             print(f"kalshi new-series watcher not started: {e}")
+        try:  # paper market making for Kalshi's liquidity rewards, markets closing within 48 h (Thomas, 2026-12-31)
+            if STALE not in sys.path:
+                sys.path.insert(0, STALE)
+            import kalshi_rewards; kalshi_rewards.start()
+        except Exception as e:
+            print(f"kalshi rewards test not started: {e}")
         try:  # weekly Discord report (Thomas, 2026-12-17): Mondays 9:30 AM ET, stale lines + CLV
             if STALE not in sys.path:
                 sys.path.insert(0, STALE)

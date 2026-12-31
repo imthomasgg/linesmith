@@ -87,11 +87,17 @@ assert strict(get("/api/kalshi_new")) == {"paper": True, "taker": {"per_contract
 sys.modules["kalshi_new_series"] = types.SimpleNamespace(view=boom)
 assert strict(get("/api/kalshi_new")) == {"error": "RuntimeError: csv locked"}
 del sys.modules["kalshi_new_series"]
-# the page's Prediction markets section holds only New series: the Kalshi paper test (Longshot NO, weekly gas,
+# so does the paper test of Kalshi's liquidity rewards (2026-12-31)
+sys.modules["kalshi_rewards"] = types.SimpleNamespace(view=lambda: {"paper": True, "verdict": {"rate": inf}, "who": "rewards"})
+assert strict(get("/api/kalshi_rewards")) == {"paper": True, "verdict": {"rate": None}, "who": "rewards"}
+sys.modules["kalshi_rewards"] = types.SimpleNamespace(view=boom)
+assert strict(get("/api/kalshi_rewards")) == {"error": "RuntimeError: csv locked"}
+del sys.modules["kalshi_rewards"]
+# the page's Prediction markets section holds New series and Rewards: the Kalshi paper test (Longshot NO, weekly gas,
 # Nasdaq-100 hourly), temperature market making and the tennis retirement logger were scrapped on 2026-12-21
 page = open(os.path.join(os.path.dirname(D.__file__), "app.html"), encoding="utf-8").read()
-for need in ("kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series']]}", "kn:'/api/kalshi_new'",
-             "function knew()", "knew:['kn']", "const kbar=", "kbar(V,'trades')", "Would it hold at bigger sizes?", "Z=v.by_size||{}", "M=v.model||{}", "VIEWS={threes,live,lprops,board,log,knew,alerted,clv:clvv}"):
+for need in ("kalshi:{label:'Prediction markets',short:'Markets',subs:[['knew','New series'],['krew','Rewards']]}", "kn:'/api/kalshi_new'",
+             "function knew()", "knew:['kn']", "function krew()", "krew:['kr']", "kr:'/api/kalshi_rewards'", "const kbar=", "kbar(V,'trades')", "Would it hold at bigger sizes?", "Z=v.by_size||{}", "M=v.model||{}", "VIEWS={threes,live,lprops,board,log,knew,krew,alerted,clv:clvv}"):
     assert need in page, need
 for gone in ("/api/kalshi_maker", "/api/kalshi_temp", "/api/tennis_retire", "function ktemp()", "function kalshi()",
              "function retire()", "Temp making", "Kalshi bot", "Tennis retirements", "Retirement logger", "pksave", "D.km", "D.kt", "D.tr"):
@@ -110,7 +116,7 @@ for need in ("function undersTest(u){", "+undersTest(p.unders)"):
 src = open(D.__file__, encoding="utf-8").read()
 for gone in ("kalshi_maker_paper", "kalshi_temp_mm", "tennis_retire_log", "pmus_stream", "/api/tennis_retire", "/api/kalshi_temp", "/api/kalshi_maker"):
     assert gone not in src, gone
-assert "import kalshi_new_series; kalshi_new_series.start()" in src
+assert "import kalshi_new_series; kalshi_new_series.start()" in src and "import kalshi_rewards; kalshi_rewards.start()" in src
 
 # the Live board asks for the stale-line answer without the list of logged plays (97% of it); only the Logged tab gets it
 asked = []
@@ -237,7 +243,7 @@ sys.path[:0] = sys.argv[1:]
 import dashboard as D
 main = open(D.__file__, encoding="utf-8").read().split('if __name__ == "__main__":')[1]
 started = re.findall(r"import (\w+)(?:; \1\.start\(\)|$)", main, re.M)
-assert {"tennis", "nba_live_fav", "nba_live_props", "nba_live_daily", "kalshi_new_series", "weekly_report"} <= set(started), started
+assert {"tennis", "nba_live_fav", "nba_live_props", "nba_live_daily", "kalshi_new_series", "kalshi_rewards", "weekly_report"} <= set(started), started
 for m in started + ["stale_lines", "clv", "alerted"]:
     __import__(m)
 def get(path):

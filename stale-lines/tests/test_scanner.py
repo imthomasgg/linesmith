@@ -74,7 +74,7 @@ for f in ("stale-lines/stale_lines.py", "stale-lines/kalshi_bot.py", "stale-line
           "requirements.txt", "deploy/systemd/linesmith-scanner.service"):
     assert scan(f) == "1", f
 for f in ("nfl-props-tracker/app.html", "nfl-props-tracker/dashboard.py", "stale-lines/weekly_report.py",
-          "stale-lines/alerted.py", "stale-lines/kalshi_temp.py", "stale-lines/kalshi_new_series.py", "nba-props/nbaprops/injury.py",
+          "stale-lines/alerted.py", "stale-lines/kalshi_temp.py", "stale-lines/kalshi_new_series.py", "stale-lines/kalshi_rewards.py", "nba-props/nbaprops/injury.py",
           "stale-lines/tests/test_stale_lines.py", "README.md", "deploy/update.sh",
           "deploy/systemd/linesmith.service", "Model/tennis-longshots/nba_live_props.py", "research/odds_budget.py",
           "nba-props/paper_pull.py"):
