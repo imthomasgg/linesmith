@@ -74,8 +74,27 @@ for bad in (dict(fanduel=None), dict(novig=None), dict(fanduel=ahead), dict(novi
     assert len(said) == (1 if want else 0) and (not want or want in said[0]), (bad, logged)          # and the log says so
     S.poll({}, now)                                                                                  # once an hour a book
     assert [x for x in logged if "they back no play" in x] == said, (bad, logged)
-rows, sent = poll(game(1, draftkings=None))   # the age limits are for the two sharp prices: the play itself still counts
-assert len(rows) == len(sent) == 1 and S.BOARDS["main"][0]["book_age"] == 0
+# nor is a play at a sportsbook whose own price is over 10 minutes old, or has no time that can be right (Thomas, 2026-12-30)
+for t in (None, ahead, old, S.iso(now - 602)):
+    rows, sent = poll(game(1, draftkings=t))
+    assert not rows and not sent and not S.BOARDS["main"], (t, rows)
+    said = [x for x in logged if "no play at them" in x]
+    assert len(said) == 1 and said[0].startswith("DraftKings's own prices are over 10 min old"), (t, logged)
+    S.poll({}, now)                                                                                  # once an hour a book
+    assert [x for x in logged if "no play at them" in x] == said, (t, logged)
+poll(game(1, dk=(-110, -110), draftkings=old))                                                       # no play to lose: nothing said
+assert not any("no play at them" in x for x in logged), logged
+rows, sent = poll(game(1, draftkings=S.iso(now - 590)))                                              # inside the limit, as before
+assert len(rows) == len(sent) == 1 and 589 <= S.BOARDS["main"][0]["book_age"] * 60 <= 600, S.BOARDS["main"]
+# a play already logged keeps its closing price up to date after its book's feed stops
+r = next(iter(rows.values()))
+S.LAST_PULL.clear()
+later = game(1, draftkings=S.iso(now - 590), sharp=(-105, -115))
+S.get = lambda path, **k: S.usable([later], path) if path == "basketball_nba/events" else \
+    S.usable(later, path) if path.startswith("basketball_nba/events/") else []
+was, S.EVENTS = r["close_fair"], {}
+S.poll(rows, now + 60)
+assert len(rows) == 1 and r["polls"] == 1 and r["close_fair"] > was and r["close_at"] == S.iso(now + 60), r
 assert len(poll(game(1, fanduel=S.iso(now + 30), novig=S.iso(now + 30)))[0]) == 1                     # clocks a little apart
 
 # Pinnacle's alternate lines without a time, its main line at the same number with one: priced, and aged, by the main line

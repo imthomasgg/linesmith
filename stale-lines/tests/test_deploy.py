@@ -130,4 +130,55 @@ with tempfile.TemporaryDirectory() as d:
 # backup.sh reads the data as linesmith; root only writes the archive into its own folder
 bk = read("backup.sh")
 assert "runuser -u linesmith -- tar -C \"$R\" -czf - " in bk and "\ncd /" in bk
+for cmd in commands(bk):   # and touches the live checkout only through it
+    for seg in re.split(r"\$\(|;|&&|\|\||\bif\b", cmd):
+        if re.search(r"\$\{?(R|f)\b", seg) and not re.match(r"\s*(n=\$\{f##|for f in )", seg):
+            assert re.match(r"\s*(size=)?\s*runuser -u linesmith -- ", seg), ("backup.sh reads the live checkout as root:", seg)
+
+# every unit root runs on a timer gives up in the end: one that hung would stop every later update, or backup
+for n in ("linesmith-update.service", "linesmith-backup.service"):
+    assert re.search(r"^TimeoutStartSec=\d+min$", unit(n), re.M), n
+
+# update.sh: when git can't move the live checkout to the new code, nothing restarts and nothing says "deployed" (self-audit
+# 2026-12-31: a leftover lock file did both, every 2 minutes). Its own lines, on a scratch checkout.
+part = up[up.index('if ! as git -C "$R" reset -q --hard "$NEW"'):up.index('PIP=""\n')]
+locks = next(l for l in up.splitlines() if l.startswith('as find "$R/.git"'))
+assert up.index(locks) < up.index('fetch -q origin main')
+assert 'if [ "$OLD" = "$NEW" ]; then\n  rm -f "$STATE/reset_fails"\n' in up      # fixed by hand: the next trouble counts from 1
+assert up.index(part) < up.index("systemctl restart") and up.index("bad_commit\" 2>/dev/null)\" = ") < up.index(part)
+with tempfile.TemporaryDirectory() as d:
+    live, state, said = (os.path.join(d, x) for x in ("live", "state", "said"))
+    os.makedirs(state)
+    git = lambda *a: subprocess.run(["git", "-C", live, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "init", "-q", live], check=True, capture_output=True)
+    code = os.path.join(live, "code.py")
+    os.makedirs(os.path.join(live, "z"))
+    for body in ("old", "new"):
+        for p in (code, os.path.join(live, "z", "last.py")):
+            open(p, "w").write(body)
+        git("add", "-A"); git("commit", "-qm", body)
+    new = git("rev-parse", "HEAD")
+    git("reset", "-q", "--hard", "HEAD~1")
+    was = git("rev-parse", "HEAD")
+    with open(os.path.join(d, "part.sh"), "w") as f:
+        f.write(f'set -uo pipefail\nR={live}; STATE={state}; NEW={new}; OLD={was}; SHORT=${{NEW:0:7}}; MSG="a commit"\n'
+                f'as() {{ "$@"; }}\nnotify() {{ echo "$1" >> {said}; }}\n{locks}\n{part}\necho RESTART\n')
+    step = lambda: subprocess.run(["bash", os.path.join(d, "part.sh")], capture_output=True, text=True)
+    text = lambda p: open(p).read() if os.path.exists(p) else ""
+    lock, head = (os.path.join(live, ".git", x + ".lock") for x in ("index", "HEAD"))
+    for i in range(1, 8):
+        here = lock if i < 4 else head
+        open(here, "w").close()                                    # somebody's, a moment ago
+        r = step()                                                 # with HEAD.lock git moves the files, then fails
+        assert r.returncode == 1 and "RESTART" not in r.stdout and text(code) == "old" and os.path.exists(here), (i, r)
+        os.remove(here)
+        assert text(said).count("couldn't switch to it") == (i >= 5), (i, text(said))
+    assert text(os.path.join(state, "deploy.log")).count("could not move the live checkout") == 1
+    for x in (lock, head):
+        open(x, "w").close()
+        os.utime(x, (1e9, 1e9))                                    # left behind long ago: cleared, and the code moves
+    r = step()
+    assert r.returncode == 0 and "RESTART" in r.stdout and text(code) == "new" and not os.path.exists(lock), r
+    assert not os.path.exists(os.path.join(state, "reset_fails"))
 print("deploy OK")

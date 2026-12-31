@@ -3,6 +3,9 @@ Description=Pull main from GitHub, test, and restart what changed
 
 [Service]
 Type=oneshot
+# a step that hangs must not stop every later update (systemd puts no limit on a oneshot by itself); the slowest real run,
+# tests, a 20-minute wait for a scan and two package installs, ends well before this
+TimeoutStartSec=90min
 EnvironmentFile=/etc/linesmith.env
 # root-owned (setup.sh installs it): fetches root's own copy of main and runs update.sh from there
 ExecStart=/usr/local/sbin/linesmith-update

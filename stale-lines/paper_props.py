@@ -59,7 +59,9 @@ def see(rows, ev, sport, q, now, targets):
     if S.ts(ev["commence_time"]) <= now:
         return 0
     q = dict(q, _links={}, _pages={})  # no alert, so no bet slip links
-    flags, _ = S.scan_event(ev, "prop", now, targets, q=q)
+    # any age of price: the feed reads BetRivers every 8-15 minutes, so the scanner's 10-minute limit (Thomas, 2026-12-30)
+    # would leave this log next to nothing from it
+    flags, _ = S.scan_event(ev, "prop", now, targets, q=q, book_max_age=None)
     seen = {(r["book"],) + S.play(r) for r in rows.values() if r["event_id"] == ev["id"]}
     new = 0
     for fl in sorted(flags, key=lambda f: -f["ev"]):  # the same play at two numbers of one book: the best price

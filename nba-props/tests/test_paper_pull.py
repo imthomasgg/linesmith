@@ -43,6 +43,75 @@ P.urllib.request.urlopen = answer(404)
 assert P.get("/x") is None
 P.urllib.request.urlopen = real
 
+# a restart in the middle of a pull (a deploy, a reboot) leaves nothing cut off behind: the next night asks for those
+# snapshots again, and every file reads to the end (self-audit 2026-12-31: a cut-off .csv.gz stopped every later scoring)
+import glob, gzip, subprocess
+code = """
+import datetime as dt, os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import paper_pull as P
+how, die, n = sys.argv[3], int(sys.argv[4]), 0
+P.key = lambda: "k"
+P.START = dt.datetime.now(dt.timezone.utc).date() - dt.timedelta(days=2)
+P.SEASON_END = P.START
+def get(path, **p):
+    global n
+    n += 1
+    if n == die and how == "kill":
+        os._exit(9)
+    if n == die and how == "restart":
+        os.kill(os.getpid(), signal.SIGTERM)
+    P.spent += 1
+    if path.endswith("/events"):
+        return {"data": [{"id": x, "commence_time": "2026-12-20T00:10:00Z", "home_team": "H", "away_team": "A"} for x in "ab"]}
+    return {"timestamp": "t", "data": {"bookmakers": [{"key": "fanduel", "markets": [{"key": "player_threes", "outcomes": [
+        {"name": "Over", "description": path + str(i), "point": 2.5, "price": -110} for i in range(500)]}]}]}}
+P.get = get
+replace = os.replace
+def between(a, b):
+    replace(a, b)
+    if how == "between" and b.endswith("csv.gz"):
+        os._exit(9)
+P.os.replace = between
+print(P.main(sys.argv[2], sys.argv[2] + "/stats")["spent"], n)
+"""
+
+
+def night(folder, die=0, how="kill"):
+    r = subprocess.run([sys.executable, "-c", code, HERE, folder, how, str(die)], capture_output=True, text=True)
+    assert r.returncode == (-15 if how == "restart" else 9 if die else 0), (r.returncode, r.stderr)
+    return r.stdout.split("\n")[-2] if not die else None
+
+
+def rows(folder):
+    out = []
+    for f in sorted(glob.glob(os.path.join(folder, "paper_props_r*.csv.gz"))):
+        with gzip.open(f, "rt") as fh:                             # EOFError when it is cut off
+            out += fh.read().splitlines()[1:]
+    return out
+
+
+for die in (1, 2, 4):                                              # before the day's games, the first and the third snapshot
+    box = os.path.join(TMP, f"kill{die}")
+    night(box, die)
+    assert not rows(box)
+    before = int((open(os.path.join(box, "paper_spent.txt")).read() or 0) if die > 1 else 0)
+    got = night(box).split()
+    assert len(rows(box)) == len(set(rows(box))) == 2000, (die, len(rows(box)))
+    assert got == [str(before + int(got[1])), "4" if die > 1 else "5"], (die, before, got)      # credits: kept, and counted
+    assert night(box).split() == [got[0], "0"] and len(rows(box)) == 2000                       # nothing left to pull
+    assert not glob.glob(os.path.join(box, "*.tmp")), os.listdir(box)
+
+# killed between the two renames: the prices are there but not marked as pulled, so they are asked for again, never missed
+box = os.path.join(TMP, "between")
+night(box, 9, "between")
+assert len(rows(box)) == 2000 and not glob.glob(os.path.join(box, "paper_raw_r*.gz"))
+assert night(box).split()[1] == "4" and len(rows(box)) == 2000 and night(box).split()[1] == "0"
+# a restart that asks first (systemd's SIGTERM) keeps the snapshots already paid for, and the run ends there
+box = os.path.join(TMP, "restart")
+night(box, 3, "restart")                                           # during the second of the four snapshots
+assert len(rows(box)) == 1000 and night(box).split() == ["5", "2"] and len(rows(box)) == 2000
+
 # the whole nightly step: neither the status file nor the log holds the key
 import server_paper as R
 sys.modules["paper"] = types.SimpleNamespace(refresh_box=lambda *a, **k: None, main=lambda refresh=None: "ok")

@@ -265,6 +265,7 @@ SHARP_MAX_AGE = 3600      # skip a sharp quote not updated in the last hour
 # 15-21 none was over 4 minutes old. A quote past 10 means that book's feed has stopped, and its old price could make
 # a bad play look like value. No play is lost while the feeds work.
 CONFIRM_MAX_AGE = 600
+BOOK_MAX_AGE = 600        # and the sportsbook's own price: an older one, or one without a time, is no play (Thomas, 2026-12-30)
 EVERY, PROPS_HOURS = 300, 8.0  # props: from 8 h before tip (Thomas, 2026-12-14)
 GRADE_EVERY, GRADE_AFTER, GIVE_UP = 1800, 2.5 * 3600, 4 * 86400  # grade checks; wait after start; stop trying after
 ESPN_HOSTS = ["https://site.web.api.espn.com", "https://site.api.espn.com"]
@@ -505,7 +506,7 @@ AHEAD = 600      # 100%, which amer() can't write, and ended every poll while it
 
 
 def quote_time(m, b):
-    """When the feed last saw a book's market. 0 (never fresh: fair1()'s age limits drop it) when it gives no time, or one
+    """When the feed last saw a book's market. 0 (never fresh: the age limits drop it) when it gives no time, or one
     more than AHEAD seconds from now: both used to count as brand new, so a feed that had stopped could back a play. The
     log says so once an hour a book (self-audit 2026-12-28). A time that won't read raises, and quotes() skips the market."""
     at = m.get("last_update") or b.get("last_update")
@@ -515,8 +516,8 @@ def quote_time(m, b):
         return up
     if now - OLD_SOURCE.get((b["key"], "time"), -1e18) >= 3600:
         OLD_SOURCE[(b["key"], "time")] = now
-        log(f"{NAMES.get(b['key'], b['key'])}'s prices carry {'no time' if not at else 'a time that cannot be right'}: as a "
-            "sharp source they back no play until they do")
+        log(f"{NAMES.get(b['key'], b['key'])}'s prices carry {'no time' if not at else 'a time that cannot be right'}: "
+            "they back no play until they do")
     return 0
 
 
@@ -745,8 +746,16 @@ def old_source(book, now):
         log(f"{NAMES.get(book, book)}'s prices are over {CONFIRM_MAX_AGE // 60} min old: not used as a second source until they move")
 
 
-def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None):
-    """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more.
+def old_book(book, now):
+    """One log line an hour for a sportsbook whose plays are dropped because its prices are over BOOK_MAX_AGE old."""
+    if now - OLD_SOURCE.get((book, "target"), -1e18) >= 3600:
+        OLD_SOURCE[(book, "target")] = now
+        log(f"{NAMES.get(book, book)}'s own prices are over {BOOK_MAX_AGE // 60} min old, or carry no time: no play at them until they move")
+
+
+def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None, book_max_age=BOOK_MAX_AGE):
+    """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more and was read in the
+    last book_max_age seconds (None: any age, for the paper log of props, whose books the feed reads less often).
     base: the same game's main-line quotes; the sharp and confirmation books' main lines are added where this pull
     doesn't quote them (alternate lines at a main number). q: this event's quotes, if they have been read already."""
     q = quotes(ev, kind) if q is None else q
@@ -778,6 +787,9 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None):
                     old_source(cb, now)
             if agree(c) != "yes":  # needs a second sharp source quoting the same line (2026-12-15) that also
                 continue            # shows +EV at this price (Thomas, 2026-12-17: drop the disagree plays)
+            if book_max_age is not None and now - up > book_max_age:  # up is 0 without a time that can be right
+                old_book(book, now)
+                continue
             mkt, player, name, pt = key
             seen = [v[1] for v in (q[sharp].get(key), q[sharp].get(main_key(key))) if v and v[1]]  # the sharp's time
             flags.append({"key": key, "book": book, "price": price, "fair": f, "ev": e, "confirm": c,
@@ -1898,15 +1910,18 @@ def daily_payload(rows, day):
 
 
 BACKUPS = "/var/backups/linesmith"  # the nightly copy of the tracking data (deploy/backup.sh, 4:15 AM Eastern)
+SCANS = os.path.join(os.path.dirname(HERE), "Model", "tennis-longshots", "tracking", "nba_live_props_polls")  # copied apart
 BACKUP_MAX_AGE = 24 * 3600  # checked from 9 AM to noon: last night's is under 8 h old, the one before over 28 h
 
 
 def backup_problem(now, folder=None, server=None):
     """What is wrong with last night's backup, in a sentence, or None when it is fine: there, from last night, not half
-    the size of the one before, and it unpacks in full with the play log in it. Nobody looked at it before the practice
-    restore of 2026-12-22 (Thomas), so a night that failed would have gone unseen. Not checked off the server."""
+    the size of the one before, and it unpacks in full with the play log in it, and every saved live scan has its copy.
+    Nobody looked at it before the practice restore of 2026-12-22 (Thomas), so a night that failed would have gone
+    unseen. Not checked off the server."""
     import tarfile
     folder = folder or BACKUPS
+    size = lambda p: os.path.getsize(p) if os.path.exists(p) else 0
     try:
         have = sorted(n for n in os.listdir(folder) if n.startswith("tracking-") and n.endswith(".tgz"))
     except OSError as e:
@@ -1919,7 +1934,8 @@ def backup_problem(now, folder=None, server=None):
         st = os.stat(path)
         if now - st.st_mtime > BACKUP_MAX_AGE:
             return f"No backup was made last night. The newest is from {et(st.st_mtime):%a %b %-d}."
-        if len(have) > 1 and st.st_size < os.path.getsize(os.path.join(folder, have[-2])) / 2:
+        # (the copy of Dec 31 was the last with the live scans in it, so the next one is rightly far smaller)
+        if len(have) > 1 and have[-2] != "tracking-2026-12-31.tgz" and st.st_size < size(os.path.join(folder, have[-2])) / 2:
             return "Last night's backup is less than half the size of the one before."
         with gzip.open(path) as z:
             with tarfile.open(fileobj=z, mode="r|") as t:
@@ -1930,6 +1946,13 @@ def backup_problem(now, folder=None, server=None):
         return f"Last night's backup can't be opened ({type(e).__name__})."
     if not sizes.get("stale-lines/tracking/stale_flags.csv"):
         return "Last night's backup doesn't have the play log in it."
+    try:
+        for n in sorted(os.listdir(SCANS)) if os.path.isdir(SCANS) else []:
+            p = os.path.join(SCANS, n)
+            if n.endswith(".jsonl.gz") and os.path.getmtime(p) < st.st_mtime and size(os.path.join(folder, "live-scans", n)) < size(p):
+                return f"Last night's backup missed the saved live scans of {n[:10]}."
+    except OSError as e:  # never the whole 9 AM message for it
+        return f"The saved live scans can't be checked ({type(e).__name__})."
     return None
 
 

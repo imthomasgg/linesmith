@@ -8,7 +8,7 @@ Key: ODDS_API_KEY env var or ~/.config/nfl/odds_api_key. Never print or commit i
 Usage: python paper_pull.py <outdir> <statsdir>     Resumable and safe to rerun; it only fetches what is missing.
 On the server it runs nightly from server_paper.py (key from /etc/linesmith.env).
 """
-import glob, os, re, sys, json, csv, gzip, time, urllib.request, urllib.parse, urllib.error, datetime as dt
+import glob, os, re, sys, json, csv, gzip, signal, threading, time, urllib.request, urllib.parse, urllib.error, datetime as dt
 
 SPORT = "basketball_nba"
 MARKETS = "player_threes"
@@ -56,6 +56,14 @@ def get(path, **params):
     raise RuntimeError("API failed 6 times: " + path)
 
 
+def put(path, text):
+    """Write a small file whole or not at all: a restart halfway through a plain write left a cut-off file that stopped
+    every later night (self-audit 2026-12-31). The two .gz files below are renamed once they are whole, for the same reason."""
+    with open(path + ".tmp", "w") as f:
+        f.write(text)
+    os.replace(path + ".tmp", path)
+
+
 iso = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -66,7 +74,7 @@ def main(out=None, stats=None):
     k = key()
     spent_p = os.path.join(out, "paper_spent.txt")
     spent = int(open(spent_p).read()) if os.path.exists(spent_p) else 0
-    save = lambda: open(spent_p, "w").write(str(spent))
+    save = lambda: put(spent_p, str(spent))
     ev_p = os.path.join(out, "paper_events.json")
     events = json.load(open(ev_p)) if os.path.exists(ev_p) else {}
     days_p = os.path.join(out, "paper_days.txt")
@@ -85,8 +93,8 @@ def main(out=None, stats=None):
             data = get(f"/historical/sports/{SPORT}/events", date=iso(lo), commenceTimeFrom=iso(lo), commenceTimeTo=iso(hi))
             for e in (data or {}).get("data", []):
                 e["slate"] = d.isoformat(); events[e["id"]] = e
-            json.dump(events, open(ev_p, "w")); days_done.add(d.isoformat())
-            open(days_p, "w").write("\n".join(sorted(days_done))); save()
+            put(ev_p, json.dumps(events)); days_done.add(d.isoformat())
+            put(days_p, "\n".join(sorted(days_done))); save()
         d += dt.timedelta(days=1)
 
     gd_p = os.path.join(stats, "game_dates.txt")       # feed the injury pull
@@ -110,12 +118,18 @@ def main(out=None, stats=None):
     if not todo:
         return {"spent": spent, "remaining": rem}
     run = 1 + len(glob.glob(os.path.join(out, "paper_raw_r*.jsonl.gz")))
-    raw = gzip.open(os.path.join(out, f"paper_raw_r{run}.jsonl.gz"), "wt", encoding="utf-8")
-    cf = gzip.open(os.path.join(out, f"paper_props_r{run}.csv.gz"), "wt", newline="", encoding="utf-8"); w = csv.writer(cf)
+    raw_p, props_p = (os.path.join(out, f"paper_{n}_r{run}.{x}.gz") for n, x in (("raw", "jsonl"), ("props", "csv")))
+    raw = gzip.open(raw_p + ".tmp", "wt", encoding="utf-8")
+    cf = gzip.open(props_p + ".tmp", "wt", newline="", encoding="utf-8"); w = csv.writer(cf)
     w.writerow(["event_id", "slate", "commence", "home", "away", "snap", "snap_time", "book",
                 "market", "player", "side", "point", "price"])
+    stop, main_thread = [], threading.current_thread() is threading.main_thread()
+    if main_thread:   # a restart of the dashboard ends this run too: finish the snapshot and keep what was paid for first
+        signal.signal(signal.SIGTERM, lambda *a: stop.append(1))
     try:
         for e, snap, mins in todo:
+            if stop:
+                say("stopped by a restart; the next run pulls the rest"); break
             if spent >= CREDIT_CAP:
                 say(f"STOP: credit cap reached ({spent})"); break
             tip = dt.datetime.strptime(e["commence_time"], "%Y-%m-%dT%H:%M:%SZ")
@@ -132,6 +146,12 @@ def main(out=None, stats=None):
             raw.write(json.dumps({"event_id": e["id"], "snap": snap, "resp": data}) + "\n"); raw.flush(); save()
     finally:
         raw.close(); cf.close(); save()
+        os.replace(props_p + ".tmp", props_p)          # first: it is the raw file that marks these snapshots as pulled
+        os.replace(raw_p + ".tmp", raw_p)
+        if main_thread:
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    if stop:
+        os.kill(os.getpid(), signal.SIGTERM)           # and now end, as asked
     say(f"done; paper credits used in total {spent} of {CREDIT_CAP}, account remaining {rem}")
     return {"spent": spent, "remaining": rem}
 

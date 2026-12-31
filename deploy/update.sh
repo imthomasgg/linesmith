@@ -34,6 +34,9 @@ PY
 # Both copies fetch: root's (linesmith-update, just before this ran) decides which commit goes live; the live
 # checkout's own fetch brings that commit's files to it (if it hasn't got them, that counts as a failed fetch too).
 NEW=$(git -C "$SRC" rev-parse HEAD)
+# a git command killed partway (a reboot, say) leaves its lock file behind, and every fetch or reset after it fails: one
+# over 10 minutes old is nobody's
+as find "$R/.git" -name '*.lock' -type f -mmin +10 -delete
 if [ "${LINESMITH_SRC_FETCH:-}" != ok ] || ! as timeout 120 git -C "$R" fetch -q origin main \
    || ! as git -C "$R" cat-file -e "$NEW^{commit}" 2>/dev/null; then
   N=$(( $(cat "$STATE/fetch_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/fetch_fails"
@@ -54,6 +57,7 @@ units_stale() {
 }
 OLD=$(as git -C "$R" rev-parse HEAD)
 if [ "$OLD" = "$NEW" ]; then
+  rm -f "$STATE/reset_fails"
   if [ "$(cat "$STATE/bad_commit" 2>/dev/null)" != "$NEW" ] && units_stale; then
     "$SRC/deploy/setup.sh" --units-only && echo "$(date -Is) reinstalled units and root's scripts from ${NEW:0:7}" >> "$STATE/deploy.log"
   fi
@@ -73,7 +77,7 @@ TPY=$PY
 if echo "$CHANGED" | grep -qx requirements.txt; then
   # new package pins: test with them in a scratch venv, so the tests run on what will go live
   if as python3 -m venv "$T/venv" >> "$STATE/last_test.log" 2>&1 \
-     && as "$T/venv/bin/pip" install -q -r "$T/w/requirements.txt" >> "$STATE/last_test.log" 2>&1; then
+     && as timeout 1200 "$T/venv/bin/pip" install -q -r "$T/w/requirements.txt" >> "$STATE/last_test.log" 2>&1; then
     TPY=$T/venv/bin/python
   else
     TPY=""
@@ -122,10 +126,19 @@ if [ $DASH = 1 ]; then
   done
 fi
 
-as git -C "$R" reset -q --hard "$NEW"     # tracked code only; data folders are untracked and untouched
+if ! as git -C "$R" reset -q --hard "$NEW"; then     # tracked code only; data folders are untracked and untouched
+  # back to the old files (a reset can stop halfway), and nothing restarts. Until 2026-12-31 this went unseen: the services
+  # restarted on what was there and Discord said "deployed", again at every run (self-audit)
+  as git -C "$R" reset -q --hard "$OLD"
+  N=$(( $(cat "$STATE/reset_fails" 2>/dev/null || echo 0) + 1 )); echo "$N" > "$STATE/reset_fails"
+  [ "$N" = 1 ] && echo "$(date -Is) could not move the live checkout to $SHORT, will retry" >> "$STATE/deploy.log"
+  [ "$N" = 5 ] && notify "Linesmith: new code $SHORT (\"$MSG\") passed its tests, but the server couldn't switch to it (5 tries). It keeps running the old version and keeps trying."
+  exit 1
+fi
+rm -f "$STATE/reset_fails"
 PIP=""
 if echo "$CHANGED" | grep -qx requirements.txt; then
-  as "$PY" -m pip install -q -r "$R/requirements.txt" || PIP=" pip install into the live venv FAILED (see journalctl -u linesmith-update)."
+  as timeout 1200 "$PY" -m pip install -q -r "$R/requirements.txt" || PIP=" pip install into the live venv FAILED (see journalctl -u linesmith-update)."
 fi
 if units_stale; then "$SRC/deploy/setup.sh" --units-only; fi   # root's copy, never the live one
 
