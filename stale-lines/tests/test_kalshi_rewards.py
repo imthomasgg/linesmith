@@ -69,6 +69,11 @@ assert R.fill(q, None, {"yes": [(.40, 120)], "no": [(.55, 10)]}, T0 + 30) == 0 a
 assert R.fill(q, None, {"yes": [], "no": [(.62, 80), (.60, 30), (.59, 500)]}, T0 + 30) == 110 and q["how"] == "crossed"
 assert R.fill(quote(), [None, {}, trade(5, .4, 0, "no"), {"created_time": 7}][1:], None, T0 + 30) == 0  # a trade that won't read
 
+# the trades are asked for when the bids at our price or better have shrunk, not when they have grown
+q = quote(); q["sig"] = R.signature({"yes": [(.41, 50), (.40, 300), (.39, 900)]}, q)
+assert q["sig"] == [[.41, 50], [.40, 300]] and not R.shrunk(q, {"yes": [(.42, 5), (.41, 50), (.40, 400)]})
+assert R.shrunk(q, {"yes": [(.41, 50), (.40, 299)]}) and R.shrunk(q, {"yes": [(.40, 900)]}) and R.shrunk(q, None)
+
 # ---------------------------------------------------------------- jumps and clocks
 h = []
 assert not R.jumped(h, .50, T0) and not R.jumped(h, .52, T0 + 60) and R.jumped(h, .53, T0 + 120)
@@ -94,7 +99,7 @@ def market(tk, close_h, reward=100.0, days=1, yes=((.40, 1500),), no=((.55, 1500
     BOOK[tk] = {"yes": [list(x) for x in yes], "no": [list(x) for x in no]}
 
 
-def fetch(url, lane, timeout=40):
+def fetch(url, lane, timeout=40, back=3):
     assert lane == "kalshi"
     p = url[len(T.KB):]
     SEEN.append(p.split("?")[0])

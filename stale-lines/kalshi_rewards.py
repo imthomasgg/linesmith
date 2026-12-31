@@ -34,7 +34,7 @@ RULE (locked 2026-12-31, do not tune):
 - Fills: trades printed after a bid was placed. At our price, only what is left of a trade once everyone ahead of us in
   the queue is used up (the queue is what stood at that price when we joined; it shrinks with trades and cancellations).
   Below our price, or when the book shows offers at our price or better, we are filled up to that size. A market's trades are
-  read whenever the bids at our price or better have changed, and every TRADES_EVERY (5 min) anyway, always back to the
+  read whenever the bids at our price or better have shrunk, and every TRADES_EVERY (5 min) anyway, always back to the
   last one seen, so a bid can't dodge anything that printed. Block trades don't count.
 - Fills are held to settlement and graded from Kalshi's own result. mid_1h, the middle price an hour after the first
   fill, shows sooner whether the fills are bad ones.
@@ -177,6 +177,12 @@ def bump(st, k, n=1):
 
 
 # ---------------------------------------------------------------- Kalshi reads
+def kget(path):
+    """One public GET. A refused one is tried again sooner than elsewhere: a long wait would hold up every other bid, and
+    what stays unread is read at the next look."""
+    return T.fetch(T.KB + path, "kalshi", back=1)
+
+
 def chunks(x, n=BATCH):
     x = sorted(x)
     return [x[i:i + n] for i in range(0, len(x), n)]
@@ -186,7 +192,7 @@ def read_programs(k, now):
     """Live liquidity programs by market: dollars a second, target, discount. The old list stays if the read fails."""
     out, cur = {}, ""
     for _ in range(10):
-        d = T.kget("/incentive_programs?status=active&type=liquidity&limit=10000" + (f"&cursor={q_(cur)}" if cur else ""))
+        d = kget("/incentive_programs?status=active&type=liquidity&limit=10000" + (f"&cursor={q_(cur)}" if cur else ""))
         if d is None:
             return False
         for p in S.dicts(d.get("incentive_programs")):
@@ -219,7 +225,7 @@ def read_series(k, now):
     keep = lambda s: {"category": str(s.get("category") or ""), "fee": str(s.get("fee_type") or ""), "title": str(s.get("title") or "")[:120],
                       "mult": num(s.get("fee_multiplier"), 1.0)}
     if len(want) > 15 or now - k.get("series_at", 0) >= SERIES_EVERY:
-        d = T.kget("/series?limit=20000")
+        d = kget("/series?limit=20000")
         rows = S.dicts((d or {}).get("series"))
         if rows:
             used = {p["series"] for p in k["programs"].values()} | set(k["series"])
@@ -229,7 +235,7 @@ def read_series(k, now):
         elif len(want) > 15:
             return
     for s in sorted(want)[:15]:
-        d = T.kget("/series/" + q_(s))
+        d = kget("/series/" + q_(s))
         if d is not None and isinstance(d.get("series"), dict):
             k["series"][s] = keep(d["series"])
 
@@ -289,7 +295,7 @@ def books(tickers):
     """{ticker: {"yes": [(price, size)], "no": [...]}} resting bids, best first, 50 markets a call."""
     out = {}
     for part in chunks(tickers):
-        d = T.kget("/markets/orderbooks?" + "&".join("tickers=" + q_(t) for t in part))
+        d = kget("/markets/orderbooks?" + "&".join("tickers=" + q_(t) for t in part))
         for o in S.dicts((d or {}).get("orderbooks")):
             ob = o.get("orderbook_fp")
             if not isinstance(o.get("ticker"), str) or not isinstance(ob, dict):
@@ -304,8 +310,8 @@ def books(tickers):
 
 def trades_since(ticker, t_from, t_to):
     out, cur = [], ""
-    for _ in range(20):
-        d = T.kget(f"/markets/trades?ticker={q_(ticker)}&limit=1000&min_ts={int(t_from)}&max_ts={int(t_to) + 1}"
+    for _ in range(50):  # pages of 100: Kalshi's rate limit counts a page of 1,000 as far more than one call
+        d = kget(f"/markets/trades?ticker={q_(ticker)}&limit=100&min_ts={int(t_from)}&max_ts={int(t_to) + 1}"
                    + (f"&cursor={q_(cur)}" if cur else ""))
         if d is None:
             return None
@@ -531,6 +537,15 @@ def signature(b, q):
     return [list(x) for x in b[q["side"]] if x[0] >= q["price"] - 1e-9] if b else None
 
 
+def shrunk(q, b):
+    """Any of those bids is smaller than at the last look, or gone (or the book can't be read)."""
+    now, was = signature(b, q), q.get("sig")
+    if now is None or was is None:
+        return True
+    now = {round(p, 4): n for p, n in now}
+    return any(now.get(round(p, 4), 0.0) < n - 1e-9 for p, n in was)
+
+
 def fill(q, trades, b, upto):
     """Fill a resting bid from the trades printed since the newest one it has seen, up to `upto` (the close), and from
     the book now. Returns the contracts filled."""
@@ -699,12 +714,14 @@ def _run():
     bk, hit = books(watch), {}
     for tk in sorted(tks):
         qs, upto, tr = [q for q in st["quotes"].values() if q["ticker"] == tk], clock(), None
-        if any(q.get("sig") != signature(bk.get(tk), q) or upto - q.get("read", 0) >= TRADES_EVERY for q in qs):
+        if any(shrunk(q, bk.get(tk)) or upto - q.get("read", 0) >= TRADES_EVERY for q in qs):
             tr = trades_since(tk, min(q["last_check"] for q in qs), upto)
         for q in qs:
             got = fill(q, tr, bk.get(tk), min(upto, (k["info"].get(tk) or {}).get("close", upto)))
             if tr is not None:
-                q["sig"], q["read"] = signature(bk.get(tk), q), upto
+                q["read"] = upto
+            if tk in bk and (tr is not None or not shrunk(q, bk[tk])):  # after a failed read, it is asked again next time
+                q["sig"] = signature(bk[tk], q)
             if got > 0:
                 to_row(k, q, rows)
                 hit[q["event"]] = max(hit.get(q["event"], 0.0), got)
