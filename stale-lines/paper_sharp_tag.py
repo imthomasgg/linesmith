@@ -20,8 +20,8 @@ the backtest is right that happens about 4 times in 5; if these plays are as goo
 changes nothing by itself: dropping them is Thomas's call.
 
 How: record() in stale_lines.py puts each newly logged NBA prop, with the quotes it came from, in the queue TAGS. This
-file's own thread prices it, so it can't hold up an alert. ProphetX rides in the prop pulls (9 books, still one region, so
-no extra credits) and backs no play. Kalshi is read from its public listing seconds after the play (no account, no key).
+file's own thread prices it, so it can't hold up an alert. ProphetX rides in the NBA prop pulls (9 books, still one region, the
+same credits; stale_lines.prop_books()) and backs no play. Kalshi is read from its public listing seconds after the play (no account, no key).
 Log: tracking/paper_sharp_tag.csv, one row a play under the main log's id; results and closes are read from the main log.
 The CLV tab shows view() under "Paper log"; `python paper_sharp_tag.py` prints it."""
 import json, math, os, threading, time, traceback, urllib.request

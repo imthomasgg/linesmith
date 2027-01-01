@@ -31,7 +31,7 @@ assert len(S.FAST_BOOKS) == 9 <= 10, S.FAST_BOOKS
 assert set(S.FAST_BOOKS) == {"fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "circasports",
                              "betfair_ex_eu", "novig", "polymarket"}
 # props: the four books, Pinnacle and Novig, and the two paper books (2026-12-29), 8 books = still 1 region
-assert S.PROP_BOOKS == ["fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "novig", "betrivers", "espnbet", "prophetx"]
+assert S.PROP_BOOKS == ["fanduel", "draftkings", "fanatics", "williamhill_us", "pinnacle", "novig", "betrivers", "espnbet"]
 assert S.FAST_EVERY == 60 and S.FAST
 
 # Fanatics still +150 on Away after Pinnacle moved to -150 / +130; only Circa quotes it as a second source.
