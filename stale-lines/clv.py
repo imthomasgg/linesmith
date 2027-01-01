@@ -382,8 +382,8 @@ def view(now=None):
             gone = any(o["tracker"] == k[0] and o["market"] in (None, k[1]) and o["side"] in (None, s["side"]) for o in off)
             s["alerts"] = "off" if r["alerts"] and gone else r["alerts"]
     try:  # the paper log (Thomas, 2026-12-29): beside the markets, in no total, and never up for alerts
-        import paper_props
-        paper = paper_props.view(now)
+        import paper_nfl_alts, paper_props
+        paper = paper_props.view(now) + paper_nfl_alts.view(now)
     except Exception as e:
         paper = []
         errors.append(f"Paper log: {type(e).__name__}: {e}")

@@ -191,6 +191,7 @@ PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
 PAPER_BOOKS = ["betrivers", "espnbet"]
 PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS))  # at most 10 = 1 region
 PAPER_PROPS = True
+PAPER_NFL_ALTS = True  # BetRivers NFL alternates, paper only, with pulls of their own (Thomas, 2026-12-31; paper_nfl_alts.py)
 PAPER = collections.deque(maxlen=500)  # (event, sport, quotes, pulled at); the oldest drop out if nothing takes them
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
 # ours once the sharp has moved off our number. NBA: the median over 2024-25 and 2025-26 player-seasons, games of 20+
@@ -955,7 +956,10 @@ def espn(path, league="basketball/nba"):
 
 # Players the odds feed and ESPN spell differently: the feed's name (norm) -> ESPN's. These three were all of them on
 # 2026-12-21, out of 252 NBA, 159 NHL and 109 NFL names checked; the log names the next one (find_player).
-PLAYER_ALIAS = {"herb jones": "herbert jones", "ron holland": "ronald holland", "dmitry simashev": "dmitri simashev"}
+PLAYER_ALIAS = {"herb jones": "herbert jones", "ron holland": "ronald holland", "dmitry simashev": "dmitri simashev",
+                # NFL players the books and ESPN name apart (the 240 games of Sep 9 to Dec 28, 2026)
+                "zonovan knight": "bam knight", "hollywood brown": "marquise brown", "joshua palmer": "josh palmer",
+                "matthew hibner": "matt hibner", "andrew ogletree": "drew ogletree", "gregory desrosiers": "greg desrosiers"}
 
 
 def norm(name):
@@ -2102,6 +2106,12 @@ def start():
             paper_props.start()
         except Exception:
             log("paper props not started: " + traceback.format_exc().replace("\n", " | "))
+    if PAPER_NFL_ALTS:
+        try:  # the same for the BetRivers NFL alternates (paper_nfl_alts.py)
+            import paper_nfl_alts
+            paper_nfl_alts.start()
+        except Exception:
+            log("paper NFL alts not started: " + traceback.format_exc().replace("\n", " | "))
 
 
 # ---------------------------------------------------------------- dashboard
