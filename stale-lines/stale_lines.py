@@ -32,7 +32,7 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 Runs as two threads (start()) in the alert scanner's own service (scanner.py, linesmith-scanner; inside the
 dashboard until 2026-12-18, where every dashboard restart stopped the alerts): the 5-minute poll (game lines all day, props for events that
 start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
-3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (8 books; 10 or fewer = 1 region).
+3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (9 books; 10 or fewer = 1 region).
 - Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
   the same confirmation sources. 9 books = 1 region: 3 credits a sport a call.
 - Faster polling (Thomas, 2026-12-17): the fast loop runs in its own thread, so the 5-minute poll (props, the Kalshi bot)
@@ -185,15 +185,20 @@ FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM + GAME_WATCH))  # at most 10 = 1 region
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
-# Paper only (Thomas, 2026-12-29; paper_props.py): these books ride in every prop pull, 8 books in all, so still one region
+# Paper only (Thomas, 2026-12-29; paper_props.py): these books ride in every prop pull, 9 books in all, so still one region
 # and no extra credits. Never flagged, alerted or logged here: what was pulled goes in the queue PAPER, for that file's
 # own thread. ESPN BET is theScore Bet now; the Odds API kept the key.
 PAPER_BOOKS = ["betrivers", "espnbet"]
-PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS))  # at most 10 = 1 region
+# Also paper only (Thomas, 2027-01-01; paper_sharp_tag.py): ProphetX, for the sharp average that file tags each new NBA prop
+# with. It backs no play.
+TAG_BOOKS = ["prophetx"]
+PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS + TAG_BOOKS))  # at most 10 = 1 region
 PAPER_PROPS = True
 PAPER_NFL_ALTS = True  # BetRivers NFL alternates, paper only, with pulls of their own (Thomas, 2026-12-31; paper_nfl_alts.py)
 PAPER_CORNERS = True  # soccer total corners at FanDuel and BetRivers, the same way (Thomas, 2027-01-01; paper_corners.py)
 PAPER = collections.deque(maxlen=500)  # (event, sport, quotes, pulled at); the oldest drop out if nothing takes them
+SHARP_TAG = True  # the sharp-average tag on NBA props, tracking only (Thomas, 2027-01-01; paper_sharp_tag.py)
+TAGS = collections.deque(maxlen=500)  # (a newly logged NBA prop's row, the quotes it came from, pulled at), for that tag
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
 # ours once the sharp has moved off our number. NBA: the median over 2024-25 and 2025-26 player-seasons, games of 20+
 # minutes (hoopR box scores): points are overdispersed, the count stats nearly Poisson. NFL: the median over
@@ -918,6 +923,8 @@ def record(rows, ev, sport, kind, flags, q, now, sport_key="", feed=None):
                             late={"seen": now, "sharp_age": fl["sharp_age"], "book_age": fl["book_age"], "feed": feed,
                                   "gap": None if prev is None else now - prev,
                                   "loop": "fast" if threading.current_thread().name == "stale_lines_fast" else "main"}))
+            if SHARP_TAG and kind == "prop" and sport == "NBA":
+                TAGS.append((dict(r), q, now))
         r["last_seen"], r["polls"] = iso(now), int(r.get("polls") or 0) + 1
         if 100 * fl["ev"] > float(r["best_ev"]):
             r["best_price"], r["best_ev"] = int(fl["price"]), round(100 * fl["ev"], 2)
@@ -2157,6 +2164,12 @@ def start():
             paper_corners.start()
         except Exception:
             log("paper corners not started: " + traceback.format_exc().replace("\n", " | "))
+    if SHARP_TAG:
+        try:  # and the sharp-average tag on the NBA props logged here (paper_sharp_tag.py)
+            import paper_sharp_tag
+            paper_sharp_tag.start()
+        except Exception:
+            log("sharp tag not started: " + traceback.format_exc().replace("\n", " | "))
 
 
 # ---------------------------------------------------------------- dashboard
