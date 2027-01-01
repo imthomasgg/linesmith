@@ -192,6 +192,7 @@ PAPER_BOOKS = ["betrivers", "espnbet"]
 PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS))  # at most 10 = 1 region
 PAPER_PROPS = True
 PAPER_NFL_ALTS = True  # BetRivers NFL alternates, paper only, with pulls of their own (Thomas, 2026-12-31; paper_nfl_alts.py)
+PAPER_CORNERS = True  # soccer total corners at FanDuel and BetRivers, the same way (Thomas, 2027-01-01; paper_corners.py)
 PAPER = collections.deque(maxlen=500)  # (event, sport, quotes, pulled at); the oldest drop out if nothing takes them
 # Variance / mean of each prop stat (negative binomial; Poisson at 1). It moves a prop's close from the sharp's line to
 # ours once the sharp has moved off our number. NBA: the median over 2024-25 and 2025-26 player-seasons, games of 20+
@@ -2150,6 +2151,12 @@ def start():
             paper_nfl_alts.start()
         except Exception:
             log("paper NFL alts not started: " + traceback.format_exc().replace("\n", " | "))
+    if PAPER_CORNERS:
+        try:  # and for soccer total corners (paper_corners.py)
+            import paper_corners
+            paper_corners.start()
+        except Exception:
+            log("paper corners not started: " + traceback.format_exc().replace("\n", " | "))
 
 
 # ---------------------------------------------------------------- dashboard
