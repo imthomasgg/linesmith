@@ -759,10 +759,13 @@ def old_source(book, now):
 
 
 def old_book(book, now):
-    """One log line an hour for a sportsbook whose plays are dropped because its prices are over BOOK_MAX_AGE old."""
-    if now - OLD_SOURCE.get((book, "target"), -1e18) >= 3600:
-        OLD_SOURCE[(book, "target")] = now
-        log(f"{NAMES.get(book, book)}'s own prices are over {BOOK_MAX_AGE // 60} min old, or carry no time: no play at them until they move")
+    """One log line an hour for a sportsbook whose plays are dropped because its prices are over BOOK_MAX_AGE old. The
+    paper logs' drops have an hour and a line of their own, so they never use up the alerts'."""
+    who = "paper" if getattr(_TL, "paper", False) else "target"
+    if now - OLD_SOURCE.get((book, who), -1e18) >= 3600:
+        OLD_SOURCE[(book, who)] = now
+        log(("paper log: " if who == "paper" else "") + f"{NAMES.get(book, book)}'s own prices are over "
+            f"{BOOK_MAX_AGE // 60} min old, or carry no time: no play at them until they move")
 
 
 def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None):
@@ -1754,10 +1757,10 @@ BEHIND_FOR = 120  # seconds of passes cut off with pulls still due before the lo
 
 def behind(jobs, t):
     """The log line, once an hour, for a fast loop that can't keep its plan: every pull goes through this one thread, in
-    order, so when a minute's pulls don't fit in the minute the last in the order (alternate lines, then props) are pulled
-    late or not at all, and the plan on the page (fast_plan) still reads as if they were (self-audit 2027-01-01; seen in a
-    simulation, at about 1 s a pull on a full night, not yet on the server). jobs: this pass's, when it was cut off."""
-    late = [t - FAST_LAST[j[0]] - j[3] for j in jobs if j[0] in FAST_LAST and t - FAST_LAST[j[0]] >= j[3] - 1]
+    order, so when a minute's pulls don't fit in the minute the last in the order (alternate lines, then the extra leagues,
+    then props) are pulled late or not at all, and the plan on the page (fast_plan) still reads as if they were (self-audit
+    2027-01-01; seen in a simulation, at about 1 s a pull on a full night, not yet on the server). jobs: this pass's."""
+    late = [max(0, t - FAST_LAST[j[0]] - j[3]) for j in jobs if j[0] in FAST_LAST and t - FAST_LAST[j[0]] >= j[3] - 1]
     never = sum(1 for j in jobs if j[0] not in FAST_LAST)
     if not late and not never:
         BEHIND["since"] = None
@@ -1766,8 +1769,10 @@ def behind(jobs, t):
         BEHIND["since"] = t
     if t - BEHIND["since"] >= BEHIND_FOR and t - BEHIND["said"] >= 3600:
         BEHIND["said"] = t
-        log(f"fast: behind its plan for {round((t - BEHIND['since']) / 60)} min: {len(late) + never} pulls overdue"
-            + (f", the latest by {round(max(late))} s" if late else "") + " (alternate lines and props wait first)")
+        log(f"fast: behind its plan for {round((t - BEHIND['since']) / 60)} min: "
+            + ", ".join(x for x in (f"{len(late)} pull{'s' * (len(late) != 1)} overdue, the latest by {round(max(late))} s" if late else "",
+                                    f"{never} not pulled once" if never else "") if x)
+            + " (alternate lines wait first, then the extra leagues and props)")
 
 
 def plan(jobs):

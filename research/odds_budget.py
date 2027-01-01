@@ -23,16 +23,19 @@ Use:
 
 cost is what the call is expected to take (10 a market a region for history, 1 for live odds): the budget refuses a
 call it can't afford before making it. What a call really took comes from the reply's x-requests-last header."""
-import atexit, json, os, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import atexit, json, os, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.the-odds-api.com/v4"
 RUN_CAP = 25_000
 RESERVE = 750_000
 PER_MINUTE = 6_000
-# One line per run that spent credits, in the project's shared folder, so a burst on the key can be traced to the pull
-# that made it. Before this a run left nothing behind, and each burst was worked out by hand from the time it happened
-# (309k credits on 2026-12-30, 72k and 79k the day after; self-audit 2027-01-01). Not written where that folder doesn't exist.
+# A run that spends credits leaves lines in the project's shared folder, so a burst on the key can be traced to the pull
+# that made it: one at its first credits, one every RECORD_EVERY more, one when the script ends ("state": "end", the
+# run's total). A run that was killed has no end line: its last "running" line is what is known of it. Before this a run
+# left nothing behind, and each burst was worked out by hand from the time it happened (309k credits on 2026-12-30, 72k
+# and 79k the day after; self-audit 2027-01-01). Not written where that folder doesn't exist (the server).
 RECORD = "/mnt/project-files/odds-credits/research_runs.jsonl"
+RECORD_EVERY = 2_000
 
 
 class Stop(RuntimeError):
@@ -61,7 +64,7 @@ class Budget:
         self._clock, self._sleep = clock, sleep
         self._recent = []  # (time, credits) of the last minute's calls
         self._lock = threading.Lock()
-        self._start = self._clock()
+        self._start, self._noted, self._ended = self._clock(), None, False  # _noted: credits at the last line written
         # a made-up feed (the tests) leaves no line unless it names a file of its own
         self._record = record if record is not None else (os.environ if env is None else env).get("RESEARCH_CREDIT_LOG") or (RECORD if opener is None else "")
         if self._record:
@@ -142,6 +145,11 @@ class Budget:
             if hold in self._recent:
                 self._recent.remove(hold)
             self._seen(headers, cost)
+            due = bool(self._record) and self.spent > 0 and (self._noted is None or self.spent - self._noted >= RECORD_EVERY)
+            if due:
+                self._noted = self.spent
+        if due:  # outside the lock: a slow shared folder holds up this call alone
+            self._write("running")
         return data, headers
 
     def get(self, path, cost=0, tries=6, timeout=60, **params):
@@ -160,26 +168,33 @@ class Budget:
                 self._sleep(5 * (i + 1))
         return None
 
-    def record(self):
-        """Append this run's line (start, end, script, credits, calls, what is left). A run that spent nothing writes
-        nothing; a folder that can't be written costs the line, never the run. Called once, when the script ends."""
-        if not self._record or not self.spent:
-            return False
-        folder = os.path.dirname(self._record)
+    def _write(self, state):
+        """Append one line of this run (which run, script, machine, session, times, credits, calls, what is left). A
+        folder that can't be written costs the line, never the run."""
         try:
+            folder = os.path.dirname(self._record)
             if not os.path.isdir(os.path.dirname(folder) or "."):
                 return False
-            os.makedirs(folder, exist_ok=True)
+            if folder:
+                os.makedirs(folder, exist_ok=True)
             stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
-            line = {"start": stamp(self._start), "end": stamp(self._clock()), "spent": self.spent, "calls": self.calls,
-                    "left": self.left, "cap": self.cap,
-                    "script": os.path.join(os.path.basename(os.getcwd()), os.path.basename(sys.argv[0] or "?"))}
+            script = os.path.abspath(sys.argv[0] or "?")  # the script and its folder: research has several pull.py
+            line = {"run": f"{stamp(self._start)}/{os.getpid()}", "state": state, "start": stamp(self._start),
+                    "at": stamp(self._clock()), "spent": self.spent, "calls": self.calls, "left": self.left, "cap": self.cap,
+                    "script": os.path.join(os.path.basename(os.path.dirname(script)), os.path.basename(script)),
+                    "host": socket.gethostname(), "session": os.environ.get("CLAUDE_CODE_REMOTE_SESSION_ID", "")}
             with open(self._record, "a", encoding="utf-8") as f:
                 f.write(json.dumps(line) + "\n")
-            self._record = ""
             return True
-        except OSError:
+        except (OSError, ValueError):
             return False
+
+    def record(self):
+        """The run's last line, with its total. A run that spent nothing writes nothing. Once, when the script ends."""
+        if not self._record or not self.spent or self._ended:
+            return False
+        self._ended = self._write("end")
+        return self._ended
 
     def note(self):
         return (f"research credits: {self.spent} spent in {self.calls} calls (cap {self.cap}), "

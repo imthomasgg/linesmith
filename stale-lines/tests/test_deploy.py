@@ -182,10 +182,10 @@ with tempfile.TemporaryDirectory() as d:
     assert r.returncode == 0 and "RESTART" in r.stdout and text(code) == "new" and not os.path.exists(lock), r
     assert not os.path.exists(os.path.join(state, "reset_fails"))
 
-# update.sh: a tracked file changed by hand on the live checkout is said once, and again only when the set of files changes
-# (self-audit 2027-01-01). Its own lines, on a scratch checkout.
-part = up[up.index("  DRIFT=$(as git"):up.index("  if [ \"$(cat \"$STATE/bad_commit\" 2>/dev/null)\" != \"$NEW\" ] && units_stale")]
-assert "--no-optional-locks status --porcelain --untracked-files=no" in part and part.count("git ") == 1   # it only looks
+# update.sh: a tracked file changed by hand on the live checkout is said once, and again only when the set of files or
+# the commit changes (self-audit 2027-01-01). Its own lines, on a scratch checkout.
+part = up[up.index("  ALL=$(as timeout 60 git"):up.index("  if [ \"$(cat \"$STATE/bad_commit\" 2>/dev/null)\" != \"$NEW\" ] && units_stale")]
+assert "--no-optional-locks status --porcelain --untracked-files=no" in part and part.count("git -C") == 1   # it only looks
 with tempfile.TemporaryDirectory() as d:
     live, state, said = (os.path.join(d, x) for x in ("live", "state", "said"))
     os.makedirs(state)
@@ -197,9 +197,11 @@ with tempfile.TemporaryDirectory() as d:
     git("add", "-A"); git("commit", "-qm", "x")
     new = git("rev-parse", "HEAD")
     with open(os.path.join(d, "part.sh"), "w") as f:
-        f.write(f'set -uo pipefail\nR={live}; STATE={state}; NEW={new}\nas() {{ "$@"; }}\n'
+        f.write(f'set -uo pipefail\nR={live}; STATE={state}; NEW=$LIVE_IS\nas() {{ "$@"; }}\n'
                 f'notify() {{ echo "$1" >> {said}; }}\n{part}')
-    step = lambda: subprocess.run(["bash", os.path.join(d, "part.sh")], capture_output=True, text=True)
+    at = {"new": new}                                              # the commit main and the live checkout are both at
+    step = lambda sh="part.sh": subprocess.run(["bash", os.path.join(d, sh)], capture_output=True, text=True, timeout=60,
+                                               env=dict(os.environ, LIVE_IS=at["new"]))
     text = lambda p: open(p).read() if os.path.exists(p) else ""
     log = os.path.join(state, "deploy.log")
     assert step().returncode == 0 and not text(said) and not text(log)                  # as merged: nothing
@@ -217,5 +219,59 @@ with tempfile.TemporaryDirectory() as d:
     assert not os.path.exists(os.path.join(state, "drift"))
     open(os.path.join(live, "app.html"), "w").write("again\n"); step()
     assert text(said).count("differ from") == 3
-    assert not os.path.exists(os.path.join(live, ".git", "index.lock"))
+    # it only looks: the checkout's index is the same file with the same bytes after a look at touched files (a plain
+    # "git status" writes it again)
+    index = os.path.join(live, ".git", "index")
+    os.utime(os.path.join(live, "alert_markets.json"), (2e9, 2e9))
+    was = (os.stat(index).st_ino, open(index, "rb").read())
+    step()
+    assert (os.stat(index).st_ino, open(index, "rb").read()) == was and not os.path.exists(index + ".lock")
+    # more than five files: the first five by name and how many more, and a change among the unnamed is told as well
+    git("checkout", "-q", "--", "."); step()
+    for i in range(7):
+        open(os.path.join(live, f"f{i}.py"), "w").write("as merged\n")
+    git("add", "-A"); git("commit", "-qm", "more")
+    new2 = at["new"] = git("rev-parse", "HEAD")
+    n = text(said).count("differ from")
+    for i in range(6):
+        open(os.path.join(live, f"f{i}.py"), "w").write("by hand\n")
+    step(); step()
+    assert text(said).count("differ from") == n + 1 and f"{new2[:7]}: f0.py f1.py f2.py f3.py f4.py (and 1 more) ." in text(said), text(said)
+    git("checkout", "-q", "--", "f5.py")                                                # another sixth file, same words:
+    open(os.path.join(live, "f6.py"), "w").write("by hand\n"); step(); step()           # told, it is another set
+    assert text(said).count("differ from") == n + 2 and text(said).count("f4.py (and 1 more) .") == 2, text(said)
+    open(os.path.join(live, "f5.py"), "w").write("by hand\n"); step(); step()
+    assert text(said).count("differ from") == n + 3 and "f4.py (and 2 more) ." in text(said), text(said)
+    # the same files still changed after a new commit went live: told again, under the new commit
+    git("commit", "-qm", "another", "--allow-empty")
+    new3 = at["new"] = git("rev-parse", "HEAD")
+    step(); step()
+    assert text(said).count("differ from") == n + 4 and f"version {new3[:7]}: f0.py" in text(said), text(said)
+    # the note kept is a hash, never the names themselves: a name can't be read as an option to echo and empty the note
+    assert re.fullmatch(r"[0-9a-f]{32}\n", text(os.path.join(state, "drift"))) and 'echo "$DRIFT"' not in part
+    # a status that fails is not read as clean: said once as could not be checked, and the note of it kept
+    git("checkout", "-q", "--", "."); step()
+    assert not os.path.exists(os.path.join(state, "drift"))
+    os.rename(index, index + ".away"); open(index, "w").write("not an index")
+    for _ in range(3):
+        assert step().returncode == 0
+    assert text(said).count("could not compare its files") == 1 and text(log).count("could not be compared") == 1, text(said)
+    assert os.path.exists(os.path.join(state, "drift")) and text(said).count("differ from") == n + 4
+    os.remove(index); os.rename(index + ".away", index); step()
+    assert not os.path.exists(os.path.join(state, "drift"))
+    # a note that can't be written (a full disk): nothing is said, rather than the same message every 2 minutes
+    open(os.path.join(live, "app.html"), "w").write("once more\n")
+    os.mkdir(os.path.join(state, "drift"))                                              # stands in for it: no file can be made there
+    n = text(said).count("differ from")
+    for _ in range(3):
+        assert step().returncode == 0
+    assert text(said).count("differ from") == n and text(log).count("live checkout differs") == n, text(said)
+    os.rmdir(os.path.join(state, "drift")); step()
+    assert text(said).count("differ from") == n + 1
+    # a program named in the checkout's own git settings that never ends: the look gives up at its time limit
+    assert "as timeout 60 git" in part
+    with open(os.path.join(d, "slow.sh"), "w") as f:
+        f.write(open(os.path.join(d, "part.sh")).read().replace("as timeout 60 git", "as timeout 2 sh -c 'sleep 30' git"))
+    r = step("slow.sh")
+    assert r.returncode == 0 and "(git status ended with 124)" in text(said), (r, text(said))
 print("deploy OK")

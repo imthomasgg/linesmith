@@ -59,7 +59,8 @@ S.FAST_LAST[jobs[3][0]] = t - 10                       # not due yet; the fifth 
 S.behind(jobs, t); S.behind(jobs, t + 119)
 assert not said() and S.BEHIND["since"] == t
 S.behind(jobs, t + 121)
-assert said() == ["fast: behind its plan for 2 min: 5 pulls overdue, the latest by 161 s (alternate lines and props wait first)"], logged
+assert said() == ["fast: behind its plan for 2 min: 4 pulls overdue, the latest by 161 s, 1 not pulled once "
+                  "(alternate lines wait first, then the extra leagues and props)"], logged
 S.behind(jobs, t + 500)
 assert len(said()) == 1                                # once an hour
 S.behind([], t + 600)                                  # a pass that ended with nothing due: caught up
@@ -70,6 +71,14 @@ S.behind(jobs, t + 3800)
 assert len(said()) == 2
 S.behind([(("alt", "9"), "NBA", "alt", 60, None)], t + 3900)   # only a pull never made yet
 assert S.BEHIND["since"] == t + 700
+S.BEHIND.update(since=t - 200, said=-1e18); logged.clear(); S.FAST_LAST.clear()
+S.FAST_LAST[jobs[0][0]] = t - 59.2                     # due within the second's grace, not yet late: never a minus
+S.behind(jobs[:1], t)
+assert said() == ["fast: behind its plan for 3 min: 1 pull overdue, the latest by 0 s "
+                  "(alternate lines wait first, then the extra leagues and props)"], logged
+S.BEHIND.update(since=None, said=-1e18); logged.clear(); S.FAST_LAST.clear()
+S.behind(jobs[:2], t); S.behind(jobs[:2], t + 120)     # none pulled yet: no "latest by" to give
+assert said() == ["fast: behind its plan for 2 min: 2 not pulled once (alternate lines wait first, then the extra leagues and props)"], logged
 
 # ---------------------------------------------------------------- through fast_poll, on a clock the pulls move
 clock = {"t": NOW, "pull": 3.0}
@@ -89,7 +98,7 @@ try:
     assert not said() and S.BEHIND["since"] is not None and passes < 12   # each pass was cut off after about 10 s
     while clock["t"] < NOW + 400:
         S.fast_poll(rows); clock["t"] += S.FAST_TICK
-    assert len(said()) == 1 and "behind its plan for 2 min: 7 pulls overdue, the latest by 1 s" in said()[0], logged
+    assert len(said()) == 1 and "behind its plan for 2 min: 1 pull overdue, the latest by 1 s, 6 not pulled once" in said()[0], logged
     assert set(S.FAST_LAST) == {("game", "sport0"), ("game", "sport1")}   # the other six were never pulled
     clock["pull"] = 0.0                                # pulls answer at once: it catches up, and the count starts over
     S.fast_poll(rows)
