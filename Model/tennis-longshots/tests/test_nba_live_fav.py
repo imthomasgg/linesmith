@@ -97,7 +97,9 @@ r = N.load_rows()[0]
 assert r["result"] == "won" and abs(float(r["pl"]) - 0.6667) < 1e-3, r
 v = N.view()
 assert v["bets"] == 1 and v["settled"] == 1 and v["w"] == 1 and v["roi"] == 66.7 and v["still_offered_pct"] == 0, v
-assert v["by_book"]["fanduel"] == 1 and v["credits"] == 4600000.0
+assert v["by_book"]["fanduel"] == 1 and N.load_state()["credits"] == 4600000.0
+# stopped since 2027-01-01 (Thomas): the page says so even right after a poll, and keeps the results
+assert v["running"] is False and v["off"] == N.OFF == "2027-01-01" and v["stopped"] and len(v["rows"]) == 1, v
 # Cumulative units chart: every settled bet's P/L, oldest first, even past the page's 200 rows (Thomas, 2026-12-21)
 assert v["curve"] == [round(float(r["pl"]), 4)], v["curve"]
 many = [dict(r, logged_at=iso(ts(r["logged_at"]) + i), result="won" if i % 2 else "lost", pl="1.0" if i % 2 else "-1.0")

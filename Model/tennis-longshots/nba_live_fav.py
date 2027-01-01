@@ -1,5 +1,12 @@
 """Paper log: live NBA favourites priced 10%+ above Kalshi's fair value at FanDuel / DraftKings / Fanatics
-(Thomas, 2026-12-11). Paper only: no bets. Runs as one thread inside the dashboard (start()); view() feeds /api/nba.
+(Thomas, 2026-12-11). Paper only: no bets. view() feeds /api/nba.
+
+STOPPED 2027-01-01 (Thomas, "Stop it"): nothing starts it any more. At the checkpoint its 139 settled bets were +30.9
+units (+22% ROI), but only 10% of the prices were still offered at the next poll, against a bar of 60%. On 3 of the 54
+DraftKings and Fanatics bets the price was 10% off when it was read; the rest compared an old price with a newer Kalshi
+one. FanDuel's were off on 54 of 85, and about 3 in 4 such prices were gone within 50 seconds, so polling faster would not
+have helped. The results stay on the page and in the totals, and nba_live_props.py still uses the helpers below.
+
 Since 2026-12-22 (Thomas) a new play is also sent to the live plays' own Discord channel (nba_live_alerts.py) once this
 market is on the alert list; the rule, the log and the pass bar below are unchanged by it. Off since 2026-12-28 (Thomas;
 nba_live_alerts.SIDES_OFF): too few were still up a minute later. The log goes on as before.
@@ -51,6 +58,7 @@ FAV_LO, FAV_HI = 0.50, 0.98
 FAST, SLOW, MIN_CREDITS, RESUME_CREDITS = 60, 600, 100000, 200000
 EVENTS = "https://api.the-odds-api.com/v4/sports/basketball_nba/events"  # free
 TRACKER, MARKET = "NBA live favourites", "In-game moneyline"   # as on the CLV tab and the Discord alert list
+OFF = "2027-01-01"   # the day Thomas stopped this log; view() tells the page
 MON = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
 NICK = {"ATL": "hawks", "BOS": "celtics", "BKN": "nets", "CHA": "hornets", "CHI": "bulls", "CLE": "cavaliers",
         "DAL": "mavericks", "DEN": "nuggets", "DET": "pistons", "GSW": "warriors", "HOU": "rockets", "IND": "pacers",
@@ -510,8 +518,7 @@ def view():
     e5 = [_f(r["edge_5m"]) for r in rows if _f(r["edge_5m"]) is not None]
     so = [r for r in rows if r["still_offered"] in ("0", "1")]
     by = {b: sum(1 for r in rows if r["book"] == b) for b in BOOKS}
-    return {"running": time.time() - (st.get("last_ok", st.get("last_poll")) or 0) < 1200 and not st.get("stopped"),
-            "stopped": st.get("stopped", ""), "credits": st.get("credits"), "polls": st.get("polls", 0),
+    return {"running": False, "stopped": "Stopped", "off": OFF, "polls": st.get("polls", 0),
             "bets": len(rows), "open": len(rows) - len(s), "settled": len(s),
             "w": sum(r["result"] == "won" for r in s), "units": round(pl, 2),
             "roi": round(100 * pl / len(s), 1) if s else None,

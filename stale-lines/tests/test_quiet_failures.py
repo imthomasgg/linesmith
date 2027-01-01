@@ -262,7 +262,7 @@ S.urllib.request.urlopen = real_open
 
 TT = os.path.join(tmp, "srv", "Model", "tennis-longshots", "tracking")
 os.makedirs(TT)
-LIVE = {n: {"last_poll": time.time(), "last_ok": time.time() - 660, "stopped": ""} for n in ("nba_live_props", "nba_live_fav")}
+LIVE = {n: {"last_poll": time.time(), "last_ok": time.time() - 660, "stopped": ""} for n in ("nba_live_props",)}
 
 
 DISC = (True, "Discord channels known")
@@ -309,8 +309,15 @@ for k in fresh:
     h = health(dict(fresh, **{k: S.iso(real - 1800)}), off)
     assert h["HC_NFL"][0] is False and h["HC_STALE"][0] is False, (k, h)
 assert health(None, off)["HC_NFL"][0] is False                          # no board file
-# and for the NBA live logs, whose plays are alerted too (self-audit 2026-12-24)
-assert "live props 11 min ago, live favourites 11 min ago" in health(fresh, off)["HC_NFL"][1]
+# and for the NBA live props log, whose plays are alerted too (self-audit 2026-12-24)
+assert "; live props 11 min ago; " in health(fresh, off)["HC_NFL"][1]
+# the live favourites log is stopped (Thomas, 2027-01-01): its old state file, or none, is no fault
+fav = os.path.join(TT, "nba_live_fav_state.json")
+with open(fav, "w") as fh:
+    json.dump({"last_poll": real - 9e6, "last_ok": real - 9e6, "stopped": ""}, fh)
+h = health(fresh, off)
+assert h["HC_NFL"][0] is True and "favourites" not in h["HC_NFL"][1], h
+os.remove(fav)
 for n in list(LIVE):
     was = LIVE[n]
     for bad in (dict(was, last_ok=real - 1900), dict(was, last_ok=0), {}, []):

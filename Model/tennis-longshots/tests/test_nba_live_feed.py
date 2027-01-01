@@ -236,7 +236,7 @@ for mod in (F, N):
     for st, up in (({"last_poll": time.time(), "last_ok": time.time() - 1300}, False), ({"last_poll": time.time(), "last_ok": time.time()}, True),
                    ({"last_poll": time.time()}, True)):
         mod.save_state(dict({k: v for k, v in mod.load_state().items() if k != "last_ok"}, **st))
-        assert mod.view()["running"] is up, (mod.__name__, st)
+        assert mod.view()["running"] is (up and mod is N), (mod.__name__, st)   # F is stopped for good (Thomas, 2027-01-01)
 # the first poll after the update fails: the state file has no last_ok yet, and the failed try doesn't count as one
 for mod in (F, N):
     mod.save_state({"last_poll": NOW - 7200, "stopped": ""})
