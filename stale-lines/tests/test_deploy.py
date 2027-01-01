@@ -181,4 +181,41 @@ with tempfile.TemporaryDirectory() as d:
     r = step()
     assert r.returncode == 0 and "RESTART" in r.stdout and text(code) == "new" and not os.path.exists(lock), r
     assert not os.path.exists(os.path.join(state, "reset_fails"))
+
+# update.sh: a tracked file changed by hand on the live checkout is said once, and again only when the set of files changes
+# (self-audit 2027-01-01). Its own lines, on a scratch checkout.
+part = up[up.index("  DRIFT=$(as git"):up.index("  if [ \"$(cat \"$STATE/bad_commit\" 2>/dev/null)\" != \"$NEW\" ] && units_stale")]
+assert "--no-optional-locks status --porcelain --untracked-files=no" in part and part.count("git ") == 1   # it only looks
+with tempfile.TemporaryDirectory() as d:
+    live, state, said = (os.path.join(d, x) for x in ("live", "state", "said"))
+    os.makedirs(state)
+    git = lambda *a: subprocess.run(["git", "-C", live, "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    subprocess.run(["git", "init", "-q", live], check=True, capture_output=True)
+    for n in ("alert_markets.json", "app.html"):
+        open(os.path.join(live, n), "w").write("as merged\n")
+    git("add", "-A"); git("commit", "-qm", "x")
+    new = git("rev-parse", "HEAD")
+    with open(os.path.join(d, "part.sh"), "w") as f:
+        f.write(f'set -uo pipefail\nR={live}; STATE={state}; NEW={new}\nas() {{ "$@"; }}\n'
+                f'notify() {{ echo "$1" >> {said}; }}\n{part}')
+    step = lambda: subprocess.run(["bash", os.path.join(d, "part.sh")], capture_output=True, text=True)
+    text = lambda p: open(p).read() if os.path.exists(p) else ""
+    log = os.path.join(state, "deploy.log")
+    assert step().returncode == 0 and not text(said) and not text(log)                  # as merged: nothing
+    open(os.path.join(live, "new_data.csv"), "w").write("x")                            # a data file: not tracked, not told
+    assert step().returncode == 0 and not text(said)
+    open(os.path.join(live, "alert_markets.json"), "w").write("changed by hand\n")
+    for _ in range(3):                                                                  # told once, however often it runs
+        assert step().returncode == 0, step().stderr
+    assert text(said).count("differ from GitHub's version " + new[:7] + ": alert_markets.json .") == 1, text(said)
+    assert text(log).count("live checkout differs") == 1 and text(os.path.join(live, "alert_markets.json")) == "changed by hand\n"
+    open(os.path.join(live, "app.html"), "w").write("too\n")                            # another file: told again
+    step(); step()
+    assert text(said).count("differ from") == 2 and "alert_markets.json app.html ." in text(said), text(said)
+    git("checkout", "-q", "--", "."); step()                                            # put right: forgotten, so a new change is told
+    assert not os.path.exists(os.path.join(state, "drift"))
+    open(os.path.join(live, "app.html"), "w").write("again\n"); step()
+    assert text(said).count("differ from") == 3
+    assert not os.path.exists(os.path.join(live, ".git", "index.lock"))
 print("deploy OK")

@@ -154,6 +154,29 @@ f.fail = [err(500)] * 3
 assert b.get("/x", cost=10, tries=3) is None and b.spent == 10
 assert "10 spent in 1 calls (cap 25000)" in b.note() and "research stops at 750000" in b.note()
 
+# ---- a run that spent credits leaves one line in the shared record; one that spent nothing, or a made-up feed, none
+import tempfile
+rec = os.path.join(tempfile.mkdtemp(), "odds-credits", "runs.jsonl")
+clock = Clock()
+b = budget(Feed(2_000_000, 30), clock, record=rec)
+assert b.record() is False and not os.path.exists(rec)              # nothing spent
+b.get("/x", cost=30); clock.t += 90; b.get("/x", cost=30)
+assert b.record() is True and b.record() is False                   # once
+line = [json.loads(x) for x in open(rec)]
+assert len(line) == 1 and line[0]["spent"] == 60 and line[0]["calls"] == 2 and line[0]["cap"] == 25000, line
+assert line[0]["left"] == b.left and line[0]["start"] < line[0]["end"] and line[0]["script"], line
+assert "apiKey" not in open(rec).read() and '"k"' not in open(rec).read()
+assert budget(Feed(2_000_000), Clock())._record == ""                        # the tests' own budgets write nowhere
+b = budget(Feed(2_000_000, 30), Clock(), record=os.path.join(os.path.dirname(rec), "no", "such", "x.jsonl"))
+b.get("/x", cost=30)
+assert b.record() is False                                          # no such folder: the line is lost, not the run
+ends, OB.atexit.register = [], lambda f: ends.append(f)               # a real run: the shared file, written as the script ends
+real = Budget(key="k", env={})
+assert OB.RECORD.startswith("/mnt/project-files/") and real._record == OB.RECORD and ends == [real.record]
+assert Budget(key="k", env={"RESEARCH_CREDIT_LOG": rec})._record == rec and len(ends) == 2
+budget(Feed(2_000_000), Clock())
+assert len(ends) == 2
+
 # ---- no research script calls the Odds API around the budget, and all of them still compile
 files = sorted(glob.glob(os.path.join(RES, "**", "*.py"), recursive=True))
 assert len(files) > 5, files

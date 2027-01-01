@@ -321,6 +321,10 @@ CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] 
 METER = {"samples": None}
 METER_EVERY, METER_KEEP = 300, 2 * 86400
 _MLOCK = threading.Lock()
+# Credits this process's own pulls took since the last "poll:" line, by loop. The log used to show the 5-minute poll's only
+# (the fast loop's just on a pass with a flag, the paper logs' never), so a burst on the key couldn't be told from the
+# scanner's own use: three checks on 2026-12-31 compared it with a log that left most of that use out (self-audit 2027-01-01)
+OWN = {"poll": 0, "fast": 0, "paper": 0}
 
 
 def log(s):
@@ -365,6 +369,8 @@ def get(path, **params):
                     STATUS["credits_left"] = int(float(left))
                 if last is not None:
                     _TL.used = getattr(_TL, "used", 0) + int(float(last))
+                    with _MLOCK:
+                        OWN["paper" if getattr(_TL, "paper", False) else "fast" if getattr(_TL, "quick", False) else "poll"] += int(float(last))
                 if used is not None:
                     meter(int(float(used)))
                 raw = r.read()
@@ -759,9 +765,9 @@ def old_book(book, now):
         log(f"{NAMES.get(book, book)}'s own prices are over {BOOK_MAX_AGE // 60} min old, or carry no time: no play at them until they move")
 
 
-def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None, book_max_age=BOOK_MAX_AGE):
+def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None):
     """Flags for one event: every target-book price that beats the sharp fair price by MIN_EV or more and was read in the
-    last book_max_age seconds (None: any age, for the paper log of props, whose books the feed reads less often).
+    last BOOK_MAX_AGE seconds (the paper logs too).
     base: the same game's main-line quotes; the sharp and confirmation books' main lines are added where this pull
     doesn't quote them (alternate lines at a main number). q: this event's quotes, if they have been read already."""
     q = quotes(ev, kind) if q is None else q
@@ -793,7 +799,7 @@ def scan_event(ev, kind, now, targets=None, conf=None, base=None, q=None, book_m
                     old_source(cb, now)
             if agree(c) != "yes":  # needs a second sharp source quoting the same line (2026-12-15) that also
                 continue            # shows +EV at this price (Thomas, 2026-12-17: drop the disagree plays)
-            if book_max_age is not None and now - up > book_max_age:  # up is 0 without a time that can be right
+            if now - up > BOOK_MAX_AGE:  # up is 0 without a time that can be right
                 old_book(book, now)
                 continue
             mkt, player, name, pt = key
@@ -1543,7 +1549,11 @@ def poll(rows=None, now=None):
         STATUS.update(last_poll=iso(now), error="; ".join(errors) or None, credits_used_poll=_TL.used)
         BOARDS["main"] = board
         write_board(now)
+    with _MLOCK:
+        own = dict(OWN)
+        OWN.update(poll=0, fast=0, paper=0)
     log(f"poll: {len(board)} flags, {STATUS['credits_used_poll']} credits, {STATUS['credits_left']} left"
+        f", all loops since the last poll {sum(own.values())} (fast {own['fast']}, paper {own['paper']})"
         + (f", failed: {STATUS['error']}" if errors else ""))
     return board
 
@@ -1679,6 +1689,7 @@ def fast_poll(rows=None, now=None):
         t = now if fixed else time.time()
         due = next((j for j in jobs if t - FAST_LAST.get(j[0], -1e18) >= j[3] - 1), None)
         if due is None or t - now > FAST_PASS:
+            behind(jobs, t)  # nothing due: it has caught up
             break
         key, sport, kind, every, pull = due
         FAST_LAST[key] = t
@@ -1735,6 +1746,28 @@ def fast_poll(rows=None, now=None):
     if board or errors:
         log(f"fast: {len(board)} flags, {_TL.used} credits" + (f", failed: {'; '.join(errors)}" if errors else ""))
     return board
+
+
+BEHIND = {"since": None, "said": -1e18}
+BEHIND_FOR = 120  # seconds of passes cut off with pulls still due before the log says so (a start has them all due at once)
+
+
+def behind(jobs, t):
+    """The log line, once an hour, for a fast loop that can't keep its plan: every pull goes through this one thread, in
+    order, so when a minute's pulls don't fit in the minute the last in the order (alternate lines, then props) are pulled
+    late or not at all, and the plan on the page (fast_plan) still reads as if they were (self-audit 2027-01-01; seen in a
+    simulation, at about 1 s a pull on a full night, not yet on the server). jobs: this pass's, when it was cut off."""
+    late = [t - FAST_LAST[j[0]] - j[3] for j in jobs if j[0] in FAST_LAST and t - FAST_LAST[j[0]] >= j[3] - 1]
+    never = sum(1 for j in jobs if j[0] not in FAST_LAST)
+    if not late and not never:
+        BEHIND["since"] = None
+        return
+    if BEHIND["since"] is None:
+        BEHIND["since"] = t
+    if t - BEHIND["since"] >= BEHIND_FOR and t - BEHIND["said"] >= 3600:
+        BEHIND["said"] = t
+        log(f"fast: behind its plan for {round((t - BEHIND['since']) / 60)} min: {len(late) + never} pulls overdue"
+            + (f", the latest by {round(max(late))} s" if late else "") + " (alternate lines and props wait first)")
 
 
 def plan(jobs):

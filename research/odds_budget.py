@@ -23,12 +23,16 @@ Use:
 
 cost is what the call is expected to take (10 a market a region for history, 1 for live odds): the budget refuses a
 call it can't afford before making it. What a call really took comes from the reply's x-requests-last header."""
-import json, os, threading, time, urllib.error, urllib.parse, urllib.request
+import atexit, json, os, sys, threading, time, urllib.error, urllib.parse, urllib.request
 
 API = "https://api.the-odds-api.com/v4"
 RUN_CAP = 25_000
 RESERVE = 750_000
 PER_MINUTE = 6_000
+# One line per run that spent credits, in the project's shared folder, so a burst on the key can be traced to the pull
+# that made it. Before this a run left nothing behind, and each burst was worked out by hand from the time it happened
+# (309k credits on 2026-12-30, 72k and 79k the day after; self-audit 2027-01-01). Not written where that folder doesn't exist.
+RECORD = "/mnt/project-files/odds-credits/research_runs.jsonl"
 
 
 class Stop(RuntimeError):
@@ -46,7 +50,7 @@ def allowed(env=None):
 
 class Budget:
     def __init__(self, cap=None, key=None, reserve=RESERVE, per_minute=PER_MINUTE, opener=None, clock=time.time,
-                 sleep=time.sleep, env=None):
+                 sleep=time.sleep, env=None, record=None):
         """cap: what this script wants for the run; it never gets more than allowed()."""
         lim = allowed(env)
         self.cap = lim if cap is None else min(int(cap), lim)
@@ -57,6 +61,11 @@ class Budget:
         self._clock, self._sleep = clock, sleep
         self._recent = []  # (time, credits) of the last minute's calls
         self._lock = threading.Lock()
+        self._start = self._clock()
+        # a made-up feed (the tests) leaves no line unless it names a file of its own
+        self._record = record if record is not None else (os.environ if env is None else env).get("RESEARCH_CREDIT_LOG") or (RECORD if opener is None else "")
+        if self._record:
+            atexit.register(self.record)
 
     # ---- the rules
     def _check(self, cost):
@@ -150,6 +159,27 @@ class Budget:
             except (urllib.error.URLError, TimeoutError, ConnectionError, ValueError):
                 self._sleep(5 * (i + 1))
         return None
+
+    def record(self):
+        """Append this run's line (start, end, script, credits, calls, what is left). A run that spent nothing writes
+        nothing; a folder that can't be written costs the line, never the run. Called once, when the script ends."""
+        if not self._record or not self.spent:
+            return False
+        folder = os.path.dirname(self._record)
+        try:
+            if not os.path.isdir(os.path.dirname(folder) or "."):
+                return False
+            os.makedirs(folder, exist_ok=True)
+            stamp = lambda t: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(t))
+            line = {"start": stamp(self._start), "end": stamp(self._clock()), "spent": self.spent, "calls": self.calls,
+                    "left": self.left, "cap": self.cap,
+                    "script": os.path.join(os.path.basename(os.getcwd()), os.path.basename(sys.argv[0] or "?"))}
+            with open(self._record, "a", encoding="utf-8") as f:
+                f.write(json.dumps(line) + "\n")
+            self._record = ""
+            return True
+        except OSError:
+            return False
 
     def note(self):
         return (f"research credits: {self.spent} spent in {self.calls} calls (cap {self.cap}), "

@@ -58,6 +58,17 @@ units_stale() {
 OLD=$(as git -C "$R" rev-parse HEAD)
 if [ "$OLD" = "$NEW" ]; then
   rm -f "$STATE/reset_fails"
+  # A tracked file changed by hand on the live checkout (the app's user can) stays changed until the next update, and some
+  # are read without a restart: the alert list, the page, health.py. Nothing looked for that (self-audit 2027-01-01). Said
+  # once for each set of files, in the log and on Discord; nothing is put back.
+  DRIFT=$(as git -C "$R" --no-optional-locks status --porcelain --untracked-files=no 2>/dev/null | cut -c4- | head -5 | tr '\n' ' ' | cut -c1-300)
+  if [ -z "$DRIFT" ]; then
+    rm -f "$STATE/drift"
+  elif [ "$(cat "$STATE/drift" 2>/dev/null)" != "$DRIFT" ]; then
+    echo "$DRIFT" > "$STATE/drift"
+    echo "$(date -Is) live checkout differs from ${NEW:0:7}: $DRIFT" >> "$STATE/deploy.log"
+    notify "Linesmith: files on the server differ from GitHub's version ${NEW:0:7}: $DRIFT. They stay that way until the next update. If nobody changed them on purpose, have it looked at."
+  fi
   if [ "$(cat "$STATE/bad_commit" 2>/dev/null)" != "$NEW" ] && units_stale; then
     "$SRC/deploy/setup.sh" --units-only && echo "$(date -Is) reinstalled units and root's scripts from ${NEW:0:7}" >> "$STATE/deploy.log"
   fi
