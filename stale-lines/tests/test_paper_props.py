@@ -176,7 +176,7 @@ assert {s["extra"] for s in v["NBA Pts+Ast"]["sides"]} == {None}
 assert all(sum(s["plays"] for s in r["sides"]) == r["plays"] for r in v.values()), v
 assert v["NBA Pts+Ast"]["plays"] == 1 and v["NBA Pts+Ast"]["extra"] is None  # two books, one play
 full = C.view(S.ts(START) + 5 * 3600)
-assert len(full["paper"]) == 5 and not any("Paper log" in e for e in full["errors"]), full["errors"]
+assert len(full["paper"]) == 6 and not any("Paper log" in e for e in full["errors"]), full["errors"]
 assert "Paper" not in {r["tracker"] for r in full["markets"]} | {x["tracker"] for x in full["alerts"]["add"]}
 assert "Paper" not in C.ALERT_TRACKERS and all(r["tracker"] != "Paper" for r in full["combined"]["by"])
 page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()

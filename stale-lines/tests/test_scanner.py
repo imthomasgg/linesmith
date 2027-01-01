@@ -69,7 +69,7 @@ def scan(*changed):
     return out.stdout.strip()
 
 
-for f in ("stale-lines/stale_lines.py", "stale-lines/kalshi_bot.py", "stale-lines/shadow_pin.py", "stale-lines/paper_props.py",
+for f in ("stale-lines/stale_lines.py", "stale-lines/kalshi_bot.py", "stale-lines/shadow_pin.py", "stale-lines/paper_props.py", "stale-lines/paper_nfl_alts.py",
           "stale-lines/lateness.py", "stale-lines/scanner.py", "stale-lines/clv.py",
           "requirements.txt", "deploy/systemd/linesmith-scanner.service"):
     assert scan(f) == "1", f

@@ -36,22 +36,25 @@ LAST = {}         # event id -> last combo pull tried
 _t = {"grade": 0.0, "save": 0.0, "paused": -1e18}
 
 
-def load():
-    if not os.path.exists(LOG_CSV):
+def load(path=None):
+    """The log as {id: row}. path: another paper log of the same columns (paper_nfl_alts.py)."""
+    path = path or LOG_CSV
+    if not os.path.exists(path):
         return {}
-    with open(LOG_CSV, newline="", encoding="utf-8") as f:
+    with open(path, newline="", encoding="utf-8") as f:
         return {r["id"]: r for r in csv.DictReader(f)}
 
 
-def save(rows):
-    os.makedirs(os.path.dirname(LOG_CSV), exist_ok=True)
-    tmp = LOG_CSV + ".tmp"
+def save(rows, path=None):
+    path = path or LOG_CSV
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=S.COLS)
         w.writeheader()
         for r in sorted(rows.values(), key=lambda r: r["first_seen"]):
             w.writerow({c: r.get(c, "") for c in S.COLS})
-    os.replace(tmp, LOG_CSV)
+    os.replace(tmp, path)
 
 
 def see(rows, ev, sport, q, now, targets):

@@ -6,8 +6,8 @@ only reads what it writes (the board and the logs).
 deploy/update.sh restarts this service only when code it runs has changed (see NOT_SCANNER there and RUNS below).
 
 What runs here: stale_lines.start() (the 5-minute poll with the Kalshi paper bot and the Pinnacle shadow log, the fast
-loop, and the paper log of props at more books and NBA combos, paper_props.py, in a thread this file doesn't watch: if it
-stops, the alerts carry on). The NBA late-scratch alerts ran here too until 2026-12-28 (Thomas: "Remove late scratches and stop scanning
+loop, and two paper logs, each in a thread this file doesn't watch: props at more books and NBA combos, paper_props.py, and
+BetRivers NFL alternates, paper_nfl_alts.py. If one stops, the alerts carry on). The NBA late-scratch alerts ran here too until 2026-12-28 (Thomas: "Remove late scratches and stop scanning
 for them").
 
 One scanner at a time: an exclusive lock on tracking/scanner.lock, so a second copy of this file (a stray command-line
@@ -21,7 +21,7 @@ if HERE not in sys.path:
 
 # Modules this process runs. update.sh restarts the scanner for any stale-lines/*.py outside its NOT_SCANNER list;
 # tests/test_scanner.py checks that nothing here (or imported from here) is on that list.
-RUNS = ["scanner", "stale_lines", "kalshi_bot", "shadow_pin", "paper_props", "lateness", "clv", "results_card"]
+RUNS = ["scanner", "stale_lines", "kalshi_bot", "shadow_pin", "paper_props", "paper_nfl_alts", "lateness", "clv", "results_card"]
 CHECK = 30  # seconds between looks at the threads
 
 
