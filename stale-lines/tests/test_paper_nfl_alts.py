@@ -133,7 +133,7 @@ assert len(v) == 1 and v[0]["market"] == "BetRivers NFL alts" and v[0]["sides"] 
 assert v[0]["plays"] == 2 and v[0]["graded"] == 2 and v[0]["clv"]["n"] == 1 and v[0]["units"] == 4.6  # g2 has no close
 assert N.view(KICK - 60)[0]["plays"] == 0                                    # only games that have started
 full = C.view(KICK + 5 * 3600)
-assert full["paper"][-1]["market"] == "BetRivers NFL alts" and not any("Paper log" in e for e in full["errors"]), full["errors"]
+assert "BetRivers NFL alts" in [x["market"] for x in full["paper"]] and not any("Paper log" in e for e in full["errors"]), full["errors"]
 assert "Paper" not in {x["tracker"] for x in full["markets"]} and not S.NEW and not S.load_log()
 assert all(("NFL", m) in S.OFF_MARKETS for m in N.STATS)                      # the alerts and the main log still leave them out
 page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()

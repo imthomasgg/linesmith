@@ -45,15 +45,16 @@ def load(path=None):
         return {r["id"]: r for r in csv.DictReader(f)}
 
 
-def save(rows, path=None):
-    path = path or LOG_CSV
+def save(rows, path=None, cols=None):
+    """cols: a log with columns of its own beside S.COLS (paper_corners.py)."""
+    path, cols = path or LOG_CSV, cols or S.COLS
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"
     with open(tmp, "w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=S.COLS)
+        w = csv.DictWriter(f, fieldnames=cols)
         w.writeheader()
         for r in sorted(rows.values(), key=lambda r: r["first_seen"]):
-            w.writerow({c: r.get(c, "") for c in S.COLS})
+            w.writerow({c: r.get(c, "") for c in cols})
     os.replace(tmp, path)
 
 
