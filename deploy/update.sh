@@ -58,6 +58,27 @@ units_stale() {
 OLD=$(as git -C "$R" rev-parse HEAD)
 if [ "$OLD" = "$NEW" ]; then
   rm -f "$STATE/reset_fails"
+  # A tracked file changed by hand on the live checkout (the app's user can) stays changed until the next update, and some
+  # are read without a restart: the alert list, the page, health.py. Nothing looked for that (self-audit 2027-01-01). Said
+  # once for each set of files and commit, in the log and on Discord; nothing is put back. It only looks: no lock, a time
+  # limit (the checkout's own git settings can name programs to run), and a status that fails is said too, not read as clean.
+  ALL=$(as timeout 60 git -C "$R" --no-optional-locks status --porcelain --untracked-files=no 2>/dev/null); RC=$?
+  N=$(printf '%s' "$ALL" | grep -c . || true)
+  DRIFT=$(printf '%s\n' "$ALL" | cut -c4- | head -5 | tr '\n' ' ' | cut -c1-300 || true)
+  if [ "$N" -gt 5 ]; then DRIFT="$DRIFT(and $((N - 5)) more) "; fi
+  if [ $RC != 0 ]; then ALL="status ended with $RC"; fi
+  KEY=$(printf '%s\n' "$NEW" "$ALL" | sha256sum | cut -c1-32)
+  if [ -z "$ALL" ]; then
+    rm -f "$STATE/drift"
+  elif [ "$(cat "$STATE/drift" 2>/dev/null)" != "$KEY" ] && printf '%s\n' "$KEY" > "$STATE/drift"; then  # not said if it can't be noted
+    if [ $RC != 0 ]; then
+      echo "$(date -Is) live checkout could not be compared with ${NEW:0:7}: git status ended with $RC" >> "$STATE/deploy.log"
+      notify "Linesmith: the server could not compare its files with GitHub's version ${NEW:0:7} (git status ended with $RC). If this comes again, have it looked at."
+    else
+      echo "$(date -Is) live checkout differs from ${NEW:0:7}: $DRIFT" >> "$STATE/deploy.log"
+      notify "Linesmith: files on the server differ from GitHub's version ${NEW:0:7}: $DRIFT. They stay that way until the next update. If nobody changed them on purpose, have it looked at."
+    fi
+  fi
   if [ "$(cat "$STATE/bad_commit" 2>/dev/null)" != "$NEW" ] && units_stale; then
     "$SRC/deploy/setup.sh" --units-only && echo "$(date -Is) reinstalled units and root's scripts from ${NEW:0:7}" >> "$STATE/deploy.log"
   fi

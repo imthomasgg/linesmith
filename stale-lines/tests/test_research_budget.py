@@ -154,6 +154,84 @@ f.fail = [err(500)] * 3
 assert b.get("/x", cost=10, tries=3) is None and b.spent == 10
 assert "10 spent in 1 calls (cap 25000)" in b.note() and "research stops at 750000" in b.note()
 
+# ---- a run that spends credits leaves lines in the shared record: at its first credits, every RECORD_EVERY more, and
+# its total when the script ends. One that spent nothing, or a made-up feed, leaves none
+import subprocess, tempfile
+tmp = tempfile.mkdtemp()
+rec = os.path.join(tmp, "odds-credits", "runs.jsonl")
+lines = lambda p=None: [json.loads(x) for x in open(p or rec)] if os.path.exists(p or rec) else []
+clock = Clock()
+b = budget(Feed(2_000_000, 30), clock, record=rec)
+assert b.record() is False and not os.path.exists(rec)              # nothing spent
+b.check_key()
+assert not os.path.exists(rec)                                      # the free look at the key is not a spend
+b.get("/x", cost=30)
+assert [(x["state"], x["spent"], x["calls"]) for x in lines()] == [("running", 30, 1)]   # so a killed run is on record
+clock.t += 90; b.get("/x", cost=30)
+assert len(lines()) == 1                                            # not a line a call
+assert b.record() is True and b.record() is False                   # once
+line = lines()
+assert len(line) == 2 and line[1]["state"] == "end" and line[1]["spent"] == 60 and line[1]["calls"] == 2, line
+assert line[1]["cap"] == 25000 and line[1]["left"] == b.left and line[1]["start"] < line[1]["at"], line
+assert line[0]["run"] == line[1]["run"] and str(os.getpid()) in line[0]["run"] and line[0]["host"], line
+assert line[1]["script"] == os.path.join("tests", "test_research_budget.py"), line   # its folder too: several pull.py
+assert "apiKey" not in open(rec).read() and '"k"' not in open(rec).read()
+OB.RECORD_EVERY, big = 100, os.path.join(tmp, "odds-credits", "big.jsonl")
+b = budget(Feed(2_000_000, 30), Clock(), record=big)
+for _ in range(9):
+    b.get("/x", cost=30)
+assert [x["spent"] for x in lines(big)] == [30, 150, 270], lines(big)        # at the first, then every 100 or more
+OB.RECORD_EVERY = 2000
+assert budget(Feed(2_000_000), Clock())._record == ""                        # the tests' own budgets write nowhere
+gone = os.path.join(tmp, "no", "such", "x.jsonl")
+b = budget(Feed(2_000_000, 30), Clock(), record=gone)
+b.get("/x", cost=30)
+assert b.record() is False and b.spent == 30 and not os.path.exists(os.path.dirname(gone))   # no such folder: the line is lost, not the run
+here = os.getcwd(); os.chdir(tmp)
+try:                                                                # a bare file name: the folder the run is in
+    b = budget(Feed(2_000_000, 30), Clock(), record="bare.jsonl")
+    b.get("/x", cost=30)
+    assert b.record() is True and [x["state"] for x in lines("bare.jsonl")] == ["running", "end"]
+finally:
+    os.chdir(here)
+# a real process to its end, and one killed half way: the first ends on its total, the second on a "running" line
+child = os.path.join(tmp, "pulls", "pull.py")
+os.makedirs(os.path.dirname(child))
+open(child, "w").write(f"""import os, sys
+sys.path.insert(0, {RES!r})
+from odds_budget import Budget
+class Reply:
+    def __init__(self, left): self.headers = {{"x-requests-last": "30", "x-requests-remaining": str(left)}}
+    def read(self): return b"{{}}"
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+left = [1_000_000]
+def feed(req, timeout):
+    left[0] -= 30
+    return Reply(left[0])
+b = Budget(key="k", opener=feed)
+for _ in range(int(sys.argv[1])): b.get("/x", cost=30)
+if sys.argv[2] == "kill": os.kill(os.getpid(), 9)
+""")
+env = {k: v for k, v in os.environ.items() if k not in ("ODDS_API_KEY", "RESEARCH_CREDITS")}
+for n, (calls, how) in enumerate((("3", "end"), ("70", "kill"))):
+    out = os.path.join(tmp, f"child{n}.jsonl")
+    r = subprocess.run([sys.executable, child, calls, how], env=dict(env, RESEARCH_CREDIT_LOG=out, CLAUDE_CODE_REMOTE_SESSION_ID="s1"),
+                       capture_output=True, text=True, timeout=60)
+    got = lines(out)
+    assert (r.returncode == 0) == (how == "end") and len({x["run"] for x in got}) == 1, (r, got)
+    assert all(x["script"] == os.path.join("pulls", "pull.py") and x["session"] == "s1" for x in got), got
+    if how == "end":
+        assert [(x["state"], x["spent"]) for x in got] == [("running", 30), ("end", 90)], got
+    else:
+        assert [(x["state"], x["spent"]) for x in got] == [("running", 30), ("running", 2040)], got
+ends, OB.atexit.register = [], lambda f: ends.append(f)               # a real run: the shared file, written as the script ends
+real = Budget(key="k", env={})
+assert OB.RECORD.startswith("/mnt/project-files/") and real._record == OB.RECORD and ends == [real.record]
+assert Budget(key="k", env={"RESEARCH_CREDIT_LOG": rec})._record == rec and len(ends) == 2
+budget(Feed(2_000_000), Clock())
+assert len(ends) == 2
+
 # ---- no research script calls the Odds API around the budget, and all of them still compile
 files = sorted(glob.glob(os.path.join(RES, "**", "*.py"), recursive=True))
 assert len(files) > 5, files

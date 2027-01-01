@@ -39,8 +39,7 @@ props = game(bk("fanduel", [ou(PTS, "A", 20.5, -110, -110), ou(PTS, "B", 10.5, -
              bk("novig", [ou(PTS, "A", 20.5, -102, -102), ou(PTS, "B", 10.5, -102, -102)]),
              bk("draftkings", [ou(PTS, "A", 20.5, -115, -105), ou(PTS, "B", 10.5, 110, -140)]),
              bk("betrivers", [ou(PTS, "A", 20.5, 115, -145), ou(PTS, "B", 10.5, 108, -140),
-                              ou(PTS, "C", 5.5, 120, -150)], NOW - 900),  # C: no second source, never a play. The feed reads
-             # BetRivers slowly: 15 minutes old is fine here, and no alert or main-log play at the four books (Thomas, 2026-12-30)
+                              ou(PTS, "C", 5.5, 120, -150)]),           # C: no second source, never a play
              bk("espnbet", [ou(PTS, "A", 20.5, 112, -140)]))
 combos = game(bk("fanduel", [ou(PA, "A", 25.5, -110, -110), ou("player_double_double", "A", 0.5, -110, -110)]),
               bk("novig", [ou(PA, "A", 25.5, -102, -102)]),
@@ -88,6 +87,28 @@ assert a["ev"] == 7.5 and a["clv"] == 7.5 and a["link"] == "" and a["sport"] == 
 assert len(sent) == 1 and len(main) == 1 and not S.NEW                      # no alert, nothing in the main log
 assert "left off" not in (open(S.LOG).read() if os.path.exists(S.LOG) else "")  # and no line about its links
 assert len(P.load()) == 5
+
+# a BetRivers price over 10 minutes old is no play here either (Thomas, 2026-12-30; this log took any age for one day)
+old = game(*[b if b["key"] != "betrivers" else bk("betrivers", [ou(PTS, "A", 20.5, 115, -145)], NOW - 620) for b in props["bookmakers"]], id="e7")
+assert P.see({}, old, "NBA", S.quotes(old, "prop"), NOW, ["betrivers", "espnbet"]) == 1           # theScore Bet's only
+fresh = game(*[b if b["key"] != "betrivers" else bk("betrivers", [ou(PTS, "A", 20.5, 115, -145)], NOW - 560) for b in props["bookmakers"]], id="e7")
+assert P.see({}, fresh, "NBA", S.quotes(fresh, "prop"), NOW, ["betrivers", "espnbet"]) == 2
+# said in the paper log's own name and hour: it never uses up the hour of the alerts' line for the same sportsbook
+said = lambda: [x.split(" ", 2)[2].strip() for x in open(S.LOG) if "over 10 min old" in x]
+S.OLD_SOURCE.clear(); open(S.LOG, "w").close()
+aged = lambda b: dict(b, last_update=S.iso(NOW - 620), markets=[dict(m, last_update=S.iso(NOW - 620)) for m in b["markets"]])
+oldboth = game(*[aged(b) if b["key"] in ("betrivers", "draftkings") else b for b in props["bookmakers"]], id="e8")
+S._TL.paper = True                                                           # as in the paper log's own thread (loop)
+try:
+    S.scan_event(oldboth, "prop", NOW, ["betrivers", "draftkings", "espnbet"], q=S.quotes(oldboth, "prop"))
+    S.scan_event(oldboth, "prop", NOW + 60, ["betrivers", "draftkings", "espnbet"], q=S.quotes(oldboth, "prop"))
+finally:
+    S._TL.paper = False
+assert sorted(said()) == ["paper log: BetRivers's own prices are over 10 min old, or carry no time: no play at them until they move",
+                          "paper log: DraftKings's own prices are over 10 min old, or carry no time: no play at them until they move"], said()
+S.scan_event(oldboth, "prop", NOW + 120, ["draftkings"], q=S.quotes(oldboth, "prop"))   # the alerts' scan, two minutes later
+assert said()[-1].startswith("DraftKings's own prices are over 10 min old") and len(said()) == 3, said()
+S.OLD_SOURCE.clear()
 
 # ---------------------------------------------------------------- the same prices again: nothing new, and combos wait 60 s
 calls.clear()
