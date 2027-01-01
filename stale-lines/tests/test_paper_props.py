@@ -59,7 +59,7 @@ def feed(path, **p):
 S.get = feed
 # ---------------------------------------------------------------- one region in every pull, and not BetMGM (Thomas)
 assert S.PAPER_BOOKS == ["betrivers", "espnbet"] and not set(S.PAPER_BOOKS) & set(S.ALL_TARGETS)
-assert len(S.PROP_BOOKS) == 8 and set(P.COMBO_NAMES) == {PA, "player_points_rebounds", "player_rebounds_assists"}
+assert len(S.PROP_BOOKS) == 9 and set(P.COMBO_NAMES) == {PA, "player_points_rebounds", "player_rebounds_assists"}
 assert not set(P.COMBO_NAMES) & set(S.MKT)                                  # the main scan can't read a combo
 assert set(P.COMBO_NAMES) <= set(S.PROPS["basketball_nba"]["stat"])         # and grade() can settle one
 assert all(("NBA", m) in S.PROP_DISP for m in P.COMBO_NAMES)
@@ -197,7 +197,7 @@ assert {s["extra"] for s in v["NBA Pts+Ast"]["sides"]} == {None}
 assert all(sum(s["plays"] for s in r["sides"]) == r["plays"] for r in v.values()), v
 assert v["NBA Pts+Ast"]["plays"] == 1 and v["NBA Pts+Ast"]["extra"] is None  # two books, one play
 full = C.view(S.ts(START) + 5 * 3600)
-assert len(full["paper"]) == 8 and not any("Paper log" in e for e in full["errors"]), full["errors"]
+assert len(full["paper"]) == 11 and not any("Paper log" in e for e in full["errors"]), full["errors"]
 assert "Paper" not in {r["tracker"] for r in full["markets"]} | {x["tracker"] for x in full["alerts"]["add"]}
 assert "Paper" not in C.ALERT_TRACKERS and all(r["tracker"] != "Paper" for r in full["combined"]["by"])
 page = open(os.path.join(os.path.dirname(HERE), "nfl-props-tracker", "app.html"), encoding="utf-8").read()
