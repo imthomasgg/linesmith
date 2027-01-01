@@ -243,7 +243,8 @@ sys.path[:0] = sys.argv[1:]
 import dashboard as D
 main = open(D.__file__, encoding="utf-8").read().split('if __name__ == "__main__":')[1]
 started = re.findall(r"import (\w+)(?:; \1\.start\(\)|$)", main, re.M)
-assert {"tennis", "nba_live_fav", "nba_live_props", "nba_live_daily", "kalshi_new_series", "kalshi_rewards", "weekly_report"} <= set(started), started
+assert {"tennis", "nba_live_props", "nba_live_daily", "kalshi_new_series", "kalshi_rewards", "weekly_report"} <= set(started), started
+assert "nba_live_fav" not in started and "nba_live_fav.start" not in main, started   # stopped (Thomas, 2027-01-01)
 for m in started + ["stale_lines", "clv", "alerted"]:
     __import__(m)
 def get(path):

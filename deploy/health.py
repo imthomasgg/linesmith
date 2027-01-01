@@ -2,7 +2,7 @@
 A check that stops getting pings alerts Discord (set up on healthchecks.io).
 HC_NFL, HC_TENNIS, HC_KALSHI, HC_STALE are ping URLs in /etc/linesmith.env; a missing one is skipped.
 HC_NFL is the stale-line scanner's alarm since 2026-12-21 (Thomas: "reuse the NFL check"): the scan it was made for is
-off. Since 2026-12-24 it covers the two NBA live logs too. HC_STALE says the same on a check of its own, if one is ever set up."""
+off. Since 2026-12-24 it covers the NBA live props log too. HC_STALE says the same on a check of its own, if one is ever set up."""
 import json, os, re, sys, time, urllib.request
 from datetime import datetime, timedelta
 
@@ -44,12 +44,12 @@ def scanner(st, now):
             ", ".join(f"{n} never" if a is None else f"{n} {a:.0f} min ago" for n, a in age.items()))
 
 def live(now):
-    """(healthy, note) from the two NBA live logs, whose plays are alerted since 2026-12-22: each finished a poll in the
-    last 30 minutes (they look every 10 minutes when no game is on). They stopped unseen before (self-audit 2026-12-24).
+    """(healthy, note) from the NBA live props log, whose plays are alerted since 2026-12-22: it finished a poll in the
+    last 30 minutes (it looks every 10 minutes when no game is on). It stopped unseen before (self-audit 2026-12-24).
     A log its own credit guard stopped is named in the note, not a fault: a check stuck on red would hide the scanner's
-    next one. A log that is switched off for good comes out of this list in the same change."""
+    next one. A log that is switched off for good comes out of this list in the same change (live favourites, 2027-01-01)."""
     ok, note = True, []
-    for name, label in (("nba_live_props", "live props"), ("nba_live_fav", "live favourites")):
+    for name, label in (("nba_live_props", "live props"),):
         try:
             with open(f"{R}/Model/tennis-longshots/tracking/{name}_state.json") as f:
                 st = json.load(f)
@@ -96,7 +96,7 @@ try:
 except Exception as e:
     disc = False, f"Discord channels not checked: {type(e).__name__}"
 
-# HC_NFL: the scanner and the NBA live logs are healthy, Discord knows both alert channels and the dashboard answers. The
+# HC_NFL: the scanner and the NBA live props log are healthy, Discord knows both alert channels and the dashboard answers. The
 # NFL scan is off (Thomas, 2026-12-20); if it is ever turned back on, its last scan must also have finished in the last hour without an error (scans run every 15 min; a
 # scan stuck behind a hung download keeps the old last_scan and no error).
 try:

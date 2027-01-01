@@ -333,10 +333,8 @@ if __name__ == "__main__":
         # NBA spread-fade paper log removed (Thomas, 2026-12-18); its old CSV stays in tracking/
         if tennis.DIR not in sys.path:
             sys.path.insert(0, tennis.DIR)
-        try:  # NBA live favourites vs Kalshi paper log (Thomas, 2026-12-11): Odds API every 60 s during games
-            import nba_live_fav; nba_live_fav.start()
-        except Exception as e:
-            print(f"nba_live_fav not started: {e}")
+        # The NBA live favourites log is stopped (Thomas, 2027-01-01): only 10% of its prices were still offered a minute
+        # later. Its results stay on the page (nba_live_fav.view()); nothing starts it.
         try:  # NBA live player props vs Kalshi paper log (Thomas, 2026-12-18): 4 credits a live game a minute
             import nba_live_props; nba_live_props.start()
         except Exception as e:
