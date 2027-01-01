@@ -59,7 +59,7 @@ def feed(path, **p):
 S.get = feed
 # ---------------------------------------------------------------- one region in every pull, and not BetMGM (Thomas)
 assert S.PAPER_BOOKS == ["betrivers", "espnbet"] and not set(S.PAPER_BOOKS) & set(S.ALL_TARGETS)
-assert len(S.PROP_BOOKS) == 9 and set(P.COMBO_NAMES) == {PA, "player_points_rebounds", "player_rebounds_assists"}
+assert len(S.PROP_BOOKS) == 8 and set(P.COMBO_NAMES) == {PA, "player_points_rebounds", "player_rebounds_assists"}
 assert not set(P.COMBO_NAMES) & set(S.MKT)                                  # the main scan can't read a combo
 assert set(P.COMBO_NAMES) <= set(S.PROPS["basketball_nba"]["stat"])         # and grade() can settle one
 assert all(("NBA", m) in S.PROP_DISP for m in P.COMBO_NAMES)
@@ -70,7 +70,7 @@ S.poll(main, NOW)
 assert [(r["book"], r["player"]) for r in main.values()] == [("draftkings", "B")], main
 assert [r["player"] for r in sent] == ["B"] and {b["book"] for b in S.BOARDS["main"]} == {"draftkings"}
 pull = next(p for path, p in calls if path == "basketball_nba/events/e1/odds")
-assert pull["bookmakers"].split(",") == S.PROP_BOOKS and PA not in pull["markets"]
+assert pull["bookmakers"] == S.prop_books("NBA") and PA not in pull["markets"]
 assert len(S.PAPER) == 1
 
 # ---------------------------------------------------------------- the paper pass: a row a book, and the combos in their own pull

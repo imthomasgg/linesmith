@@ -32,7 +32,8 @@ def km(strike, bid, ask, name="Luka Dončić", day="26DEC19", series="KXNBAPTS",
 
 
 # ---------------------------------------------------------------- plays and alerts are the same with and without the tag
-assert S.TAG_BOOKS == ["prophetx"] and "prophetx" in S.PROP_BOOKS and len(S.PROP_BOOKS) <= 10  # still one region
+assert S.prop_books("NBA").split(",") == S.PROP_BOOKS + ["prophetx"] and len(S.PROP_BOOKS) + 1 <= 10  # still one region
+assert all(S.prop_books(s).split(",") == S.PROP_BOOKS for s in ("NHL", "NFL")) and "prophetx" not in S.PROP_BOOKS  # NHL: a credit more a pull
 assert not {"prophetx", "kalshi"} & set(S.TARGETS + S.ALL_TARGETS + S.PROP_CONFIRM + S.PAPER_BOOKS + [S.PROP_SHARP])
 base = [bk("fanduel", -130, 100), bk("draftkings", 105, -135), bk("pinnacle", -125, 105), bk("novig", -120, 110)]
 # ProphetX at any price, even one that would make or break every play here
@@ -187,6 +188,7 @@ assert not T.verdict(no(300))["drop"]                                      # not
 
 # ---------------------------------------------------------------- it runs in the scanner, and is on no alert list
 src = open(os.path.join(HERE, "stale_lines.py"), encoding="utf-8").read()
+assert src.count('bookmakers=prop_books(cfg["sport"])') == 2  # the 5-minute poll and the fast loop
 assert "paper_sharp_tag.start()" in src and src.count("TAGS.append(") == 1 and "paper_sharp_tag" in __import__("scanner").RUNS
 assert "Paper" not in C.ALERT_TRACKERS
 print("paper sharp tag: all checks passed")

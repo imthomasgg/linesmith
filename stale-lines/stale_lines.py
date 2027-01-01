@@ -32,7 +32,7 @@ that fair price has a stale line. Same line only (a spread or total at the same 
 Runs as two threads (start()) in the alert scanner's own service (scanner.py, linesmith-scanner; inside the
 dashboard until 2026-12-18, where every dashboard restart stopped the alerts): the 5-minute poll (game lines all day, props for events that
 start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Costs (a bookmakers= list of up to 10 books bills as 1 region, 11-20 as 2):
-3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (9 books; 10 or fewer = 1 region).
+3 credits a sport a poll for game lines (9 books), 4 credits an event a poll for props (8 books, 9 for the NBA; 10 or fewer = 1 region).
 - Fast loop (Thomas, 2026-12-16): NBA, NFL, NHL and NCAAB game lines all day, against the same Pinnacle fair and
   the same confirmation sources. 9 books = 1 region: 3 credits a sport a call.
 - Faster polling (Thomas, 2026-12-17): the fast loop runs in its own thread, so the 5-minute poll (props, the Kalshi bot)
@@ -185,14 +185,15 @@ FAST_CONFIRM = GAME_CONFIRM
 FAST_BOOKS = list(dict.fromkeys(FAST_TARGETS + [GAME_SHARP] + FAST_CONFIRM + GAME_WATCH))  # at most 10 = 1 region
 ALL_TARGETS = list(dict.fromkeys(TARGETS + FAST_TARGETS))  # the only books a play is recommended at
 PROP_SHARP, PROP_CONFIRM = "fanduel", ["pinnacle", "novig"]
-# Paper only (Thomas, 2026-12-29; paper_props.py): these books ride in every prop pull, 9 books in all, so still one region
+# Paper only (Thomas, 2026-12-29; paper_props.py): these books ride in every prop pull, 8 books in all, so still one region
 # and no extra credits. Never flagged, alerted or logged here: what was pulled goes in the queue PAPER, for that file's
 # own thread. ESPN BET is theScore Bet now; the Odds API kept the key.
 PAPER_BOOKS = ["betrivers", "espnbet"]
+PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS))  # at most 10 = 1 region
 # Also paper only (Thomas, 2027-01-01; paper_sharp_tag.py): ProphetX, for the sharp average that file tags each new NBA prop
-# with. It backs no play.
+# with. It backs no play. NBA prop pulls only (prop_books()): a pull is billed by the markets it returns, and NHL blocked
+# shots come from ProphetX alone, so there it cost a credit a pull for nothing (4 instead of 3, measured the same day).
 TAG_BOOKS = ["prophetx"]
-PROP_BOOKS = list(dict.fromkeys(TARGETS + [PROP_SHARP] + PROP_CONFIRM + PAPER_BOOKS + TAG_BOOKS))  # at most 10 = 1 region
 PAPER_PROPS = True
 PAPER_NFL_ALTS = True  # BetRivers NFL alternates, paper only, with pulls of their own (Thomas, 2026-12-31; paper_nfl_alts.py)
 PAPER_CORNERS = True  # soccer total corners at FanDuel and BetRivers, the same way (Thomas, 2027-01-01; paper_corners.py)
@@ -1512,7 +1513,6 @@ def poll(rows=None, now=None):
             if evs is None:
                 errors.append(f"{sport} game lines"); continue
             scan(evs, sport, sk)
-    pbooks = ",".join(PROP_BOOKS)
     for sk, cfg in PROPS.items():
         events = events_list(sk, now)  # free
         if events is None:
@@ -1525,7 +1525,7 @@ def poll(rows=None, now=None):
             if got is not None:
                 scanned += got
                 continue
-            ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks, markets=",".join(pulled(cfg["sport"], cfg["markets"])),
+            ev = get(f"{sk}/events/{e['id']}/odds", bookmakers=prop_books(cfg["sport"]), markets=",".join(pulled(cfg["sport"], cfg["markets"])),
                      oddsFormat="american", includeLinks="true")
             if not ev:  # no answer, or an empty one ({}), which used to end the whole poll (self-audit 2026-12-27)
                 errors.append(f"props {e['away_team']} @ {e['home_team']}"); continue
@@ -1599,12 +1599,11 @@ def fast_jobs(now, logged=()):
                                                     oddsFormat="american", includeLinks="true")))
     if not FAST or saver():
         return jobs
-    pbooks = ",".join(PROP_BOOKS)
     for sk, cfg in PROPS.items():
         for e in (EVENTS.get(sk) or (0, []))[1] or []:  # read every 5 minutes by poll() (fast_poll if it stops)
             if hot(ts(e["commence_time"]), now):
                 jobs.append((("prop", e["id"]), cfg["sport"], "prop", PROP_EVERY.get(sk, HOT_EVERY),
-                             lambda sk=sk, e=e, cfg=cfg: get(f"{sk}/events/{e['id']}/odds", bookmakers=pbooks,
+                             lambda sk=sk, e=e, cfg=cfg: get(f"{sk}/events/{e['id']}/odds", bookmakers=prop_books(cfg["sport"]),
                                                              markets=",".join(pulled(cfg["sport"], cfg["markets"])),
                                                              oddsFormat="american", includeLinks="true")))
     if MORE_SPORTS:  # leagues the 5-minute poll found with a game soon (its events lists, refreshed every MORE_CHECK)
@@ -1640,6 +1639,11 @@ def bot_live():
         return not kalshi_bot.killed()
     except Exception:
         return True
+
+
+def prop_books(sport):
+    """The books of one prop pull, as the feed takes them: PROP_BOOKS, and TAG_BOOKS for the NBA."""
+    return ",".join(PROP_BOOKS + (TAG_BOOKS if SHARP_TAG and sport == "NBA" else []))
 
 
 def pulled(sport, markets, logged=(), event_id=None):
