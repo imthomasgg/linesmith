@@ -186,7 +186,8 @@ whole = v["markets"][0]
 assert whole["market"] == "NBA Points" and whole["clv"]["n"] == 205 and whole["alerts"] == "on", whole  # a losing side leads
 assert (T["NBA Points", "Over"]["alerts"], T["NBA Points", "Under"]["alerts"]) == ("off", "on")
 assert T["In-game points", "Over"]["alerts"] == "off" and T["3s, 25% model blend", "Over"]["alerts"] is None
-assert [(x["market"], x["side"]) for x in v["losing"]] == [("NBA Points", "Under")] and v["alerts"]["losing"] == []
+assert [(x["market"], x["side"]) for x in v["losing"]] == [("NBA Points", "Under")]
+assert [(x["market"], x["side"]) for x in v["alerts"]["losing"]] == [("NBA Points", "Under")]  # listed with both: a side is asked about by itself
 assert v["count"] == {"losing": 1, "ahead": 0, "beating": 1, "early": 7}, v["count"]
 assert T["NBA Moneyline", "Underdog"]["plays"] == 1 and T["NBA Moneyline", "Favourite"]["plays"] == 0
 assert v["with_close"] == 205 + 1 + 1 + 2 + 1

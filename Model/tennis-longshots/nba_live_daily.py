@@ -4,12 +4,12 @@ morning at 9 AM Eastern, not after noon, never twice (STATE); if Discord doesn't
 Runs as one thread inside the dashboard (start()). Read-only: it reads the two live logs and changes nothing.
 
 - The day: yesterday's games, by the dashboard's day (nba_live_fav.day_of: the day the game started, to 3 AM Eastern).
-- First card, the plays alerted in the channel: those in a market that was on the Discord alert list (clv.load_alerts())
+- First card, the plays alerted in the channel: those whose side of a market was on the Discord alert list (clv.added())
   by that day, not on a side or at a book that was off (nba_live_alerts.alerts_off(): no live prop Overs and nothing at
   Fanatics since 2026-12-27, no threes Unders and no favourites since 2026-12-28; those get lines of their own, the
   books last, so a Fanatics Over is under Overs). Totals, one line per market (a
-  night has 100+ plays, too many to list), the plays still up at the next check about a minute later, and the markets
-  logged but not alerted yet. 1 unit a play at the logged price.
+  night has 100+ plays, too many to list), the plays still up at the next check about a minute later, and the sides
+  logged but not alerted yet, each with its own count. 1 unit a play at the logged price.
 - Second card, so far: every alert, the ones still up a minute later, and every live play logged, with a 95% range on
   the ROI of the last (nba_live_props.roi_band: one game counts once).
 - The props' second log (nba_live_props.py, SECOND LOG: a bet at FanDuel or DraftKings that Fanatics had taken in the log)
@@ -81,12 +81,14 @@ def off(p):
 
 
 def was_alerted(p, added):
-    """Whether a play was sent to the channel: its market was on the alert list (added, see payload()) and nothing was off."""
-    return added.get((p["tracker"], p["market"]), "9999") <= p["day"] and not off(p)
+    """Whether a play was sent to the channel: its side was on the alert list (added, see payload()) and nothing was off."""
+    A._stale()
+    import clv
+    return clv.since(added, p["tracker"], p["market"], p["side"]) <= p["day"] and not off(p)
 
 
 def payload(ps, day, added, need=100):
-    """The Discord message for the games of `day` (a date). added: {(tracker, market): the date its alerts began}."""
+    """The Discord message for the games of `day` (a date). added: clv.added(), since when each side alerts."""
     S = A._stale()
     iso = day.isoformat()
     ps = [p for p in ps if p["day"] and p["day"] <= iso]
@@ -117,11 +119,13 @@ def payload(ps, day, added, need=100):
                             "value": line("Those only", total(up)) if up else "None of them", "inline": False})
     else:
         e["description"] = "No live plays alerted for yesterday's games." if today else "No live plays logged for yesterday's games."
-    if rest:
-        have = lambda k: sum(p["clv"] is not None for p in of(ps, k))
+    if rest:  # side by side, as the alert list judges them
+        key = lambda p: (p["tracker"], p["market"], p["side"])
+        have = lambda k: sum(p["clv"] is not None and key(p) == k for p in ps)
+        n = lambda k: sum(key(p) == k for p in rest)
         e["fields"].append({"name": "Logged, not alerted yet", "inline": False, "value": "\n".join(
-            line(name(k[1]), total(of(rest, k)), clv=False)
-            + (f" · {have(k)} of {need} plays" if have(k) < need else "") for k in groups(rest))})
+            line(name(k[1]) + (f" {k[2]}s" if k[2] else ""), total([p for p in rest if key(p) == k]), clv=False)
+            + (f" · {have(k)} of {need} plays" if have(k) < need else "") for k in sorted({key(p) for p in rest}, key=lambda k: (-n(k), k)))})
     if muted:
         books = {A.BOOK.get(b, b) for b in A.BOOKS_OFF}  # last, with what the sides above leave
         e["fields"].append({"name": "Logged, alerts off", "inline": False, "value": "\n".join(

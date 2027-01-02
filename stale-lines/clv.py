@@ -19,22 +19,24 @@ By side (Thomas, 2026-12-30): a market with Overs and Unders is listed as two ro
 units, ROI and status (by_side()). So each side is flagged on its own plays, and a market whose two sides are only losing
 together is still flagged, as a whole (losing()). Moneylines and spreads are split into Favourites and Underdogs the same
 way (team_side()), with a soccer market's Draws on a row of their own once it has one; the live favourites are favourites
-by their rule and stay one row. The rows in view()'s "markets" stay whole, with the sides inside ("sides"): the alert
-rules below count both sides together, except in EACH_SIDE.
+by their rule and stay one row. The rows in view()'s "markets" stay whole, with the sides inside ("sides"). Alerts go by
+side too (below).
 
 Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
 play in all three, so the ROI is the total units over the total graded plays.
 
-Discord alerts (Thomas, 2026-12-21): only plays in a market on the alert list (ALERTS, alert_markets.json, by tracker
-and market as named here) go to Discord; every play is still logged and graded, so the other markets keep building
-toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()); one in
-EACH_SIDE (NCAAB moneylines; Thomas, 2027-01-02) needs FLAG_N+ on each of its sides, not on the two together. The
-nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the markets that have earned it (add_alerts())
-and asks Thomas about any listed market that is now losing to the close: nothing is taken off the list automatically.
+Discord alerts (Thomas, 2026-12-21): only plays on the alert list (ALERTS, alert_markets.json, by tracker, market and
+side as named here) go to Discord; every play is still logged and graded, so the rest keeps building toward FLAG_N. Each
+side of a market earns its own place, with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()), whatever
+the other side has (Thomas, 2027-01-02: "have each side start when it hits 100. Do this for all markets that have been
+split into two sides"). Until that day a market earned it as a whole: those entries have no side and cover both. The
+nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the sides that have earned it (add_alerts())
+and asks Thomas about any listed one that is now losing to the close: nothing is taken off the list automatically.
 Stale lines and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live plays go to a
-channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none. The list knows no sides: the ones
-Thomas turned off are in stale_lines.SIDES_OFF and nba_live_alerts.SIDES_OFF (sides_off()), so adding a market here can't
-bring one back. The Alerted tab (alerted.py) shows every past play that these rules, as they are now, let through.
+channel of their own (LIVE_TRACKERS, nba_live_alerts.py). The 3s model sends none. The sides Thomas turned off are not
+in the list but in stale_lines.SIDES_OFF and nba_live_alerts.SIDES_OFF (sides_off()), which come first: they aren't up for
+adding, and an entry here can't bring one back. The Alerted tab (alerted.py) shows every past play that these rules, as
+they are now, let through.
 
 Polymarket check (Thomas, 2026-12-20): stale-line game-line plays split by Polymarket's view at the moment of the flag
 (it agrees = +EV at our price too, disagrees, or no quote), from WATCH_SINCE on. Polymarket is watch only in the
@@ -46,12 +48,9 @@ ROOT = os.path.dirname(HERE)
 NBA_PROPS = os.path.join(ROOT, "nba-props")
 TENNIS = os.path.join(ROOT, "Model", "tennis-longshots")  # nba_live_fav.py, nba_live_props.py
 FLAG_N = 100  # plays with a close before a market is judged
-ALERTS = os.path.join(HERE, "alert_markets.json")  # the markets whose plays go to Discord (Thomas, 2026-12-21)
+ALERTS = os.path.join(HERE, "alert_markets.json")  # what goes to Discord, by market and side (Thomas, 2026-12-21)
 LIVE_TRACKERS = ("NBA live props", "NBA live favourites")  # alerts in their own channel (Thomas, 2026-12-22)
 ALERT_TRACKERS = ("Stale lines",) + LIVE_TRACKERS  # the trackers that send Discord alerts
-# markets that join the alert list only once each of these sides has FLAG_N plays with a close, however many they have
-# together (Thomas, 2027-01-02: "Don't add the NCAAB moneylines to alerts until each side hits 100 plays"). His to change
-EACH_SIDE = {("Stale lines", "NCAAB Moneyline"): ("Favourite", "Underdog")}
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
@@ -125,6 +124,11 @@ def _path(p):
         sys.path.insert(0, p)
 
 
+def play_side(r):
+    """The side a stale-line play counts for and alerts by: Over, Under, Favourite, Underdog or Draw (its pick otherwise)."""
+    return team_side(r) or r["pick"]
+
+
 def team_side(r):
     """The side of a stale-line play on a team: a spread by its number (laying points or getting them, on an alternate line
     too), a moneyline or a pick'em by the sharp book's fair chance when the play was logged. The log has no price for the
@@ -150,7 +154,7 @@ def stale(now):
             continue
         k = (S.market_name(r), r["kind"])
         p = _f(r.get("profit")) if r.get("result") in ("win", "loss", "push") else None
-        groups.setdefault(k, []).append((S.play_clv(r), p, team_side(r) or r["pick"]))
+        groups.setdefault(k, []).append((S.play_clv(r), p, play_side(r)))
     return [market("Stale lines", name, v, "stale/log",
                    "FanDuel devigged" if kind == "prop" else "Pinnacle devigged") for (name, kind), v in groups.items()]
 
@@ -248,99 +252,124 @@ def scorecard(now=None):
 
 
 # ---------------------------------------------------------------- Discord alert list (Thomas, 2026-12-21)
-_AL = {"v": (None, frozenset())}  # the last read of the alert list: ((path, mtime), {(tracker, market)}), swapped whole
+_AL = {"v": (None, frozenset())}  # the last read of the alert list: ((path, mtime), alerting()'s answer), swapped whole
 
 
 def load_alerts(path=None):
-    """The alert list's entries: [{tracker, market, added, with_close, clv}]. Raises if the file can't be read."""
+    """The alert list's entries: [{tracker, market, side, added, with_close, clv}]. side: the one side the entry is for; no
+    side (or null) for a whole market, both its sides or one without sides. Raises if the file can't be read."""
     with open(path or ALERTS, encoding="utf-8") as f:
         ms = json.load(f)["markets"]
     if not all(isinstance(m.get("tracker"), str) and isinstance(m.get("market"), str) for m in ms):
         raise ValueError("every entry needs a tracker and a market")
+    if not all(m.get("side") is None or m["side"] in [s for g in SIDES for s in g] for m in ms):
+        raise ValueError("a side is one of " + ", ".join(s for g in SIDES for s in g))
     return ms
 
 
+def entry_key(m):
+    return m["tracker"], m["market"], m.get("side")
+
+
 def alerting(path=None):
-    """{(tracker, market)} whose plays go to Discord. Re-read only when the file changes (each alert asks). Raises if
-    the file can't be read: the callers then send nothing and log it, never every market by default."""
+    """{(tracker, market, side or None for the whole market)} whose plays go to Discord: ask listed(). Re-read only when the
+    file changes (each alert asks). Raises if the file can't be read: the callers then send nothing and log it, never every
+    market by default."""
     p = path or ALERTS
     key = (p, os.stat(p).st_mtime_ns)
     seen, on = _AL["v"]  # one read: both scanner threads ask, so the pair is replaced in one step, never cleared
     if seen != key:
-        on = frozenset((m["tracker"], m["market"]) for m in load_alerts(p))
+        on = frozenset(entry_key(m) for m in load_alerts(p))
         _AL["v"] = (key, on)
     return on
 
 
 def added(path=None):
-    """{(tracker, market): the date (YYYY-MM-DD) its alerts began}: which plays were alerted at the time, for the live
-    plays' 9 AM message, the results graphics and the Alerted tab's "sent" mark."""
-    return {(m["tracker"], m["market"]): m["added"] for m in load_alerts(path)}
+    """{(tracker, market, side or None for the whole market): the date (YYYY-MM-DD) its alerts began}, for since(): which
+    plays were alerted at the time, for the live plays' 9 AM message, the results graphics and the Alerted tab's "sent"
+    mark."""
+    return {entry_key(m): m["added"] for m in load_alerts(path)}
 
 
-def side_counts(row):
-    """{side: its plays with a close} for a market in EACH_SIDE (0 for a side without plays), None for any other."""
-    need = EACH_SIDE.get((row["tracker"], row["market"]))
-    have = {s["side"]: s["clv"]["n"] for s in row.get("sides") or []}
-    return None if need is None else {s: have.get(s, 0) for s in need}
+def listed(on, tracker, market, side):
+    """Whether the alert list (on: alerting()) has a play on this side: an entry for the side, or one for the whole market."""
+    return (tracker, market, side) in on or (tracker, market, None) in on
+
+
+def since(began, tracker, market, side):
+    """The date the alerts of this side began (began: added()), "9999" while it isn't listed."""
+    return min(began.get((tracker, market, s), "9999") for s in (side, None))
 
 
 def ready(row):
-    """A scorecard row that has earned Discord alerts: FLAG_N+ plays with a close (in EACH_SIDE: on each side) and an
-    average CLV of 0 or more."""
-    c, each = row["clv"], side_counts(row)
-    return (c["n"] >= FLAG_N and c["mean"] is not None and c["mean"] >= 0
-            and (each is None or all(n >= FLAG_N for n in each.values())))
+    """A scorecard row, one side's or a market's without sides, that has earned Discord alerts: FLAG_N+ plays with a close
+    and an average CLV of 0 or more."""
+    c = row["clv"]
+    return c["n"] >= FLAG_N and c["mean"] is not None and c["mean"] >= 0
 
 
-def silent(sides, tracker, market):
-    """True for a market that is off as a whole or both its Overs and Unders (sides: sides_off()): listed or not, it sends
-    no alert."""
-    off = {o["side"] for o in sides if o["tracker"] == tracker and o["market"] in (None, market)}
-    return None in off or {"Over", "Under"} <= off
+def judged(row):
+    """What the alert list judges one by one in a market: each side's row, or the row itself in a market without sides.
+    Plays with no side on them are never judged or alerted: an entry for them would be one for the whole market."""
+    return [x for x in by_side(row) if x["side"]] if row["sides"] else [dict(row, side=None)]
+
+
+def turned_off(off, tracker, market, side):
+    """True for a side Thomas turned off (off: sides_off()), by itself, with its market or in the whole tracker."""
+    return any(o["tracker"] == tracker and o["market"] in (None, market) and o["side"] in (None, side) for o in off)
+
+
+def sides_on(on, off, tracker, market):
+    """The sides of a market that alert by today's rules (on: alerting(), off: sides_off()): [] when it sends nothing, [None]
+    for all of it."""
+    if listed(on, tracker, market, None):
+        gone = [s for g in SIDES for s in g if turned_off(off, tracker, market, s)]
+        if not gone:
+            return [None]
+        return [s for g in SIDES if gone[0] in g for s in g if s not in gone]
+    return [s for g in SIDES for s in g if (tracker, market, s) in on and not turned_off(off, tracker, market, s)]
 
 
 def alert_check(rows, entries, now=None, sides=()):
-    """What the nightly self-audit acts on. on: the listed markets with their numbers today; add: markets of the
-    alerting trackers that have earned alerts but aren't listed, as entries ready for add_alerts(); losing: listed
-    markets now losing to the close (Thomas's call, never removed automatically); missing: listed markets the
-    scorecard no longer has (renamed, or their tracker failed to load). sides: sides_off(); a listed market with both
-    sides off is in none of on, add and losing: it alerts nothing and stays listed for the record of its past alerts."""
+    """What the nightly self-audit acts on, side by side (judged()). on: what alerts today, with its numbers; add: the
+    sides in the alerting trackers that have earned alerts but aren't listed, as entries ready for add_alerts(); losing:
+    the ones on that are now losing to the close (Thomas's call, never removed automatically); missing: listed markets
+    the scorecard no longer has (renamed, or their tracker failed to load). sides: sides_off(); a side that is off is in
+    none of on, add and losing. One that was listed before stays listed for the record of its past alerts."""
     from datetime import datetime
     from zoneinfo import ZoneInfo
     day = datetime.fromtimestamp(now or time.time(), ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
-    listed = {(m["tracker"], m["market"]): m for m in entries}
-    by = {(r["tracker"], r["market"]): r for r in rows}
-    each = lambda r: {"each_side": side_counts(r)} if side_counts(r) else {}  # the proof add_alerts() asks for
-    num = lambda r: {"with_close": r["clv"]["n"], "clv": r["clv"]["mean"], "status": r["clv"]["status"]}
-    on = [dict(tracker=t, market=m, added=e.get("added"), **(num(by[(t, m)]) if (t, m) in by else {}))
-          for (t, m), e in listed.items() if not silent(sides, t, m)]
-    add = [{"tracker": r["tracker"], "market": r["market"], "added": day, "with_close": r["clv"]["n"],
-            "clv": r["clv"]["mean"], **each(r)} for r in rows
-           if r["tracker"] in ALERT_TRACKERS and (r["tracker"], r["market"]) not in listed and ready(r)]
-    losing = [x for x in on if x.get("status") == "losing"]
-    missing = [{"tracker": t, "market": m} for t, m in listed if (t, m) not in by]
-    waiting = [{"tracker": r["tracker"], "market": r["market"], **each(r)} for r in rows  # held back by EACH_SIDE
-               if each(r) and (r["tracker"], r["market"]) not in listed and not ready(r)]
-    return {"flag_n": FLAG_N, "trackers": list(ALERT_TRACKERS), "on": on, "add": add, "losing": losing,
-            "missing": missing, "waiting": waiting}
-
-
-def proven(a):
-    """False for an add entry of an EACH_SIDE market that doesn't show FLAG_N+ plays with a close on each of its sides."""
-    need, got = EACH_SIDE.get((a["tracker"], a["market"])), a.get("each_side") or {}
-    return need is None or all((got.get(s) or 0) >= FLAG_N for s in need)
+    began, have = {entry_key(m): m.get("added") or "" for m in entries}, {(r["tracker"], r["market"]) for r in rows}
+    on, add = [], []
+    for r in rows:
+        for x in judged(r):
+            k = (r["tracker"], r["market"], x["side"])
+            if k[0] not in ALERT_TRACKERS or turned_off(sides, *k):
+                continue
+            e = {"tracker": k[0], "market": k[1], "side": k[2], "with_close": x["clv"]["n"], "clv": x["clv"]["mean"]}
+            if listed(began, *k):
+                on.append(dict(e, added=since(began, *k), status=x["clv"]["status"]))
+            elif ready(x):
+                add.append(dict(e, added=day))
+    missing = [{"tracker": t, "market": m, "side": s} for t, m, s in began if (t, m) not in have]
+    for t, m in dict.fromkeys((x["tracker"], x["market"]) for x in missing):  # they still alert, without numbers here
+        on += [{"tracker": t, "market": m, "side": s, "added": since(began, t, m, s)} for s in sides_on(began, sides, t, m)]
+    return {"flag_n": FLAG_N, "trackers": list(ALERT_TRACKERS), "on": on, "add": add,
+            "losing": [x for x in on if x.get("status") == "losing"], "missing": missing}
 
 
 def add_alerts(add, path=None):
-    """Append alert_check()'s add entries to the alert list (the nightly self-audit, in its checkout). Markets already
-    listed are left as they are, and one in EACH_SIDE is refused without the count of each side. Returns the entries added."""
+    """Append alert_check()'s add entries to the alert list (the nightly self-audit, in its checkout). What is listed
+    already is left as it is. An entry has to say which side it is for (null only for a market without sides) and show
+    that it met the bar: one without them, from an older answer or written by hand, is refused. Returns the entries
+    added."""
     p = path or ALERTS
     with open(p, encoding="utf-8") as f:
         d = json.load(f)
-    have = {(m["tracker"], m["market"]) for m in d["markets"]}
-    new = [{k: a[k] for k in ("tracker", "market", "added", "with_close", "clv", "each_side") if k != "each_side" or k in a}
-           for a in add if a["tracker"] in ALERT_TRACKERS and (a["tracker"], a["market"]) not in have and proven(a)]
+    have = {entry_key(m) for m in d["markets"]}
+    new = [{k: a[k] for k in ("tracker", "market", "side", "added", "with_close", "clv")} for a in add
+           if a["tracker"] in ALERT_TRACKERS and "side" in a and not listed(have, *entry_key(a))
+           and (a.get("with_close") or 0) >= FLAG_N and a.get("clv") is not None and a["clv"] >= 0]
     if new:
         d["markets"] += new
         with open(p, "w", encoding="utf-8") as f:
@@ -393,16 +422,15 @@ def view(now=None):
     except Exception as e:
         al = None
         errors.append(f"Alert list: {type(e).__name__}: {e}")
-    listed = {(m["tracker"], m["market"]) for m in (al or {}).get("on", [])}
-    ready_now = {(m["tracker"], m["market"]) for m in (al or {}).get("add", [])}
-    for r in rows:  # on: sent to Discord; ready: earned it, added at the next nightly audit; off: building, or both
-        # sides off; None: no alerts
-        k = (r["tracker"], r["market"])
-        r["alerts"] = (None if r["tracker"] not in ALERT_TRACKERS or al is None else
-                       "on" if k in listed else "ready" if k in ready_now else "off")
-        for s in r["sides"]:  # a side Thomas turned off is off, whatever its market is
-            gone = any(o["tracker"] == k[0] and o["market"] in (None, k[1]) and o["side"] in (None, s["side"]) for o in off)
-            s["alerts"] = "off" if r["alerts"] and gone else r["alerts"]
+    sent, ready_now = ({entry_key(m) for m in (al or {}).get(k, [])} for k in ("on", "add"))
+    for r in rows:  # on: sent to Discord; ready: earned it, added at the next nightly audit; off: building, or turned
+        # off; None: no alerts. Each side has its own; a market is on or ready when a side of it is
+        say = lambda side: (None if r["tracker"] not in ALERT_TRACKERS or al is None else
+                            "on" if (r["tracker"], r["market"], side) in sent else
+                            "ready" if (r["tracker"], r["market"], side) in ready_now else "off")
+        for s in r["sides"]:
+            s["alerts"] = say(s["side"])
+        r["alerts"] = next((a for a in ("on", "ready") if a in [s["alerts"] for s in r["sides"]]), say(None))
     try:  # the paper log (Thomas, 2026-12-29): beside the markets, in no total, and never up for alerts
         import paper_corners, paper_nfl_alts, paper_props, paper_sharp_tag
         paper = (paper_props.view(now) + paper_nfl_alts.view(now) + paper_corners.view(now)

@@ -68,7 +68,7 @@ assert sh["a"]["commence"] == LATER
 
 # ---------------------------------------------------------------- 2. Discord: limits, bad links, refused cards
 os.environ["STALE_WEBHOOK"] = "https://discord.invalid/hook"
-clv.alerting = lambda: {("Stale lines", "NBA Points")}
+clv.alerting = lambda: {("Stale lines", "NBA Points", None)}
 sent, answers = [], []
 
 
@@ -90,7 +90,7 @@ S.urllib.request.urlopen = fake_urlopen
 
 
 def play(i, link="https://sportsbook.fanduel.com/addToBetslip?marketId=1&selectionId=2"):
-    return {"id": str(i), "sport": "NBA", "market": "player_points", "player": f"Player Number{i}", "pick": "Under",
+    return {"id": str(i), "sport": "NBA", "kind": "prop", "market": "player_points", "player": f"Player Number{i}", "pick": "Under",
             "point": 20.5, "price": 105, "book": "fanduel", "fair": 0.52, "fair_odds": -108, "playable_to": 100,
             "ev": 6.0 - i / 100, "commence": LATER, "game": "Los Angeles Clippers @ Miami Heat", "first_seen": S.iso(now),
             "confirm": {"pinnacle": 3.1, "novig": 2.2}, "link": link}

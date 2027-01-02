@@ -53,15 +53,25 @@ assert v["Record"] == "`2-2`" and v["Avg CLV, 5 min later"] == "`+4.00%`" and v[
 assert v["Still up a minute later: 2 of 6"] == "**Those only** · 2-0 · `+2.00u` · ROI +100.0% · CLV +7.0%", v
 rest = v["Logged, not alerted yet"].split("\n")
 assert rest == ["**Moneyline** · 1-0 · `+0.50u` · ROI +50.0% · 1 of 100 plays",
-                "**Assists** · 0-1 · `-1.00u` · ROI -100.0% · 1 of 100 plays",
-                "**Rebounds** · 1-0 · `+1.00u` · ROI +100.0% · 1 of 100 plays"], rest
+                "**Assists Overs** · 0-1 · `-1.00u` · ROI -100.0% · 1 of 100 plays",
+                "**Rebounds Overs** · 1-0 · `+1.00u` · ROI +100.0% · 1 of 100 plays"], rest
 assert far["description"].split("\n") == ["**Alerts here** · 2-2 · `+0.00u` · ROI +0.0% · CLV +4.0%",
                                           "**Of those, still up a minute later** · 2-0 · `+2.00u` · ROI +100.0% · CLV +7.0%",
                                           "**Every live play logged** · 5-3 · `+1.40u` · ROI +17.5% · CLV +6.7%"], far["description"]
 assert "ROI +17.5%" in far["fields"][0]["name"] and "95% range" in far["fields"][0]["value"] and "●" in far["fields"][0]["value"]
 # the next day rebounds alert too, and a day with nothing says so
-assert D.payload([dict(D.plays()[7], day="2026-12-23")], date(2026, 12, 23), {(N.TRACKER, "In-game rebounds"): "2026-12-23"})[
-    "content"] == "Live plays, Wed Dec 23: 1-0, +1.00u"
+reb = D.plays()[7]
+for side, said in ((None, "1-0, +1.00u"), ("Over", "1-0, +1.00u"), ("Under", "no alerts")):  # listed whole, or a side alone
+    assert D.payload([dict(reb, day="2026-12-23")], date(2026, 12, 23), {(N.TRACKER, "In-game rebounds", side): "2026-12-23"})[
+        "content"] == "Live plays, Wed Dec 23: " + said, side
+# "not alerted yet" goes side by side: 2 Overs and 1 Under with a close, each with its own count, the one listed not in it
+both = [dict(reb, day="2026-12-23", key=i, side=s) for i, s in enumerate(("Over", "Over", "Under"))]
+for listed, want in (({}, ["**Rebounds Overs** · 2-0 · `+2.00u` · ROI +100.0% · 2 of 100 plays",
+                           "**Rebounds Unders** · 1-0 · `+1.00u` · ROI +100.0% · 1 of 100 plays"]),
+                     ({(N.TRACKER, "In-game rebounds", "Over"): "2026-12-23"},
+                      ["**Rebounds Unders** · 1-0 · `+1.00u` · ROI +100.0% · 1 of 100 plays"])):
+    f = {x["name"]: x["value"] for x in D.payload(both, date(2026, 12, 23), listed)["embeds"][0]["fields"]}
+    assert f["Logged, not alerted yet"].split("\n") == want, f
 quiet = D.message(date(2026, 12, 25))
 assert quiet["content"] == "Live plays, Fri Dec 25: no alerts" and "No live plays logged" in quiet["embeds"][0]["description"]
 only = D.message(date(2026, 12, 21))
@@ -86,7 +96,7 @@ N.save_rows(N.load_rows() + [prop(D27, "PTS", "won", "2.0", game="26DEC27OKCHOU"
 favs = F.load_rows()
 F.save_rows([dict(favs[0], book="fanatics")] + [dict(favs[0], logged_at=D27, tip=D27, event="KXNBAGAME-26DEC27OKCHOU", team="OKC", book=b)
                                                 for b in ("fanatics", "draftkings")])
-C_ADDED = {(N.TRACKER, "In-game points"): "2026-12-22", (F.TRACKER, F.MARKET): "2026-12-22"}
+C_ADDED = {(N.TRACKER, "In-game points", None): "2026-12-22", (F.TRACKER, F.MARKET, None): "2026-12-22"}
 both = D.payload(D.plays(), date(2026, 12, 27), C_ADDED)
 v = {f["name"]: f["value"] for f in both["embeds"][0]["fields"]}
 assert both["embeds"][0]["description"].split("\n") == ["2 live plays alerted here", "**Moneyline** · 1-0 · `+0.50u` · ROI +50.0% · CLV +20.0%",
@@ -111,7 +121,7 @@ F.save_rows(favs)
 for tip, iso in ((D27, date(2026, 12, 27)), (D28, date(2026, 12, 28))):
     N.save_rows([prop(tip, "3PM", "won", "1.0", side="Under"), prop(tip, "PTS", "lost", "-1.0", side="Under"), prop(tip, "3PM", "lost", "-1.0"),
                  prop(tip, "3PM", "won", "2.0", side="Under", book="fanatics"), prop(tip, "AST", "won", "3.0", side="Under", book="fanatics")])
-    m = D.payload(D.plays(), iso, {(N.TRACKER, N.market_name(s)): "2026-12-22" for s in ("PTS", "3PM", "AST")})
+    m = D.payload(D.plays(), iso, {(N.TRACKER, N.market_name(s), None): "2026-12-22" for s in ("PTS", "3PM", "AST")})
     f = {f["name"]: f["value"] for f in m["embeds"][0]["fields"]}["Logged, alerts off"].split("\n")
     f = [x[:x.index("u`") + 2] for x in f]
     if iso.day == 27:
@@ -124,7 +134,7 @@ N.save_rows(old)
 assert D.line("X", D.total([dict(D.plays()[1], clv=-0.02)])).endswith("CLV +0.0%")
 # a night of 300 plays in every market stays inside Discord's limits
 big = [dict(D.plays()[1], market=k, day="2026-12-22") for k in ("In-game points", "In-game threes", "In-game rebounds", "In-game assists", F.MARKET) for _ in range(60)]
-b = D.payload(big, date(2026, 12, 22), {(N.TRACKER, k): "2026-12-22" for k in ("In-game points", "In-game threes")})
+b = D.payload(big, date(2026, 12, 22), {(N.TRACKER, k, None): "2026-12-22" for k in ("In-game points", "In-game threes")})
 assert sum(S.embed_chars(e) for e in b["embeds"]) < 2500 and all(len(f["value"]) <= 1024 for e in b["embeds"] for f in e.get("fields", []))
 
 # ---- the graphic: the alerted plays only, the second log's among them, so its record is the message's first line

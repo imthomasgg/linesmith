@@ -142,12 +142,13 @@ def view(now=None):
     for start in starts:
         since = [p for p in plays if p["day"] >= start]
         markets = []
-        for tracker, market in on:
-            if C.silent(sides, tracker, market):
+        for tracker, market in {k[:2] for k in on}:
+            alert = C.sides_on(on, sides, tracker, market)
+            if not alert:
                 continue
             ps = [p for p in since if (p["tracker"], p["market"]) == (tracker, market)]
-            off = [o["side"] for o in sides if o["tracker"] == tracker and o["market"] in (None, market)]
-            markets.append(dict(summed(ps), kind=KINDS[C.ALERT_TRACKERS.index(tracker)], market=market, sides_off=off))
+            markets.append(dict(summed(ps), kind=KINDS[C.ALERT_TRACKERS.index(tracker)], market=market,
+                                sides=[s for s in alert if s]))  # the sides that alert, [] for the whole market
         markets.sort(key=lambda m: (KINDS.index(m["kind"]), -m["n"], m["market"]))
         by[start] = {"views": {"all": record(since, now), **{k: record([p for p in since if p["kind"] == k], now) for k in KINDS}},
                      "markets": markets}

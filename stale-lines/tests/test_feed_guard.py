@@ -244,7 +244,7 @@ assert G.no_key("x?a=1&apiKey=abc&b=2 'apiKey=zz'") == "x?a=1&apiKey=***&b=2 'ap
 # a webhook pasted without https:// fails with an error that quotes it, token and all
 import clv, lateness
 play = next(r for r in sent if r["event_id"] == "e2")
-clv.alerting, lateness.sent = lambda: {("Stale lines", G.market_name(play))}, lambda *a: None
+clv.alerting, lateness.sent = lambda: {("Stale lines", G.market_name(play), None)}, lambda *a: None
 os.environ["STALE_WEBHOOK"] = "discord.com/api/webhooks/123/TOKEN456"
 G.alert([play])
 del os.environ["STALE_WEBHOOK"]
