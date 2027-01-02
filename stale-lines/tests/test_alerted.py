@@ -183,6 +183,10 @@ assert p == ["Ut"] and m == [("NBA Moneyline", ["Favourite"], 1)], (p, m)
 S.SIDES_OFF = {("NBA Moneyline", "Favourite"): "2026-12-28"}              # the switch goes by the same sides, and comes first
 assert shown({(*ml, "Favourite"): "2026-12-20"})[:2] == ([], [])
 S.SIDES_OFF = off
+# a side that joins the list changes the rules too: its plays until then are what got it there, so they can't test them
+listed(more={(*ml, "Favourite"): "2026-12-29"})
+o = T.view(NOW)
+assert o["rules"] == "2026-12-29" == o["starts"][-1] and W(o, "2026-12-29")["all"]["n"] == 0 and "Ut" in {p[:2] for p in who(o, "pre")}, o["starts"]
 listed()
 A.SIDES_OFF, A.BOOKS_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}, {}  # Fanatics back on: its plays, not the same bets twice
 o = T.view(NOW)

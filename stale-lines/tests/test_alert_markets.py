@@ -147,7 +147,8 @@ del os.environ["STALE_WEBHOOK"]
 
 # ---- alert_check: what the nightly audit adds, and what it asks Thomas about
 def row(tracker, market, xs):
-    return C.market(tracker, market, [(x, None) for x in xs], "stale/log", "")
+    side = None if tracker in C.NO_SIDES else "Under" if tracker == "NBA live props" else "Favourite" if "Spread" in market or "Moneyline" in market else "Over"
+    return C.market(tracker, market, [(x, None, side) for x in xs], "stale/log", "")
 
 
 rows = [row("Stale lines", "NBA Spread", [0.0] * 100),               # exactly 100 with a close, average 0: earned
@@ -155,16 +156,21 @@ rows = [row("Stale lines", "NBA Spread", [0.0] * 100),               # exactly 1
         row("Stale lines", "NHL Moneyline", [-0.1] * 150),           # losing to the close: never added
         row("Stale lines", "NBA Points", [-0.5, 0.3] * 60),          # listed and now losing: for Thomas
         row("NBA live props", "In-game assists", [6.0] * 104),       # live plays alert too (Thomas, 2026-12-22)
-        row("NBA live favourites", "In-game moneyline", [9.0] * 99), # 99: not yet
+        row("NBA live favourites", "In-game moneyline", [9.0] * 99), # 99: not yet, and no sides
         row("NBA 3PT model", "3s, 25% model blend", [6.0] * 144),    # sends no alerts, so never added
         row("Stale lines", "NBA Rebounds", [2.0] * 140)]             # listed and fine
 entries = [{"tracker": "Stale lines", "market": m, "added": "2026-12-21"} for m in ("NBA Points", "NBA Rebounds", "NBA Gone")]
 chk = C.alert_check(rows, entries, NOW)
 assert [(a["tracker"], a["market"]) for a in chk["add"]] == [("Stale lines", "NBA Spread"), ("NBA live props", "In-game assists")], chk["add"]
-assert chk["add"][0] == {"tracker": "Stale lines", "market": "NBA Spread", "side": None, "added": "2026-12-21", "with_close": 100, "clv": 0.0}
+assert chk["add"][0] == {"tracker": "Stale lines", "market": "NBA Spread", "side": "Favourite", "added": "2026-12-21", "with_close": 100, "clv": 0.0}
 assert [x["market"] for x in chk["losing"]] == ["NBA Points"] and chk["losing"][0]["with_close"] == 120, chk["losing"]
 assert chk["missing"] == [{"tracker": "Stale lines", "market": "NBA Gone", "side": None}], chk["missing"]
-assert {x["market"]: x.get("status") for x in chk["on"]} == {"NBA Points": "losing", "NBA Rebounds": "beating", "NBA Gone": None}
+assert {(x["market"], x["side"]): x.get("status") for x in chk["on"]} == {
+    ("NBA Points", "Over"): "losing", ("NBA Points", "Under"): "early", ("NBA Rebounds", "Over"): "beating",
+    ("NBA Rebounds", "Under"): "early", ("NBA Gone", None): None}
+fav = C.alert_check([row("NBA live favourites", "In-game moneyline", [9.0] * 100)], [], NOW)["add"]
+assert [(x["market"], x["side"]) for x in fav] == [("In-game moneyline", None)]  # the one market without sides
+assert C.alert_check([C.market("Stale lines", "NBA Total", [(9.0, None, None)] * 200, "", "")], [], NOW)["add"] == []  # no side known: none added
 assert C.ready(rows[0]) and not C.ready(rows[1]) and not C.ready(rows[2]) and C.ready(rows[4])
 assert C.alert_check(rows, entries, S.ts("2026-12-22T04:30:00Z"))["add"][0]["added"] == "2026-12-21"  # Eastern date
 
@@ -243,8 +249,11 @@ late = C.alert_check([sided(100, 300), r], whole, NOW)["add"]
 assert [x["side"] for x in late] == ["Favourite", "Underdog"]
 old = {"tracker": ML[0], "market": ML[1], "added": "2027-01-02", "with_close": 399, "clv": 2.0, "each_side": {"Favourite": 100, "Underdog": 299}}
 for bad in (old, dict(old, side="Favourite", with_close=99), dict(old, side="Favourite", clv=-0.1), dict(old, side="Favourite", clv=None),
+            dict(old, side=None), dict(old, side="Favourites"), dict(old, side=["Over"]),  # a whole market, a side there isn't
             dict(old, tracker=pts[0], market=pts[1], side="Over")):    # the last: covered by the whole market's entry
     assert C.add_alerts([bad], lst2) == [], bad
+assert len(C.add_alerts(fav, lst2)) == 1 and C.add_alerts(fav, lst2) == []
+put([pts], lst2)
 assert C.add_alerts(late[:1], lst2) == late[:1] and C.alerting(lst2) == {(*pts, None), (*ML, "Favourite")}
 assert C.add_alerts(late, lst2) == late[1:] and C.add_alerts(late, lst2) == [] and (*ML, "Underdog") in C.alerting(lst2)
 
@@ -265,7 +274,7 @@ S.SIDES_OFF = {("NBA Points", s): "2026-12-28" for s in ("Over", "Under")}
 C.SOURCES = (("Stale lines", lambda now: [sided(120, 130, ("Over", "Under"), pts), rows[7]]),)
 v = C.view(NOW)
 assert {m["market"]: m["alerts"] for m in v["markets"]}["NBA Points"] == "off" and not v["errors"], v["errors"]
-assert [m["market"] for m in v["alerts"]["on"]] == ["NBA Rebounds"]
+assert [(m["market"], m["side"]) for m in v["alerts"]["on"]] == [("NBA Rebounds", "Over"), ("NBA Rebounds", "Under")]
 S.SIDES_OFF = {}
 # side by side: each row of the tab has its own, and the market is on when a side of it is
 C.SOURCES = (("Stale lines", lambda now: [sided(150, 120), sided(150, 120, ("Over", "Under"), ("Stale lines", "NHL Saves"), (2.0, -1.0))]),)

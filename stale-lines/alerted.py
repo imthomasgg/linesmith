@@ -126,7 +126,8 @@ def record(ps, now):
 
 def view(now=None):
     """{starts, by: {start: {views: {all, pre, props, fav}, markets: one row a market that alerts}}, rows, logged, day, rules
-    (the day the rules last changed), errors, ...}. A log that can't be read is named under errors, so the totals never look
+    (the day the rules last changed: a side or book turned off, or one added to the list, whose plays until then are what
+    got it there), errors, ...}. A log that can't be read is named under errors, so the totals never look
     whole when they aren't."""
     now = now or time.time()
     on, added, plays, errors = C.alerting(), C.added(), [], []
@@ -137,7 +138,7 @@ def view(now=None):
             errors.append(f"{name}: {type(e).__name__}: {e}")
     plays = sorted((p for p in plays if p["day"] >= SINCE[0]), key=lambda p: p["at"], reverse=True)
     sides, books = C.sides_off(), C.books_off()
-    rules = max([x["since"] for x in sides + books], default=None)
+    rules = max([x["since"] for x in sides + books] + list(added.values()), default=None)
     starts, by = sorted({*SINCE, *([rules] if rules else [])}), {}
     for start in starts:
         since = [p for p in plays if p["day"] >= start]

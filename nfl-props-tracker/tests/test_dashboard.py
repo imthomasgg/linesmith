@@ -62,6 +62,8 @@ for site in ("same-origin", "none", "same-site"):
 for path in ("/", "/m", "/#nba"):
     h, body = raw_get(path, Sec_Fetch_Site="cross-site")          # a link from Discord
     assert " 200 " in h.splitlines()[0] and b"<!doctype html" in body[:200].lower(), (path, h)
+    # nor can another website show the page in a frame, where its own requests would count as the page's (2027-01-02)
+    assert {"x-frame-options: deny", "content-security-policy: frame-ancestors 'none'"} <= set(h.lower().split("\r\n")), (path, h)
 
 # an error that quotes the address it asked keeps the key out of the page and the journal (2026-12-29)
 import tennis

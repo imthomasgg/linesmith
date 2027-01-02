@@ -1,9 +1,11 @@
-# Files that decide whether a change is safe to go live, and files the server runs as root. Thomas owns them.
+# Files that decide whether a change is safe to go live (test_no_orders.py is the lock on his rule that nothing here places
+# an order), and files the server runs as root. Thomas owns them.
 # A pull request that changes any of them is flagged in the "protected files" check. It waits for
 # Thomas's approval only while the owner-approval environment has a required reviewer (off since
 # 2026-12-17, so these merge once their tests pass). Claude never approves that step.
 # The check reads this file from main. Use plain paths, or folders ending in /, no wildcards.
 /deploy/test.sh                            @imthomasgg
+/Model/tennis-longshots/tests/test_no_orders.py  @imthomasgg
 /deploy/update.sh                          @imthomasgg
 /deploy/linesmith-update                    @imthomasgg
 /deploy/systemd/linesmith-update.service   @imthomasgg
