@@ -71,11 +71,12 @@ start within PROPS_HOURS, the Kalshi bot, grading) and the fast loop (below). Co
 - Lateness (Thomas, 2026-12-18): every alert logs how old its two prices were in the feed, how long since the
   previous pull of that game and how long the alert took to reach Discord (lateness.py, tracking/stale_lateness.csv).
   A measurement only.
-- Discord alerts (Thomas, 2026-12-21): only plays in a market on the alert list (clv.ALERTS, alert_markets.json: 100+
-  plays with a close and an average CLV of 0 or more, added by the nightly self-audit) are sent; every play is still
-  logged, graded and on the board, so the other markets keep building toward the bar (alert()).
+- Discord alerts (Thomas, 2026-12-21): only plays on the alert list (clv.ALERTS, alert_markets.json) are sent: 100+ plays
+  with a close and an average CLV of 0 or more, each side of a market on its own count (Thomas, 2027-01-02), added by the
+  nightly self-audit. Every play is still logged, graded and on the board, so the rest keeps building toward the bar
+  (alert()).
   Never the sides in SIDES_OFF (Thomas, 2026-12-28: NBA points, rebounds Overs, assists Overs, 3s Unders): logged, graded
-  and on the board as before. That switch is here and not in the alert list, which knows no sides.
+  and on the board as before. That switch is here and not in the alert list, and it comes first.
 - Markets switched off (Thomas, 2026-12-20): NCAAB alt spreads and alt team totals, NBA alt spreads, NFL moneylines
   and alt totals, NHL alt team totals (OFF_MARKETS). record() drops their flags, so they are never logged, alerted or
   shown on the board. Plays logged in them before are moved out of the log into OFF_CSV (kept, not deleted) and left
@@ -246,10 +247,10 @@ OFF_MARKETS = {("NCAAB", "alternate_spreads"), ("NCAAB", "alternate_team_totals"
                ("Serie A", "h2h"),                   # 2, -100.0%, +11.5%
                ("Bundesliga", "h2h"),                # 1, -100.0%, +5.4%
                ("La Liga 2", "h2h")}                 # 1, -100.0%, -11.9%
-# Sides without Discord alerts, whatever the alert list says: (market as the CLV tab names it, pick) -> the first day of
+# Sides without Discord alerts, whatever the alert list says: (market, side; as the CLV tab names them) -> the first day of
 # games without them. Still logged, graded and on the board. Thomas's calls only (2026-12-28), never the nightly
-# self-audit's: it adds markets to the alert list, which can't bring a side back. A market with both sides here stays on
-# that list: taken off, the nightly self-audit would add it again. Record, ROI and average CLV of Dec 13-27:
+# self-audit's: it adds to the alert list, which can't bring a side back. A market with both sides here stays on that
+# list, which also says since when its past plays were alerted. Record, ROI and average CLV of Dec 13-27:
 SIDES_OFF = {("NBA Rebounds", "Over"): "2026-12-28",   # 61-61, -1.0%, +0.7%
              ("NBA Points", "Over"): "2026-12-28",     # 45-43, +0.8%, +0.9%
              ("NBA Assists", "Over"): "2026-12-28",    # 42-37, +4.2%, +1.3%
@@ -1378,21 +1379,24 @@ def market_name(r):
 def side_off(r, day=None):
     """True for a play on a side Thomas turned the alerts off for (SIDES_OFF). With day (YYYY-MM-DD), whether it was off by
     that day's games."""
-    since = SIDES_OFF.get((market_name(r), r["pick"]))
+    import clv
+    since = SIDES_OFF.get((market_name(r), clv.play_side(r)))
     return since is not None and (day is None or since <= day)
 
 
 def alerts_now(r, on):
-    """Whether a logged play goes to Discord by today's rules: its market is on the alert list (on: clv.alerting()) and its
-    side isn't off. alert() asks it for a new play, the Alerted tab for every past one."""
-    return ("Stale lines", market_name(r)) in on and not side_off(r)
+    """Whether a logged play goes to Discord by today's rules: its side of its market is on the alert list (on:
+    clv.alerting()) and isn't off. alert() asks it for a new play, the Alerted tab for every past one."""
+    import clv
+    return clv.listed(on, "Stale lines", market_name(r), clv.play_side(r)) and not side_off(r)
 
 
 def was_alerted(r, added):
-    """Whether a logged play fit the alert rules (alert()) on the day of its game: its market was on the alert list by then
-    and its side wasn't off. added: {(tracker, market): the date it joined the list} (clv.added())."""
+    """Whether a logged play fit the alert rules (alert()) on the day of its game: its side of its market was on the alert
+    list by then and wasn't off. added: clv.added()."""
+    import clv
     day = bet_day(ts(r["commence"])).isoformat()
-    return added.get(("Stale lines", market_name(r)), "9999") <= day and not side_off(r, day)
+    return clv.since(added, "Stale lines", market_name(r), clv.play_side(r)) <= day and not side_off(r, day)
 
 
 def alert(new):
@@ -1401,10 +1405,10 @@ def alert(new):
     set without root or a restart), else the server's DISCORD_WEBHOOK.
     Only plays where a second sharp source agrees (shows +EV at this price) are sent (Thomas, 2026-12-16); since
     2026-12-17 the scanner doesn't flag the others at all, so this filter is only a guard.
-    Only plays in a market on the alert list are sent (Thomas, 2026-12-21: markets with 100+ plays with a close that
-    aren't losing to it; clv.ALERTS, added to by the nightly self-audit). The rest are logged and graded as before, so
-    they keep building toward it. An unreadable list sends nothing (and says so in the log), never everything.
-    A side in SIDES_OFF is never sent, listed market or not (Thomas, 2026-12-28)."""
+    Only plays on the alert list are sent (Thomas, 2026-12-21: 100+ plays with a close and not losing to it, each side of
+    a market by itself since 2027-01-02; clv.ALERTS, added to by the nightly self-audit). The rest are logged and graded
+    as before, so they keep building toward it. An unreadable list sends nothing (and says so in the log), never
+    everything. A side in SIDES_OFF is never sent, listed or not (Thomas, 2026-12-28)."""
     url = alert_webhook()
     new = [r for r in new or [] if agree(r.get("confirm")) == "yes"]
     if not url or not new:

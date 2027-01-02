@@ -86,23 +86,33 @@ overs = [play("Al", "PTS", side="Over"), play("Cy", "3PM", 0.9, side="Over")]
 assert A.send(N.TRACKER, overs, logged.append) == 0 and hook == []
 assert A.send(N.TRACKER, overs + [play("Ed", "PTS")], logged.append) == 1
 assert hook.pop()[1]["content"] == "Live: Ed Under 24.5 points +120 at FanDuel · edge +12.2%" and hook == []
-# the nightly self-audit adding a market, even every market, doesn't turn any of them back on: its list knows no sides
-put([(N.TRACKER, "In-game points")])
-new = C.add_alerts([{"tracker": N.TRACKER, "market": N.market_name(s), "added": "2026-12-28", "with_close": 500, "clv": 9.0}
-                    for s in N.SERIES])
-assert len(new) == 3 and {(N.TRACKER, N.market_name(s)) for s in N.SERIES} <= C.alerting()
+# a side on the list by itself (Thomas, 2027-01-02) alerts and the other doesn't, whatever is off
 every = [play("Al", s, side=side) for s in N.SERIES for side in ("Over", "Under")]
+SWITCH, A.SIDES_OFF = A.SIDES_OFF, {}
+with open(C.ALERTS, "w") as f:
+    json.dump({"markets": [{"tracker": N.TRACKER, "market": "In-game points", "side": "Over"},
+                           {"tracker": N.TRACKER, "market": "In-game assists", "side": "Under"}]}, f)
+os.utime(C.ALERTS, ns=(1, 1))
+assert A.send(N.TRACKER, every, logged.append) == 2
+assert (c := hook.pop()[1]["content"]).count(" Over ") == c.count(" Under ") == 1 and "Over 24.5 points" in c and "assists" in c, c
+A.SIDES_OFF = SWITCH
+# the nightly self-audit adding a side, even every side there is, doesn't turn any of them back on
+put([(N.TRACKER, "In-game points")])
+new = C.add_alerts([{"tracker": N.TRACKER, "market": N.market_name(s), "side": side, "added": "2026-12-28", "with_close": 500,
+                     "clv": 9.0} for s in N.SERIES for side in ("Over", "Under")])
+assert len(new) == 6 and {(N.TRACKER, N.market_name(s), "Over") for s in N.SERIES if s != "PTS"} <= C.alerting()  # points: listed whole
 assert A.send(N.TRACKER, every, logged.append) == 3
 assert " Over " not in (c := hook.pop()[1]["content"]) and c.count(" Under ") == 3 and "threes" not in c and hook == [], c
 put([(N.TRACKER, "In-game points")])
-assert len(C.add_alerts([{"tracker": F.TRACKER, "market": F.MARKET, "added": "2026-12-29", "with_close": 500, "clv": 9.0}])) == 1
+assert len(C.add_alerts([{"tracker": F.TRACKER, "market": F.MARKET, "side": None, "added": "2026-12-29", "with_close": 500, "clv": 9.0}])) == 1
 fav = lambda b: dict(play("BOS", "PTS", 0.3, side=None), market_name=F.MARKET, pick="BOS ML", book=b)
 assert A.send(F.TRACKER, [fav(b) for b in A.BOOK], logged.append) == 0 and hook == []
-off = C.sides_off()
-assert {"tracker": F.TRACKER, "market": F.MARKET, "side": None, "since": "2026-12-28"} in off and C.silent(off, F.TRACKER, F.MARKET)
+off, whole = C.sides_off(), {(N.TRACKER, N.market_name(s), None) for s in N.SERIES} | {(F.TRACKER, F.MARKET, None)}
+assert {"tracker": F.TRACKER, "market": F.MARKET, "side": None, "since": "2026-12-28"} in off and C.sides_on(whole, off, F.TRACKER, F.MARKET) == []
 assert {"tracker": N.TRACKER, "market": None, "side": "Over", "since": "2026-12-27"} in off
 assert {"tracker": N.TRACKER, "market": "In-game threes", "side": "Under", "since": "2026-12-28"} in off
-assert [s for s in N.SERIES if C.silent(off, N.TRACKER, N.market_name(s))] == ["3PM"]  # both ways off: not shown as alerting
+assert {s: C.sides_on(whole, off, N.TRACKER, N.market_name(s)) for s in N.SERIES} == {
+    s: [] if s == "3PM" else ["Under"] for s in N.SERIES}  # threes: both ways off, not shown as alerting
 # nor does any live play at Fanatics, prop or favourite (Thomas, 2026-12-27), whatever markets are listed
 assert A.BOOKS_OFF == {"fanatics": "2026-12-27"} and C.books_off() == [{"book": "Fanatics", "since": "2026-12-27"}]
 put([(N.TRACKER, N.market_name(s)) for s in N.SERIES] + [(F.TRACKER, F.MARKET)])

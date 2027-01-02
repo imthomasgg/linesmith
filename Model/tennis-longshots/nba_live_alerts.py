@@ -2,18 +2,18 @@
 the 100 play threshold to alerts but in their own channel"). The two live paper logs (nba_live_props.py and
 nba_live_fav.py) call alert() with each poll's newly logged plays, right after saving them, so a play is sent once.
 
-- Which plays: only markets on the Discord alert list (stale-lines/alert_markets.json, clv.alerting()), the same rule
-  as the stale lines: 100+ plays with a close and an average CLV of 0 or more, new markets added by the nightly
-  self-audit. A live play has no closing line, so Kalshi's fair 5 minutes after the play stands in for it, as on the
+- Which plays: only what is on the Discord alert list (stale-lines/alert_markets.json, clv.alerting()), the same rule
+  as the stale lines: 100+ plays with a close and an average CLV of 0 or more, each side of a market by itself (Thomas,
+  2027-01-02), added by the nightly self-audit. A live play has no closing line, so Kalshi's fair 5 minutes after the play stands in for it, as on the
   CLV tab. Every other play is still logged and graded. A list that can't be read sends nothing and says so in the log.
 - Never: Overs of the live props (Thomas, 2026-12-27: "Off"). They are still logged and graded as before; only their
   alerts stopped, Unders go on. Threes Unders of the live props neither (Thomas, 2026-12-28: "Turn them off"), so no live
   threes alert at all; they are logged, graded and in the Unders test (nba_live_unders.py) as before. Nor the live
   favourites (Thomas, 2026-12-28: "Do 2 and 3", 2 being these off), logged and graded as before. And live plays at
   Fanatics, props and favourites (Thomas, 2026-12-27: "Turn off fanatics live alerts until they're proven"): logged and
-  graded too, so they can prove themselves. SIDES_OFF and BOOKS_OFF are the switches, here and not in the alert list,
-  which knows markets but no sides or books, so a market the nightly self-audit adds can't bring them back. A play count
-  is no proof: only Thomas turns a side or a book on again.
+  graded too, so they can prove themselves. SIDES_OFF and BOOKS_OFF are the switches, here and not in the alert list, and
+  they come first, so nothing the nightly self-audit adds can bring them back. A play count is no proof: only Thomas
+  turns a side or a book on again.
 - Where: LIVE_WEBHOOK from the environment, else the file WEBHOOK_FILE (one line, read at every alert, so it can be set
   without root or a restart). Never another channel: without one of its own nothing is sent, and the log says so.
 - When: in a thread of its own, so a slow Discord never holds up the next game's check.
@@ -61,9 +61,12 @@ def alerts_off(tracker, market, side, book, day=None):
 
 
 def alerts_now(tracker, market, side, book, on):
-    """Whether a play like this goes to Discord by today's rules: its market is on the alert list (on: clv.alerting()) and
-    nothing Thomas turned off covers it. send() asks it for a new play, the Alerted tab for every past one."""
-    return (tracker, market) in on and not alerts_off(tracker, market, side, book)
+    """Whether a play like this goes to Discord by today's rules: its side of its market is on the alert list (on:
+    clv.alerting()) and nothing Thomas turned off covers it. send() asks it for a new play, the Alerted tab for every past
+    one."""
+    _stale()
+    import clv
+    return clv.listed(on, tracker, market, side) and not alerts_off(tracker, market, side, book)
 
 
 def playable(fair, edge):
@@ -103,7 +106,7 @@ def embed(p):
 
 
 def send(tracker, plays, log):
-    """The plays in a listed market, not on a side or at a book that is off, biggest edge first, to the live channel.
+    """The plays on a listed side of a market, not on a side or at a book that is off, biggest edge first, to the live channel.
     Returns how many Discord took. plays: logged rows (side and book included) plus pick, matchup, market_name (as on the
     CLV tab), bar (the log's edge bar), link, up_pct."""
     try:

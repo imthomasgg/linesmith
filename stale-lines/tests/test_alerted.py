@@ -21,10 +21,13 @@ NOW = S.ts("2026-12-29T01:00:00Z")  # Monday Dec 28, 8 PM Eastern
 D12, D25, D26, D27, D28 = (f"2026-12-{d}T00:30:00Z" for d in (13, 26, 27, 28, 29))  # 7:30 PM Eastern on Dec 12 and 25 to 28
 
 
-def listed(**markets):
+def listed(only=None, **markets):
     with open(C.ALERTS, "w", encoding="utf-8") as f:
-        json.dump({"rule": "test", "markets": [{"tracker": t, "market": m, "added": d} for (t, m), d in
-                                               {**LIST, **markets.get("more", {})}.items()]}, f)
+        json.dump({"rule": "test", "markets": [dict(tracker=t, market=m, added=d, **({"side": side[0]} if side else {})) for (t, m, *side), d in
+                                               (only or {**LIST, **markets.get("more", {})}).items()]}, f)
+    listed.n = getattr(listed, "n", 0) + 1  # a time of its own for every rewrite, even two in one clock tick
+    st = os.stat(C.ALERTS)
+    os.utime(C.ALERTS, ns=(st.st_atime_ns, st.st_mtime_ns + listed.n * 1_000_000_000))
 
 
 LIST = {("Stale lines", "NBA Rebounds"): "2026-12-26", ("Stale lines", "NBA Points"): "2026-12-21",
@@ -52,6 +55,7 @@ STALE = [flag(1, "player_rebounds", "Under", D25, "win", 1.1, 4.0),    # the day
          flag(9, "player_threes", "Under", D27, "win", 1.1, 9.0),      # its market isn't on the list
          flag(10, "h2h", "Utah Jazz", D27, "win", 1.1, 9.0),
          flag(11, "player_rebounds", "Under", D12, "win", 1.1, 4.0)]   # before the first day the tab counts
+STALE[9]["point"] = ""  # a moneyline has no number
 S.save_log({r["id"]: r for r in STALE})
 
 
@@ -123,7 +127,7 @@ assert W(v, "2026-12-28")["fav"]["roi"] is None and W(v, "2026-12-28")["fav"]["u
 M = {m["market"]: m for m in v["by"]["2026-12-13"]["markets"]}
 assert [(m["kind"], m["market"], m["n"]) for m in v["by"]["2026-12-13"]["markets"]] == [
     ("pre", "NBA Points", 3), ("pre", "NBA Rebounds", 3), ("props", "In-game points", 5), ("fav", F.MARKET, 2)], M
-assert {k: m["sides_off"] for k, m in M.items()} == {"NBA Points": [], "NBA Rebounds": ["Over"], "In-game points": ["Over"], F.MARKET: []}
+assert {k: m["sides"] for k, m in M.items()} == {"NBA Points": [], "NBA Rebounds": ["Under"], "In-game points": ["Under"], F.MARKET: []}
 assert v["books_off"] == [{"book": "Fanatics", "since": "2026-12-27"}] and v["sides_off"] == C.sides_off()
 
 # a bet slip link only while the game hasn't started; "playable to" as on the alert
@@ -159,6 +163,27 @@ assert o["errors"] == [] and who(o, "fav") == [] and who(o, "props") == who(v, "
 assert all("fav" not in {m["kind"] for m in b["markets"]} and b["views"]["fav"]["n"] == 0 for b in o["by"].values())
 assert W(o)["all"]["units"] == round(every["units"] - favs["units"], 2)
 assert {"tracker": F.TRACKER, "market": F.MARKET, "side": None, "since": "2026-12-28"} in o["sides_off"]
+# a side on the list by itself (Thomas, 2027-01-02): its plays and a row that says so; the other side only once it's there too
+off, S.SIDES_OFF = S.SIDES_OFF, {}
+reb, ml = ("Stale lines", "NBA Rebounds"), ("Stale lines", "NBA Moneyline")
+def shown(only):
+    listed(only)
+    o = T.view(NOW)
+    assert o["errors"] == [], o["errors"]
+    return sorted(p[:2] for p in who(o, "pre")), [(m["market"], m["sides"], m["n"]) for m in o["by"]["2026-12-13"]["markets"]], o
+unders, overs = ["P1", "P2", "P5"], ["P3", "P4"]
+p, m, o = shown({(*reb, "Under"): "2026-12-26"})
+assert p == unders and m == [("NBA Rebounds", ["Under"], 3)] and not row("P1", o)["sent"] and row("P2", o)["sent"], (p, m)
+p, m, o = shown({(*reb, "Under"): "2026-12-26", (*reb, "Over"): "2026-12-28"})
+assert p == sorted(unders + overs) and m == [("NBA Rebounds", ["Over", "Under"], 5)], (p, m)
+assert not row("P3", o)["sent"] and row("P4", o)["sent"]                  # each since its own day
+assert shown({(*ml, "Underdog"): "2026-12-20"})[:2] == ([], [("NBA Moneyline", ["Underdog"], 0)])
+p, m, o = shown({(*ml, "Favourite"): "2026-12-20"})                      # the fair 50% of a pick'em is the favourite's
+assert p == ["Ut"] and m == [("NBA Moneyline", ["Favourite"], 1)], (p, m)
+S.SIDES_OFF = {("NBA Moneyline", "Favourite"): "2026-12-28"}              # the switch goes by the same sides, and comes first
+assert shown({(*ml, "Favourite"): "2026-12-20"})[:2] == ([], [])
+S.SIDES_OFF = off
+listed()
 A.SIDES_OFF, A.BOOKS_OFF = {(N.TRACKER, None, "Over"): "2026-12-27"}, {}  # Fanatics back on: its plays, not the same bets twice
 o = T.view(NOW)
 assert who(o, "props") == who(v, "props") and {row(x, o)["book"] for x in ("Ld", "Li")} == {"Fanatics"}, who(o, "props")
