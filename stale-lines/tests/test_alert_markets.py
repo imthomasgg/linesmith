@@ -22,6 +22,7 @@ assert len(keys) == len(set(keys)), keys
 for m in listed:
     assert m["tracker"] in C.ALERT_TRACKERS, m
     assert time.strptime(m["added"], "%Y-%m-%d") and m["with_close"] >= C.FLAG_N and m["clv"] >= 0, m
+    assert C.proven(m), m  # a market in EACH_SIDE: 100+ on each side the day it was added
 assert {("NBA live props", f"In-game {x}") for x in ("points", "threes", "rebounds")} <= set(keys), keys  # 2026-12-22
 assert {("Stale lines", f"NBA {x}") for x in ("Points", "Rebounds", "Assists", "3s made")} <= set(keys), keys
 assert C.alerting() == frozenset(keys)
@@ -161,6 +162,40 @@ out = subprocess.run([sys.executable, os.path.join(HERE, "clv.py"), "--add-alert
                      capture_output=True, text=True, check=True, cwd=tmp)
 assert [m["market"] for m in json.loads(out.stdout)] == ["NHL Spread"], out.stdout
 assert C.load_alerts(lst)[-1]["market"] == "NHL Spread" and open(REPO_LIST, "rb").read() == repo_before
+
+# ---- NCAAB moneylines wait until favourites and underdogs have 100+ plays with a close each, whatever they have together
+# (Thomas, 2027-01-02: "Don't add the NCAAB moneylines to alerts until each side hits 100 plays")
+ML = ("Stale lines", "NCAAB Moneyline")
+assert C.EACH_SIDE == {ML: ("Favourite", "Underdog")}
+assert S.market_name(play("NCAAB", "h2h")) == ML[1]        # the name the scanner's plays and the CLV tab use
+
+
+def sided(fav, dog, other=0, name=ML[1], x=2.0):
+    return C.market("Stale lines", name, [(x, None, "Favourite")] * fav + [(x, None, "Underdog")] * dog + [(x, None, None)] * other,
+                    "stale/log", "")
+
+
+names = lambda k: [a["market"] for a in k]
+for fav, dog, other, ok in ((99, 300, 0, False), (300, 99, 0, False), (400, 0, 0, False), (0, 400, 0, False), (99, 99, 50, False),
+                            (100, 100, 0, True), (100, 250, 3, True)):
+    r = sided(fav, dog, other)
+    k = C.alert_check([r, rows[0]], [], NOW)
+    assert C.ready(r) is ok and names(k["add"]) == ([ML[1]] if ok else []) + ["NBA Spread"], (fav, dog, k)
+    assert k["waiting"] == ([] if ok else [{"tracker": ML[0], "market": ML[1], "each_side": {"Favourite": fav, "Underdog": dog}}]), k
+assert not C.ready(sided(150, 150, x=-0.1))                # the CLV still has to be 0 or more
+assert C.ready(sided(99, 300, name="NHL Moneyline"))        # every other market: both sides together, as before
+assert not C.ready(row(*ML, [2.0] * 400))                   # no sides known: not proven
+early, late = (C.alert_check([sided(f, 300)], [], NOW) for f in (99, 100))
+# a play without a close is no play here
+r = C.market(*ML, [(2.0, None, "Favourite")] * 90 + [(None, None, "Favourite")] * 60 + [(2.0, None, "Underdog")] * 120, "stale/log", "")
+assert C.alert_check([r], [], NOW)["waiting"][0]["each_side"] == {"Favourite": 90, "Underdog": 120} and not C.ready(r)
+# and the list itself refuses it: an entry from an older server, or one written by hand, carries no count of each side
+for bad in ({}, {"each_side": {"Favourite": 99, "Underdog": 300}}, {"each_side": {"Underdog": 300}}, {"each_side": None}):
+    a = dict(tracker=ML[0], market=ML[1], added="2027-01-02", with_close=399, clv=2.0, **bad)
+    assert C.add_alerts([a], lst) == [] and not C.proven(a), bad
+assert early["add"] == [] and C.add_alerts(late["add"], lst) == late["add"] and ML in C.alerting(lst)
+assert C.load_alerts(lst)[-1]["each_side"] == {"Favourite": 100, "Underdog": 300} and C.proven(C.load_alerts(lst)[-1])
+assert C.alert_check([sided(99, 300)], C.load_alerts(lst), NOW)["waiting"] == []   # listed: nothing to wait for
 
 # ---- view(): every market row says whether it alerts; a broken list shows as an error, not as "off"
 C.SOURCES = (("Stale lines", lambda now: rows[:4] + rows[7:]), ("NBA live props", lambda now: rows[4:7]))

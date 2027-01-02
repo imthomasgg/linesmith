@@ -20,14 +20,15 @@ units, ROI and status (by_side()). So each side is flagged on its own plays, and
 together is still flagged, as a whole (losing()). Moneylines and spreads are split into Favourites and Underdogs the same
 way (team_side()), with a soccer market's Draws on a row of their own once it has one; the live favourites are favourites
 by their rule and stay one row. The rows in view()'s "markets" stay whole, with the sides inside ("sides"): the alert
-rules below count both sides together.
+rules below count both sides together, except in EACH_SIDE.
 
 Combined P/L (Thomas, 2026-12-21): stale lines, live favourites and live props added together (COMBINED), 1 unit a
 play in all three, so the ROI is the total units over the total graded plays.
 
 Discord alerts (Thomas, 2026-12-21): only plays in a market on the alert list (ALERTS, alert_markets.json, by tracker
 and market as named here) go to Discord; every play is still logged and graded, so the other markets keep building
-toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()). The
+toward FLAG_N. A market earns its place with FLAG_N+ plays with a close and an average CLV of 0 or more (ready()); one in
+EACH_SIDE (NCAAB moneylines; Thomas, 2027-01-02) needs FLAG_N+ on each of its sides, not on the two together. The
 nightly self-audit reads alert_check() (in /api/clv under "alerts"), adds the markets that have earned it (add_alerts())
 and asks Thomas about any listed market that is now losing to the close: nothing is taken off the list automatically.
 Stale lines and, since 2026-12-22 (Thomas), the two NBA live logs send alerts (ALERT_TRACKERS); the live plays go to a
@@ -48,6 +49,9 @@ FLAG_N = 100  # plays with a close before a market is judged
 ALERTS = os.path.join(HERE, "alert_markets.json")  # the markets whose plays go to Discord (Thomas, 2026-12-21)
 LIVE_TRACKERS = ("NBA live props", "NBA live favourites")  # alerts in their own channel (Thomas, 2026-12-22)
 ALERT_TRACKERS = ("Stale lines",) + LIVE_TRACKERS  # the trackers that send Discord alerts
+# markets that join the alert list only once each of these sides has FLAG_N plays with a close, however many they have
+# together (Thomas, 2027-01-02: "Don't add the NCAAB moneylines to alerts until each side hits 100 plays"). His to change
+EACH_SIDE = {("Stale lines", "NCAAB Moneyline"): ("Favourite", "Underdog")}
 
 # status: early = fewer than FLAG_N plays with a close; losing = FLAG_N+ and average CLV below 0 (the flag);
 # ahead = FLAG_N+ and average at or above 0, but the 95% band still includes 0; beating = band above 0.
@@ -274,10 +278,19 @@ def added(path=None):
     return {(m["tracker"], m["market"]): m["added"] for m in load_alerts(path)}
 
 
+def side_counts(row):
+    """{side: its plays with a close} for a market in EACH_SIDE (0 for a side without plays), None for any other."""
+    need = EACH_SIDE.get((row["tracker"], row["market"]))
+    have = {s["side"]: s["clv"]["n"] for s in row.get("sides") or []}
+    return None if need is None else {s: have.get(s, 0) for s in need}
+
+
 def ready(row):
-    """A scorecard row that has earned Discord alerts: FLAG_N+ plays with a close and an average CLV of 0 or more."""
-    c = row["clv"]
-    return c["n"] >= FLAG_N and c["mean"] is not None and c["mean"] >= 0
+    """A scorecard row that has earned Discord alerts: FLAG_N+ plays with a close (in EACH_SIDE: on each side) and an
+    average CLV of 0 or more."""
+    c, each = row["clv"], side_counts(row)
+    return (c["n"] >= FLAG_N and c["mean"] is not None and c["mean"] >= 0
+            and (each is None or all(n >= FLAG_N for n in each.values())))
 
 
 def silent(sides, tracker, market):
@@ -298,27 +311,36 @@ def alert_check(rows, entries, now=None, sides=()):
     day = datetime.fromtimestamp(now or time.time(), ZoneInfo("America/New_York")).strftime("%Y-%m-%d")
     listed = {(m["tracker"], m["market"]): m for m in entries}
     by = {(r["tracker"], r["market"]): r for r in rows}
+    each = lambda r: {"each_side": side_counts(r)} if side_counts(r) else {}  # the proof add_alerts() asks for
     num = lambda r: {"with_close": r["clv"]["n"], "clv": r["clv"]["mean"], "status": r["clv"]["status"]}
     on = [dict(tracker=t, market=m, added=e.get("added"), **(num(by[(t, m)]) if (t, m) in by else {}))
           for (t, m), e in listed.items() if not silent(sides, t, m)]
     add = [{"tracker": r["tracker"], "market": r["market"], "added": day, "with_close": r["clv"]["n"],
-            "clv": r["clv"]["mean"]} for r in rows
+            "clv": r["clv"]["mean"], **each(r)} for r in rows
            if r["tracker"] in ALERT_TRACKERS and (r["tracker"], r["market"]) not in listed and ready(r)]
     losing = [x for x in on if x.get("status") == "losing"]
     missing = [{"tracker": t, "market": m} for t, m in listed if (t, m) not in by]
+    waiting = [{"tracker": r["tracker"], "market": r["market"], **each(r)} for r in rows  # held back by EACH_SIDE
+               if each(r) and (r["tracker"], r["market"]) not in listed and not ready(r)]
     return {"flag_n": FLAG_N, "trackers": list(ALERT_TRACKERS), "on": on, "add": add, "losing": losing,
-            "missing": missing}
+            "missing": missing, "waiting": waiting}
+
+
+def proven(a):
+    """False for an add entry of an EACH_SIDE market that doesn't show FLAG_N+ plays with a close on each of its sides."""
+    need, got = EACH_SIDE.get((a["tracker"], a["market"])), a.get("each_side") or {}
+    return need is None or all((got.get(s) or 0) >= FLAG_N for s in need)
 
 
 def add_alerts(add, path=None):
     """Append alert_check()'s add entries to the alert list (the nightly self-audit, in its checkout). Markets already
-    listed are left as they are. Returns the entries added."""
+    listed are left as they are, and one in EACH_SIDE is refused without the count of each side. Returns the entries added."""
     p = path or ALERTS
     with open(p, encoding="utf-8") as f:
         d = json.load(f)
     have = {(m["tracker"], m["market"]) for m in d["markets"]}
-    new = [{k: a[k] for k in ("tracker", "market", "added", "with_close", "clv")} for a in add
-           if a["tracker"] in ALERT_TRACKERS and (a["tracker"], a["market"]) not in have]
+    new = [{k: a[k] for k in ("tracker", "market", "added", "with_close", "clv", "each_side") if k != "each_side" or k in a}
+           for a in add if a["tracker"] in ALERT_TRACKERS and (a["tracker"], a["market"]) not in have and proven(a)]
     if new:
         d["markets"] += new
         with open(p, "w", encoding="utf-8") as f:
