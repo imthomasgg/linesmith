@@ -18,8 +18,8 @@ Two parts, both on the scanner's own prop rule (scan_event(): FanDuel devigged a
 
 One row per play and book, the first time that book shows it (the bar is judged book by book), so the same play can be
 here at two books. The close is FanDuel's last fair price before the start, moved to our number once FanDuel left it;
-grading is stale_lines.grade() (ESPN, 1 unit). The bar is the alerts' own: 100 plays with a close and an average CLV of 0
-or more. Passing it changes nothing by itself: adding a book or a market to the alerts is Thomas's call.
+grading is stale_lines.grade() (ESPN, 1 unit). The bar: 100 plays with a close and an average CLV of 0 or more, Overs and
+Unders counted together (the alerts judge each side by itself since 2027-01-02). Passing it changes nothing by itself: adding a book or a market to the alerts is Thomas's call.
 Runs in its own thread of the scanner (start()). Log: tracking/paper_props.csv. The CLV tab shows view();
 `python paper_props.py` prints it."""
 import csv, json, os, threading, time, traceback

@@ -57,6 +57,7 @@ ALERT_TRACKERS = ("Stale lines",) + LIVE_TRACKERS  # the trackers that send Disc
 ORDER = {"losing": 0, "ahead": 1, "beating": 2, "early": 3}
 # a market with plays on one of these is listed by side (Thomas, 2026-12-30); "Draw" has a row only once it has a play
 SIDES = (("Over", "Under"), ("Favourite", "Underdog", "Draw"))
+NO_SIDES = ("NBA live favourites",)  # the alerting tracker whose market has no sides: always the favourite, by its own rule
 SOCCER_EVEN = 0.37  # a team's fair chance in an even soccer game: half of what a typical draw (26%) leaves
 
 
@@ -262,9 +263,13 @@ def load_alerts(path=None):
         ms = json.load(f)["markets"]
     if not all(isinstance(m.get("tracker"), str) and isinstance(m.get("market"), str) for m in ms):
         raise ValueError("every entry needs a tracker and a market")
-    if not all(m.get("side") is None or m["side"] in [s for g in SIDES for s in g] for m in ms):
+    if not all(m.get("side") is None or is_side(m["side"]) for m in ms):
         raise ValueError("a side is one of " + ", ".join(s for g in SIDES for s in g))
     return ms
+
+
+def is_side(s):
+    return any(s in g for g in SIDES)
 
 
 def entry_key(m):
@@ -310,7 +315,8 @@ def ready(row):
 
 def judged(row):
     """What the alert list judges one by one in a market: each side's row, or the row itself in a market without sides.
-    Plays with no side on them are never judged or alerted: an entry for them would be one for the whole market."""
+    Plays with no side on them, in a market that has sides, are never judged: an entry for them would cover the whole
+    market."""
     return [x for x in by_side(row) if x["side"]] if row["sides"] else [dict(row, side=None)]
 
 
@@ -349,7 +355,7 @@ def alert_check(rows, entries, now=None, sides=()):
             e = {"tracker": k[0], "market": k[1], "side": k[2], "with_close": x["clv"]["n"], "clv": x["clv"]["mean"]}
             if listed(began, *k):
                 on.append(dict(e, added=since(began, *k), status=x["clv"]["status"]))
-            elif ready(x):
+            elif ready(x) and (is_side(k[2]) or k[0] in NO_SIDES):
                 add.append(dict(e, added=day))
     missing = [{"tracker": t, "market": m, "side": s} for t, m, s in began if (t, m) not in have]
     for t, m in dict.fromkeys((x["tracker"], x["market"]) for x in missing):  # they still alert, without numbers here
@@ -360,15 +366,15 @@ def alert_check(rows, entries, now=None, sides=()):
 
 def add_alerts(add, path=None):
     """Append alert_check()'s add entries to the alert list (the nightly self-audit, in its checkout). What is listed
-    already is left as it is. An entry has to say which side it is for (null only for a market without sides) and show
-    that it met the bar: one without them, from an older answer or written by hand, is refused. Returns the entries
-    added."""
+    already is left as it is. An entry has to name its side (null only in NO_SIDES) and show that it met the bar: any
+    other, from an older answer or written by hand, is refused. Returns the entries added."""
     p = path or ALERTS
     with open(p, encoding="utf-8") as f:
         d = json.load(f)
     have = {entry_key(m) for m in d["markets"]}
     new = [{k: a[k] for k in ("tracker", "market", "side", "added", "with_close", "clv")} for a in add
-           if a["tracker"] in ALERT_TRACKERS and "side" in a and not listed(have, *entry_key(a))
+           if a["tracker"] in ALERT_TRACKERS and "side" in a
+           and (is_side(a["side"]) or a["side"] is None and a["tracker"] in NO_SIDES) and not listed(have, *entry_key(a))
            and (a.get("with_close") or 0) >= FLAG_N and a.get("clv") is not None and a["clv"] >= 0]
     if new:
         d["markets"] += new

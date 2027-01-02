@@ -112,6 +112,44 @@ box = os.path.join(TMP, "restart")
 night(box, 3, "restart")                                           # during the second of the four snapshots
 assert len(rows(box)) == 1000 and night(box).split() == ["5", "2"] and len(rows(box)) == 2000
 
+# a question the feed refuses (404 or 422) is asked again on the next run: it used to count as done, so the day's games or
+# a game's prices stayed missing for good (self-audit 2027-01-02). A snapshot is asked again on the next three nights, a day until it answers
+import datetime as dt
+kept, today = (P.get, P.key, P.START, P.SEASON_END), (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=5)).date()
+asked, refuse = [], set()
+
+
+def feed(path, **p):
+    what = "day" if path.endswith("/events") else path.split("/")[-2] + (" close" if p["date"][11:16] == "00:05" else " bet")
+    asked.append(what)
+    if what in refuse:
+        return None
+    if what == "day":
+        return {"data": [{"id": x, "commence_time": "2026-12-20T00:10:00Z", "home_team": "H", "away_team": "A"} for x in "ab"]}
+    return {"timestamp": "t", "data": {"bookmakers": [{"key": "fanduel", "markets": [{"key": "player_threes", "outcomes": [
+        {"name": "Over", "description": what, "point": 2.5, "price": -110}]}]}]}}
+
+
+def again(box, age, *no):                                          # one night, age days after the games, with these refused
+    P.START = P.SEASON_END = today - dt.timedelta(days=age)
+    refuse.clear(); refuse.update(no); asked.clear()
+    with contextlib.redirect_stdout(io.StringIO()):
+        P.main(box, box + "/stats")
+    return list(asked), sorted(r.split(",")[9] for r in rows(box))
+
+
+P.get, P.key = feed, lambda: "k"
+every = ["a bet", "a close", "b bet", "b close"]
+box = os.path.join(TMP, "refused")
+assert again(box, 1, "day") == (["day"], [])                       # the day refused: nothing known, and not marked as done
+assert again(box, 1, "a close", "b bet") == (["day"] + every, ["a bet", "b close"])
+assert again(box, 1, "b bet") == (["a close", "b bet"], ["a bet", "a close", "b close"])
+assert again(box, 1) == (["b bet"], every) and again(box, 1) == ([], every)
+for age, nights in ((3, [["day", *every], ["a bet"], ["a bet"]]), (4, [["day", *every], [], []])):
+    box = os.path.join(TMP, f"old{age}")                           # four days on, a refusal is final: not asked every night
+    assert [again(box, age, "a bet")[0] for _ in nights] == nights, age
+P.get, P.key, P.START, P.SEASON_END = kept
+
 # the whole nightly step: neither the status file nor the log holds the key
 import server_paper as R
 sys.modules["paper"] = types.SimpleNamespace(refresh_box=lambda *a, **k: None, main=lambda refresh=None: "ok")

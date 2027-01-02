@@ -304,6 +304,9 @@ class H(BaseHTTPRequestHandler):
         self.send_response(200); self.send_header("Content-Type", ctype)
         if gz:
             self.send_header("Content-Encoding", "gzip")
+        # no other website can show this page in a frame: from inside one its own requests are "same-origin", so a site
+        # open on the tailnet could set the work above going that way (self-audit 2027-01-02)
+        self.send_header("X-Frame-Options", "DENY"); self.send_header("Content-Security-Policy", "frame-ancestors 'none'")
         self.send_header("Vary", "Accept-Encoding"); self.send_header("Content-Length", str(len(body)))
         try:
             self.end_headers(); self.wfile.write(body)

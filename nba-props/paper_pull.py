@@ -91,10 +91,13 @@ def main(out=None, stats=None):
             if spent >= CREDIT_CAP: say(f"STOP: credit cap reached ({spent})"); save(); return {"spent": spent, "cap_reached": True}
             lo = dt.datetime.combine(d, dt.time(15, 0)); hi = lo + dt.timedelta(hours=24)
             data = get(f"/historical/sports/{SPORT}/events", date=iso(lo), commenceTimeFrom=iso(lo), commenceTimeTo=iso(hi))
-            for e in (data or {}).get("data", []):
-                e["slate"] = d.isoformat(); events[e["id"]] = e
-            put(ev_p, json.dumps(events)); days_done.add(d.isoformat())
-            put(days_p, "\n".join(sorted(days_done))); save()
+            if data is None:    # refused (404 or 422), which isn't "no games": marked as done, the day would stay missing
+                say(f"{d}: no answer, asked again on the next run"); save()
+            else:
+                for e in data.get("data", []):
+                    e["slate"] = d.isoformat(); events[e["id"]] = e
+                put(ev_p, json.dumps(events)); days_done.add(d.isoformat())
+                put(days_p, "\n".join(sorted(days_done))); save()
         d += dt.timedelta(days=1)
 
     gd_p = os.path.join(stats, "game_dates.txt")       # feed the injury pull
@@ -135,6 +138,9 @@ def main(out=None, stats=None):
             tip = dt.datetime.strptime(e["commence_time"], "%Y-%m-%dT%H:%M:%SZ")
             data = get(f"/historical/sports/{SPORT}/events/{e['id']}/odds", date=iso(tip - dt.timedelta(minutes=mins)),
                        bookmakers=BOOKS, markets=MARKETS, oddsFormat="american")
+            if data is None and e["slate"] >= (et_now.date() - dt.timedelta(days=3)).isoformat():
+                say(f"{e['id']} {snap}: no answer, asked again on the next run"); save()   # the next three nights, then it has none
+                continue
             ev = (data or {}).get("data") or {}
             for b in ev.get("bookmakers", []):
                 for m in b.get("markets", []):
