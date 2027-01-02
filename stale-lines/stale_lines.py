@@ -318,11 +318,11 @@ TEAM_MARKETS = ("team_totals", "alternate_team_totals")  # the team goes in the 
 ALT_HOURS, ALT_EVERY, ALT_HOT_HOURS = 8, 300, 1  # from 8 h out every 5 min; last hour every HOT_EVERY (60 s)
 ALT_CAP = 4_000_000  # measured pace (all processes) above this many credits a month: alternate lines every 5 min only
 ALT_CAP_HOURS = 12   # ... once the pace is measured over at least this long (the credit floor still applies before)
-# ... except from noon on Dec 31 to the end of Jan 1, midnight Eastern (Thomas, 2026-12-31: "Make alt lines refresh every
-# minute tonight", and for the paper log's NBA combos, which the same cap pauses: "Lift the pause"; then, for Jan 1 too:
-# "Yes both"): one-off backtests made the pace, 309k credits on the night of Dec 30 and 72k at 5:46 PM on Dec 31, and they
-# are out of its 24 hours by then. The credit floor still applies.
-ALT_UNCAPPED = ("2026-12-31T17:00:00Z", "2027-01-02T05:00:00Z")
+# ... except from noon on Dec 31 to the end of Jan 2, midnight Eastern (Thomas, 2026-12-31: "Make alt lines refresh every
+# minute tonight", and for the paper logs' own pulls, which the same cap pauses: "Lift the pause"; then, for Jan 1 too: "Yes
+# both"; and on Jan 1 for Saturday, Jan 2): one-off pulls made the pace, 309k credits on the night of Dec 30, 72k at 5:46 PM
+# on Dec 31 and 111k on Jan 1, and they are out of its 24 hours by then. The credit floor still applies.
+ALT_UNCAPPED = ("2026-12-31T17:00:00Z", "2027-01-03T05:00:00Z")
 _TL = threading.local()  # credits used by this thread's current poll; quick: the fast loop's thread (QUICK)
 CREDITS = os.path.join(TRACK, "odds_credits.json")  # [(time, x-requests-used)] samples, account-wide
 METER = {"samples": None}
